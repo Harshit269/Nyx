@@ -42,8 +42,7 @@ needs full system rights, so it needs careful design and review first.
 - **Call sound reliability.** Connect the phone's Bluetooth hands-free link
   automatically when a call starts, instead of using the Use this laptop button.
 - **Notification actions.** Reply to messaging-app notifications that offer a reply
-  action, beyond texts.- **"Send to Nyx" in File Explorer.** A right-click Send to entry (Nyx already accepts files
-  on its command line).
+  action, beyond texts.
 - **MMS and RCS.** Pictures and group chats in Texts.
 - **Multiple phones.** Pair more than one phone with one laptop and choose which is
   active.

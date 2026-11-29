@@ -7,7 +7,8 @@
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
          xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
          xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
-         IgnorableNamespaces="uap rescap desktop desktop6">
+         xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+         IgnorableNamespaces="uap rescap desktop desktop6 uap3">
   <Identity Name="AMAk.Nyx" Publisher="CN=NyxDev" Version="1.5.0.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Nyx</DisplayName>
@@ -36,6 +37,23 @@
         <desktop:Extension Category="windows.startupTask" Executable="Nyx.exe" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="NyxStartup" Enabled="true" DisplayName="Nyx" />
         </desktop:Extension>
+        <!-- Nyx in Windows' Share window: files go to the phone, a link opens on it, text lands on its clipboard -->
+        <uap:Extension Category="windows.shareTarget">
+          <uap:ShareTarget Description="Send to your phone">
+            <uap:SupportedFileTypes>
+              <uap:SupportsAnyFileType />
+            </uap:SupportedFileTypes>
+            <uap:DataFormat>StorageItems</uap:DataFormat>
+            <uap:DataFormat>URI</uap:DataFormat>
+            <uap:DataFormat>Text</uap:DataFormat>
+          </uap:ShareTarget>
+        </uap:Extension>
+        <!-- "Nyx.exe" from anywhere starts the installed app: File Explorer's Send to entry uses it -->
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="Nyx.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="Nyx.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
       </Extensions>
     </Application>
   </Applications>

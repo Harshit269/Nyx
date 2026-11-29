@@ -18,4 +18,8 @@
     <Using Remove="System.Drawing" />
     <InternalsVisibleTo Include="Nyx.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- the "open on phone" browser extension, unpacked by Nyx when you set it up -->
+    <EmbeddedResource Include="..\browser\**\*" LogicalName="browser/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

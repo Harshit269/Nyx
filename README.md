@@ -16,7 +16,10 @@ own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.5.0**.
 | **Phone sound on the laptop** (moves there; the phone goes quiet) | **Use as microphone** (via VB-Audio Virtual Cable) |
 | Your phone's wallpaper, battery, signal and charging state | The laptop's on/off log (today or the last 7 days) |
 | Find phone: ring it at full volume, even on silent | Share any file or photo to the laptop (Share > Nyx) |
-| Send files to the phone: drag onto the window, or Send file | Pick **Wi-Fi or the USB cable** from the link pill |
+| Send files to the phone: drag onto the window, Send file, or right-click > **Send to > Nyx (phone)**, or **Share > Nyx** | Pick **Wi-Fi or the USB cable** from the link pill |
+| **Shared clipboard** both ways | Share a web link to Nyx and it **opens in the laptop's browser** |
+| **Right-click any link: Open link on phone** (Chrome, Vivaldi, Edge, Brave extension), or Share > Nyx | |
+| **Lock when you walk away** with your phone (optional) | |
 | Pick **Wi-Fi or the USB cable** from the link pill (green dot when linked) | |
 | Starts with Windows, lives in the tray (double-click to open) | |
 | iPhone notifications too (beta, no iPhone app needed) | |
@@ -25,6 +28,7 @@ own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.5.0**.
     android/   Phone app: Kotlin, Android 8+, no third-party libraries
     tests/     Laptop test suite (xUnit)
     docs/      The website (GitHub Pages)
+    browser/   The "open on phone" browser extension (built into Nyx.exe)
     design/    App icon source and the theme toggle demo
     DESIGN.md  The visual system and the rules behind it
     ROADMAP.md What's next, including features on hold
@@ -117,13 +121,40 @@ One free extra adds more, only if you want it:
 ## Sending files
 
 - **Laptop to phone:** drag files onto the Nyx window, press **Send file** (Overview or the
-  tray panel), or run `Nyx.exe photo.jpg`. They land in the phone's `Download/Nyx`.
+  tray panel), right-click files in File Explorer and pick **Send to > Nyx (phone)** or
+  **Share > Nyx** (installed app only), or run
+  `Nyx.exe photo.jpg`. They land in the phone's `Download/Nyx`. (Settings > Show Nyx in File
+  Explorer's Send to menu switches the Send to entry off.)
 - **Phone to laptop:** share any photo or file and pick **Nyx**, or press **Send files to
   laptop** in the app. They land in the laptop's `Downloads\Nyx`.
 
 Files travel in chunks over the same encrypted link, up to 4 GB each. The receiver keeps a
 file only if its size and SHA-256 match, cleans its name (no folders, no reserved names) and
 never opens it by itself.
+
+## Open links on the other device
+
+- **Phone to laptop:** on a web page, tap **Share > Nyx** and the page opens in the laptop's
+  default browser. Shared text with no link (or several) goes to the laptop's clipboard instead.
+- **Laptop to phone:** right-click any link (or the page) and pick **Open link on phone
+  (Nyx)**, or click Nyx's toolbar button. This needs the small Nyx browser extension, for Chrome,
+  Vivaldi, Edge or Brave: Nyx > Settings > **Add Open on phone to your browser**, then in the
+  browser open `chrome://extensions` (`vivaldi://extensions`), switch on **Developer mode**, click
+  **Load unpacked** and pick the folder Nyx opened. The extension only talks to the Nyx app on
+  this laptop (browser native messaging, no network port), and Nyx accepts only its extension.
+  Apps with Windows' **Share** button can also pick **Nyx** (installed app only). With the phone unlocked and Nyx allowed to display over other apps
+  (the Auto clipboard setup asks for this), the page opens on the phone right away; otherwise a
+  "Link from your laptop" notification appears: tap it. Shared text goes to the phone's clipboard.
+
+Only plain `http`/`https` addresses are opened on either side, never files, apps or other
+kinds of link.
+
+## Lock when you walk away
+
+Off unless you switch it on (Settings > Lock the laptop when your phone leaves). When the link
+to your phone has been gone for 30 seconds and the keyboard and mouse haven't been touched for
+30 seconds, Nyx locks Windows. It locks once per departure, never while you're typing, not when
+you press Disconnect, and not when the laptop wakes from sleep. Nyx never unlocks the laptop.
 
 ## Shared clipboard
 

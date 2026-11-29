@@ -41,6 +41,7 @@ public partial class MainWindow : Window
     CallWindow? _callWindow;
     readonly LanDiscovery _lan = new();
     readonly ClipSync _clip = new();
+    readonly AwayLock _away = new();
     bool _autoPaused;          // the user pressed Disconnect: don't jump back on Wi-Fi until they connect again
     string _linkKind = "";     // Wi-Fi or Bluetooth for the current (or last) link
     string _phoneId = "";
@@ -92,6 +93,11 @@ public partial class MainWindow : Window
             if (ClipSyncBox.IsChecked == true && _client.IsConnected)
                 _ = _client.SendAsync(new JsonObject { ["t"] = "clip", ["text"] = text });
         };
+        AwayLockBox.IsChecked = _away.Enabled = AppPrefs.Get("awayLock", false);
+        _away.Locked += () => Diag.Log("awaylock: phone left, laptop locked");
+        SendToBox.IsChecked = AppPrefs.Get("sendTo", true);
+        if (SendToBox.IsChecked == true) SendToMenu.Add(); else SendToMenu.Remove();
+        if (AppPrefs.Get("browserExt", false)) NativeHost.Register(); // keeps the path right after updates
         TodayWholeDayBox.IsChecked = AppPrefs.Get("todayWholeDay", true);
         MirrorSoundBox.IsChecked = AppPrefs.Get("mirrorSound", true);
         WifiAdbBox.IsChecked = AppPrefs.Get("wifiAdb", true);
@@ -561,6 +567,15 @@ public partial class MainWindow : Window
     public async void SendQueuedFiles()
     {
         if (!_client.IsConnected || _sendingFiles) { Diag.Log("send queue: waiting (phone not connected or busy)"); return; }
+        foreach (var (isLink, value) in SendQueue.TakeNotes())
+        {
+            // shared from Windows' Share window: a link opens on the phone, text goes on its clipboard
+            await _client.TrySendAsync(isLink
+                ? new JsonObject { ["t"] = "open_url", ["url"] = value }
+                : new JsonObject { ["t"] = "clip", ["text"] = value });
+            ToastWindow.Show(isLink ? "Link sent to your phone" : "Text sent to your phone",
+                isLink ? (LinkOpen.Safe(value)?.Host ?? value) : "Ready to paste on the phone.");
+        }
         var files = SendQueue.Take();
         Diag.Log("send queue: " + files.Count + " file(s) to send");
         if (files.Count > 0) await SendFilesAsync(files);
@@ -926,6 +941,7 @@ public partial class MainWindow : Window
     {
         _androidState = state;
         _androidTitle = title;
+        if (state == "on") _away.Cancel();
         PhoneName.Text = state == "off" ? "Not connected" : title;
         StatusText.Text = detail;
         DevicePanel.Visibility = state == "off" ? Visibility.Visible : Visibility.Collapsed;
@@ -948,6 +964,7 @@ public partial class MainWindow : Window
         {
             _userDisconnected = true;
             _autoPaused = true;
+            _away.Cancel(); // you disconnected on purpose
             _client.Close();
             SetConn("off", "No phone connected", "Pick your phone below, then connect.");
             CloseCallWindow();
@@ -1285,6 +1302,7 @@ public partial class MainWindow : Window
         _mirror?.Stop();
         _audio?.Stop();
         if (_closing) return;
+        if (!_userDisconnected) _away.PhoneLost();
         CloseCallWindow();
         SetCall("idle", "", "");
         if (_linkKind == "USB" && !_userDisconnected)
@@ -1407,6 +1425,13 @@ public partial class MainWindow : Window
                 await _client.SendAsync(new JsonObject { ["t"] = "get_sms", ["limit"] = 400 });
                 SendQueuedFiles(); // files that waited for the phone
                 break;
+
+            case "open_url": // a link shared to Nyx on the phone
+            {
+                var host = LinkOpen.Open(S(m, "url"));
+                if (host != null) ToastWindow.Show("Opened from your phone", host);
+                break;
+            }
 
             case "clip": // the phone copied text
                 if (ClipSyncBox.IsChecked == true) _clip.FromPhone(S(m, "text"));
@@ -1839,6 +1864,38 @@ public partial class MainWindow : Window
             Say("Done. On the phone, Nyx opened: tap Auto clipboard, allow Display over other apps, then tap it again. If Android asks to allow access to device logs, tap Allow.");
         }
         finally { ClipAutoBtn.IsEnabled = true; }
+    }
+
+    void AwayLock_Click(object sender, RoutedEventArgs e)
+    {
+        _away.Enabled = AwayLockBox.IsChecked == true;
+        AppPrefs.Set("awayLock", _away.Enabled);
+        if (!_away.Enabled) _away.Cancel();
+    }
+
+    void SendTo_Click(object sender, RoutedEventArgs e)
+    {
+        bool on = SendToBox.IsChecked == true;
+        AppPrefs.Set("sendTo", on);
+        if (!on) SendToMenu.Remove();
+        else if (!SendToMenu.Add()) { SendToBox.IsChecked = false; AppPrefs.Set("sendTo", false); }
+    }
+
+    /// <summary>Sets up the "open on phone" extension and shows how to add it to the browser.</summary>
+    void BrowserExt_Click(object sender, RoutedEventArgs e)
+    {
+        if (!NativeHost.Register())
+        {
+            BrowserExtStatus.Text = "Couldn't set it up. Try again, or restart Nyx first.";
+            BrowserExtStatus.Visibility = Visibility.Visible;
+            return;
+        }
+        AppPrefs.Set("browserExt", true);
+        try { Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { NativeHost.ExtensionDir } }); } catch { }
+        BrowserExtStatus.Text = "The extension's folder just opened. In Chrome or Vivaldi, go to chrome://extensions " +
+            "(Vivaldi: vivaldi://extensions), switch on Developer mode, click Load unpacked and pick that folder. " +
+            "Then right-click any link: Open link on phone (Nyx).";
+        BrowserExtStatus.Visibility = Visibility.Visible;
     }
 
     void StartWithWindows_Click(object sender, RoutedEventArgs e) =>

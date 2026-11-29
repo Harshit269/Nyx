@@ -16,20 +16,38 @@ public partial class App : Application
     const string SingleName = @"Local\Nyx.SingleInstance";
     const string ShowName = @"Local\Nyx.ShowWindow";
 
-    protected override void OnStartup(StartupEventArgs e)
+    protected override async void OnStartup(StartupEventArgs e)
     {
+        // started by Chrome or Vivaldi for the "open on phone" extension: pass the link on and exit
+        if (NativeHost.IsHostLaunch(e.Args))
+        {
+            NativeHost.Run(e.Args);
+            Shutdown(0);
+            return;
+        }
+
+        // started from Windows' Share window: pick up what was shared first
+        var shared = await ShareIn.ReadAsync();
+        // "Nyx.exe --send-link https://...": open a page on the phone (the browser extension uses it)
+        int at = Array.IndexOf(e.Args, "--send-link");
+        if (at >= 0 && at + 1 < e.Args.Length && LinkOpen.Safe(e.Args[at + 1]) is Uri cliLink)
+            shared = new ShareIn.Shared(shared?.Files ?? new(), cliLink.AbsoluteUri, shared?.Text);
+        var files = FilesIn(e.Args);
+        if (shared != null) files.AddRange(FilesIn(shared.Files.ToArray()).Where(f => !files.Contains(f)));
+
         _single = new Mutex(true, SingleName, out bool first);
         if (!first)
         {
-            // already running: hand over any files to send, and bring that window forward
+            // already running: hand over anything to send, and bring that window forward
             // instead of starting a second link
-            var files = FilesIn(e.Args);
-            if (files.Count > 0) SendQueue.HandOver(files);
+            if (files.Count > 0 || shared?.Link != null || shared?.Text != null) SendQueue.HandOver(files, shared?.Link, shared?.Text);
             else try { EventWaitHandle.OpenExisting(ShowName).Set(); } catch { }
             Shutdown(0);
             return;
         }
-        StartupFiles = FilesIn(e.Args);
+        StartupFiles = files;
+        if (shared?.Link != null) SendQueue.AddNote(true, shared.Link);
+        if (shared?.Text != null) SendQueue.AddNote(false, shared.Text);
         SendQueue.Listen();
         SendQueue.Arrived += () => Dispatcher.BeginInvoke(() => (MainWindow as MainWindow)?.SendQueuedFiles());
         _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowName);

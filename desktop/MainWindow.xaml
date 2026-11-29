@@ -953,6 +953,21 @@
                                 <Button x:Name="ClipAutoBtn" Content="Set up automatic clipboard" Click="ClipAuto_Click" Margin="28,10,0,0" HorizontalAlignment="Left"
                                         ToolTip="Once, with the phone plugged in by USB (USB debugging on): lets copies on the phone arrive here by themselves. Android 10+ hides the clipboard from background apps, so this lets Nyx read the phone's system log, where Android notes each copy."/>
                                 <TextBlock x:Name="ClipAutoStatus" Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="28,6,0,0" Visibility="Collapsed"/>
+                                <CheckBox x:Name="AwayLockBox" Margin="0,16,0,0" Click="AwayLock_Click">
+                                    <StackPanel>
+                                        <TextBlock Text="Lock the laptop when your phone leaves"/>
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="When the link to your phone has been gone for 30 seconds and nobody has used the keyboard or mouse for 30 seconds, Windows locks. Nyx never unlocks it."/>
+                                    </StackPanel>
+                                </CheckBox>
+                                <CheckBox x:Name="SendToBox" Margin="0,16,0,0" Click="SendTo_Click">
+                                    <StackPanel>
+                                        <TextBlock Text="Show Nyx in File Explorer's Send to menu"/>
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Right-click files, Send to, Nyx (phone), and they go to your phone."/>
+                                    </StackPanel>
+                                </CheckBox>
+                                <Button x:Name="BrowserExtBtn" Content="Add Open on phone to your browser" Click="BrowserExt_Click" Margin="0,16,0,0" HorizontalAlignment="Left"
+                                        ToolTip="Chrome, Vivaldi, Edge or Brave: right-click any link or page and open it on your phone."/>
+                                <TextBlock x:Name="BrowserExtStatus" Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
                                 <CheckBox x:Name="StartWithWindowsBox" Margin="0,16,0,0" Click="StartWithWindows_Click">
                                     <StackPanel>
                                         <TextBlock Text="Start Nyx with Windows"/>

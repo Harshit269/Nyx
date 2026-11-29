@@ -699,6 +699,8 @@ class LinkService : Service() {
             // shared clipboard: the laptop copied text, or switched the feature on or off
             "clip" -> ClipShare.fromLaptop(this, c.optString("text"))
             "clip_on" -> ClipShare.laptopWants = c.optBoolean("on", true)
+            // a web link shared on the laptop opens here
+            "open_url" -> OpenLink.fromLaptop(this, c.optString("url"))
             "get_status" -> { sendStatus(force = true); sendWallpaper() }
             "file_start", "file_part", "file_end", "file_cancel" -> FileShare.onMessage(this, c)?.let { send(it) }
             "file_done" -> {
