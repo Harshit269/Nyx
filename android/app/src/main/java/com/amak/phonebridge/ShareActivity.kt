@@ -16,7 +16,10 @@ class ShareActivity : Activity() {
         super.onCreate(savedInstanceState)
         val uris = urisOf(intent)
         val svc = LinkService.instance
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
         when {
+            // shared text (a link, a note, Android's copy preview) goes onto the laptop's clipboard
+            uris.isEmpty() && !text.isNullOrBlank() -> toast(ClipShare.say(ClipShare.send(text.toString(), onlyIfNew = false)))
             uris.isEmpty() -> toast("Nothing to send.")
             svc == null || LinkService.linkKind.isEmpty() -> toast("Your laptop isn't linked. Open Nyx and turn Bridge on, with the laptop on the same Wi-Fi.")
             else -> {

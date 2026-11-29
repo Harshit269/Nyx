@@ -4,7 +4,7 @@ Your Android phone and your Windows laptop, linked. Nyx is named after Pluto's s
 moon: the laptop is the planet, the phone is its moon.
 
 No account, no cloud. The phone and the laptop talk to each other directly, over your
-own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.4.1**.
+own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.5.0**.
 
 | On the laptop | On the phone |
 |---|---|
@@ -124,6 +124,26 @@ One free extra adds more, only if you want it:
 Files travel in chunks over the same encrypted link, up to 4 GB each. The receiver keeps a
 file only if its size and SHA-256 match, cleans its name (no folders, no reserved names) and
 never opens it by itself.
+
+## Shared clipboard
+
+- **Laptop to phone:** copy any text on the laptop and it's ready to paste on the phone.
+- **Phone to laptop:** Android only lets the app in front read the clipboard, so after
+  copying on the phone either open Nyx, long-press the Nyx icon and pick **Send clipboard**,
+  tap the **Send clipboard** quick-settings tile (Nyx > Add clipboard tile), use the button in
+  Nyx's notification, or share the text to **Nyx**.
+- **Phone to laptop, automatic (optional):** plug the phone in by USB with USB debugging on,
+  press **Settings > Set up automatic clipboard** on the laptop, then in Nyx on the phone tap
+  **Auto clipboard** and allow **Display over other apps** (and device logs, if Android asks).
+  From then on phone copies arrive by themselves. How it works: the one-time grant lets Nyx
+  read the phone's system log, where Android notes every copy; Nyx looks only for that note,
+  then shows an invisible 1-pixel window for a split second (Android only lets the app in front
+  read the clipboard). After the phone restarts, open Nyx once to start it again. Turn it off
+  with the same Auto clipboard button.
+
+Text only, up to 100,000 characters, over the same encrypted link. Passwords copied from a
+password manager (marked private on Windows or sensitive on Android) never leave the device.
+Turn it off in Settings > Share clipboard with your phone.
 
 ## iPhone notifications (beta)
 
@@ -302,7 +322,7 @@ One laptop test listens on Nyx's discovery port, so close Nyx before running the
 `dist/release/`: `Nyx-windows-x64.exe` (one self-contained exe, nothing else to
 install) and `Nyx-phone.apk`.
 
-**Automatic.** Publish a release on GitHub (tag like `v1.4.1`) and the *Release* workflow
+**Automatic.** Publish a release on GitHub (tag like `v1.5.0`) and the *Release* workflow
 builds both and attaches them. The *CI* workflow runs all tests on every push.
 
 **Phone signing.** Phones only install signed APKs. Create a release key once (see

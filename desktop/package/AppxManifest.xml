@@ -8,7 +8,7 @@
          xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
          xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
          IgnorableNamespaces="uap rescap desktop desktop6">
-  <Identity Name="AMAk.Nyx" Publisher="CN=NyxDev" Version="1.4.1.0" ProcessorArchitecture="x64" />
+  <Identity Name="AMAk.Nyx" Publisher="CN=NyxDev" Version="1.5.0.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Nyx</DisplayName>
     <PublisherDisplayName>Nyx</PublisherDisplayName>

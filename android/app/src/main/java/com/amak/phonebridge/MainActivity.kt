@@ -195,8 +195,17 @@ class MainActivity : Activity() {
         }
     }
 
+    // opening Nyx sends what you just copied to the laptop (only the app in front may read the clipboard)
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) ClipShare.sendCurrent(this, onlyIfNew = true)
+    }
+
     override fun onResume() {
         super.onResume()
+        // watching for copies has to start (or restart) while Nyx is in front on Android 13+
+        ClipAuto.start(this, inFront = true)
+        autoClipButton?.text = autoClipLabel()
         refreshMicButton()
         // the bridge should be on but isn't (killed, or an update stopped it): bring it back
         if (bridgeRunning()) BridgeRestart.remember(this, true)
@@ -464,6 +473,9 @@ class MainActivity : Activity() {
         t.addView(caption("Use with the laptop"))
         val items = listOf(
             Triple("Send files", R.drawable.ic_send) { pickFiles() },
+            Triple("Send clipboard", R.drawable.ic_clip) { toast(ClipShare.say(ClipShare.sendCurrent(this, onlyIfNew = false))) },
+            Triple("Add clipboard tile", R.drawable.ic_clip) { addClipTile() },
+            Triple(autoClipLabel(), R.drawable.ic_clip) { toggleAutoClip() },
             Triple("Show screen", R.drawable.ic_phone) { startActivity(Intent(this, MirrorStartActivity::class.java)) },
             Triple("Second screen", R.drawable.ic_monitor) { startActivity(Intent(this, ScreenActivity::class.java)) },
             Triple("Webcam", R.drawable.ic_camera) { startActivity(Intent(this, CameraActivity::class.java)) },
@@ -481,6 +493,7 @@ class MainActivity : Activity() {
                 val b = iconTile(label, icon, danger = false)
                 b.setOnClickListener { action() }
                 if (icon == R.drawable.ic_mic) micButton = (b as LinearLayout).getChildAt(1) as TextView
+                if (label == autoClipLabel()) autoClipButton = (b as LinearLayout).getChildAt(1) as TextView
                 r.addView(b, LinearLayout.LayoutParams(0, dp(84), 1f).also { if (j == 0) it.marginEnd = dp(8) })
             }
             t.addView(r, margins(top = if (i == 0) 14 else 8))
@@ -946,6 +959,61 @@ class MainActivity : Activity() {
         val i = if (Build.VERSION.SDK_INT >= 33) Intent(android.provider.MediaStore.ACTION_PICK_IMAGES)
         else Intent(Intent.ACTION_GET_CONTENT).setType("image/*")
         try { startActivityForResult(i, PICK_PICTURE) } catch (e: Exception) { toast("No photo picker on this phone.") }
+    }
+
+    private var autoClipButton: TextView? = null
+
+    private fun autoClipLabel() = if (ClipAuto.enabled(this)) "Auto clipboard: on" else "Auto clipboard: off"
+
+    /**
+     * Automatic phone -> laptop clipboard. Needs a one-time grant from the laptop over USB and
+     * Display over other apps; walks you through whichever is missing.
+     */
+    private fun toggleAutoClip() {
+        if (ClipAuto.enabled(this)) {
+            ClipAuto.setEnabled(this, false)
+            autoClipButton?.text = autoClipLabel()
+            toast("Auto clipboard is off. Use Send clipboard instead.")
+            return
+        }
+        when {
+            !ClipAuto.canReadLogs(this) -> android.app.AlertDialog.Builder(this)
+                .setTitle("Set up on the laptop first")
+                .setMessage("Android 10 and newer don't let apps see the clipboard in the background. To send copies by themselves, plug this phone into the laptop by USB (with USB debugging on), then on the laptop open Nyx > Settings > Set up automatic clipboard.\n\nThat lets Nyx read the phone's system log, where Android notes each copy. Nyx looks only for that note.")
+                .setPositiveButton("OK", null)
+                .show()
+            !ClipAuto.canOverlay(this) -> android.app.AlertDialog.Builder(this)
+                .setTitle("One more switch")
+                .setMessage("Allow Nyx to display over other apps. When you copy something, Nyx shows an invisible window for a split second to read it, since Android only lets the app in front read the clipboard.")
+                .setPositiveButton("Open settings") { _, _ ->
+                    startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName")))
+                }
+                .setNegativeButton("Not now", null)
+                .show()
+            else -> {
+                ClipAuto.setEnabled(this, true)
+                autoClipButton?.text = autoClipLabel()
+                toast("Auto clipboard is on. If Android asks to allow access to device logs, tap Allow.")
+            }
+        }
+    }
+
+    /** Puts the "Send clipboard" button in quick settings: one tap on Android 13+, steps before that. */
+    private fun addClipTile() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                getSystemService(android.app.StatusBarManager::class.java).requestAddTileService(
+                    android.content.ComponentName(this, ClipTile::class.java), "Send clipboard",
+                    android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_nyx), mainExecutor
+                ) { r ->
+                    if (r == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED)
+                        toast("Send clipboard is already in your quick settings.")
+                }
+                return
+            } catch (e: Exception) {
+            }
+        }
+        toast("Pull down quick settings twice, tap the pencil (Edit), and drag Send clipboard in.")
     }
 
     private fun pickFiles() {

@@ -40,6 +40,7 @@ public partial class MainWindow : Window
     string _callState = "idle";
     CallWindow? _callWindow;
     readonly LanDiscovery _lan = new();
+    readonly ClipSync _clip = new();
     bool _autoPaused;          // the user pressed Disconnect: don't jump back on Wi-Fi until they connect again
     string _linkKind = "";     // Wi-Fi or Bluetooth for the current (or last) link
     string _phoneId = "";
@@ -84,6 +85,13 @@ public partial class MainWindow : Window
         AllowControlBox.IsChecked = AppPrefs.Get("allowControl", true);
         StartWithWindowsBox.IsChecked = AppPrefs.StartWithWindows;
         PopupsInGamesBox.IsChecked = AppPrefs.Get("popupsInGames", false);
+        ClipSyncBox.IsChecked = AppPrefs.Get("clipSync", true);
+        _clip.Attach(this);
+        _clip.Copied += text =>
+        {
+            if (ClipSyncBox.IsChecked == true && _client.IsConnected)
+                _ = _client.SendAsync(new JsonObject { ["t"] = "clip", ["text"] = text });
+        };
         TodayWholeDayBox.IsChecked = AppPrefs.Get("todayWholeDay", true);
         MirrorSoundBox.IsChecked = AppPrefs.Get("mirrorSound", true);
         WifiAdbBox.IsChecked = AppPrefs.Get("wifiAdb", true);
@@ -1389,7 +1397,8 @@ public partial class MainWindow : Window
                     ["t"] = "laptop_info", ["laptop"] = PairStore.LaptopId, ["name"] = Environment.MachineName,
                     ["macs"] = new JsonArray(macs.Select(x => (JsonNode)x).ToArray()),
                     ["bcast"] = new JsonArray(bcasts.Select(x => (JsonNode)x).ToArray()),
-                    ["control"] = AllowControlBox.IsChecked == true
+                    ["control"] = AllowControlBox.IsChecked == true,
+                    ["clip"] = ClipSyncBox.IsChecked == true
                 });
                 await _client.SendAsync("get_contacts");
                 if (WhatsAppEnabled) await _client.SendAsync("get_wa");
@@ -1397,6 +1406,10 @@ public partial class MainWindow : Window
                 await _client.SendAsync(new JsonObject { ["t"] = "get_calls", ["limit"] = 60 });
                 await _client.SendAsync(new JsonObject { ["t"] = "get_sms", ["limit"] = 400 });
                 SendQueuedFiles(); // files that waited for the phone
+                break;
+
+            case "clip": // the phone copied text
+                if (ClipSyncBox.IsChecked == true) _clip.FromPhone(S(m, "text"));
                 break;
 
             case "paired":
@@ -1785,6 +1798,48 @@ public partial class MainWindow : Window
 
     void PopupsInGames_Click(object sender, RoutedEventArgs e) =>
         AppPrefs.Set("popupsInGames", PopupsInGamesBox.IsChecked == true);
+
+    void ClipSync_Click(object sender, RoutedEventArgs e)
+    {
+        bool on = ClipSyncBox.IsChecked == true;
+        AppPrefs.Set("clipSync", on);
+        _ = _client.SendAsync(new JsonObject { ["t"] = "clip_on", ["on"] = on });
+    }
+
+    /// <summary>
+    /// Automatic phone -> laptop clipboard: one adb grant (READ_LOGS) over USB, then Nyx on the
+    /// phone restarts so the grant takes effect. Nothing changes until you press this.
+    /// </summary>
+    async void ClipAuto_Click(object sender, RoutedEventArgs e)
+    {
+        void Say(string s) { ClipAutoStatus.Text = s; ClipAutoStatus.Visibility = Visibility.Visible; }
+        var scrcpy = Mirror.FindScrcpy(ScrcpyPath.Text);
+        var adb = scrcpy == null ? null : Mirror.FindAdb(scrcpy);
+        if (adb == null) { Say("This needs adb, which comes with scrcpy: install scrcpy first (Screen mirror page)."); return; }
+        const string pkg = "com.amak.phonebridge";
+        Say("Allowing it over USB…");
+        ClipAutoBtn.IsEnabled = false;
+        try
+        {
+            var r = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(10), "-d", "shell", "pm", "grant", pkg, "android.permission.READ_LOGS");
+            bool ok = r.Started && r.Exited && r.Code == 0 && r.Output.Trim().Length == 0;
+            Diag.Log("clipauto: " + (ok ? "granted" : "failed: " + r.Output.Trim()));
+            if (!ok)
+            {
+                Say(r.Output.Contains("no devices", StringComparison.OrdinalIgnoreCase) || r.Output.Contains("unauthorized", StringComparison.OrdinalIgnoreCase)
+                    ? "Plug the phone in by USB with USB debugging on (and tap Allow on the phone), then press this again."
+                    : r.Output.Contains("Unknown permission", StringComparison.OrdinalIgnoreCase) || r.Output.Contains("not a changeable", StringComparison.OrdinalIgnoreCase)
+                    ? "Update Nyx on the phone first, then press this again."
+                    : Mirror.Explain(r.Output));
+                return;
+            }
+            // the grant only counts for a fresh start of the app: restart Nyx on the phone and open it
+            await Mirror.RunAsync(adb, TimeSpan.FromSeconds(10), "-d", "shell", "am", "force-stop", pkg);
+            await Mirror.RunAsync(adb, TimeSpan.FromSeconds(10), "-d", "shell", "am", "start", "-n", pkg + "/.MainActivity");
+            Say("Done. On the phone, Nyx opened: tap Auto clipboard, allow Display over other apps, then tap it again. If Android asks to allow access to device logs, tap Allow.");
+        }
+        finally { ClipAutoBtn.IsEnabled = true; }
+    }
 
     void StartWithWindows_Click(object sender, RoutedEventArgs e) =>
         AppPrefs.StartWithWindows = StartWithWindowsBox.IsChecked == true;

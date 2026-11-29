@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- long-press the Nyx icon: "Send clipboard" in one tap -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="send_clipboard"
+        android:enabled="true"
+        android:icon="@drawable/ic_clip_shortcut"
+        android:shortcutShortLabel="@string/send_clipboard"
+        android:shortcutLongLabel="@string/send_clipboard_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.amak.phonebridge"
+            android:targetClass="com.amak.phonebridge.ClipActivity" />
+    </shortcut>
+</shortcuts>

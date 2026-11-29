@@ -153,6 +153,8 @@
   .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--red); animation: pulse 2s infinite; }
   @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(215,25,33,.6); } 70% { box-shadow: 0 0 0 8px rgba(215,25,33,0); } 100% { box-shadow: 0 0 0 0 rgba(215,25,33,0); } }
   h1 { font: 900 clamp(44px, 8.4vw, 112px)/.98 var(--dot); text-transform: uppercase; margin: 30px 0 24px; overflow-wrap: anywhere; }
+  /* phones: small enough that "ON YOUR LAPTOP" stays on one line instead of breaking mid-word */
+  @media (max-width: 560px) { h1 { font-size: max(26px, 8.6vw); } }
   h1 .ch { display: inline-block; opacity: 0; filter: blur(6px); transform: translateY(.15em); animation: lightup .55s var(--ease) forwards; transition: color .2s, transform .3s var(--spring); }
   h1 .ch:hover { color: var(--red); transform: translateY(-.08em); }
   h1 .ch.red { color: var(--red); }
@@ -377,7 +379,7 @@
 
 <header>
   <div class="wrap">
-    <a class="logo" href="#">NYX<span class="reddot"></span></a><span class="ver">v1.4.1</span>
+    <a class="logo" href="#">NYX<span class="reddot"></span></a><span class="ver">v1.5.0</span>
     <nav>
       <a class="hide-sm" href="#features">Features</a>
       <a class="hide-sm" href="#how">How it works</a>
@@ -394,7 +396,7 @@
   <div class="hero">
     <canvas id="field" aria-hidden="true"></canvas>
     <div class="wrap">
-      <a class="kicker mono" href="#features"><span class="pulse"></span>New in 1.4 — 120 fps mirroring over Wi-Fi <span class="arr">→</span></a>
+      <a class="kicker mono" href="#features"><span class="pulse"></span>New in 1.5 — Shared clipboard, both ways <span class="arr">→</span></a>
       <h1 id="headline" aria-label="Your phone, on your laptop">Your phone,<br>on your laptop</h1>
       <p class="lead fade-up" style="--d:.9s">Notifications, texts, calls, your phone's screen, camera and sound: your <b>Android phone</b>, right on your <b>Windows laptop</b>. Direct over your own Wi-Fi or a USB cable, encrypted. No account, no cloud.</p>
       <div class="ctas fade-up" style="--d:1.05s">
@@ -405,7 +407,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
           Get the Android app</a>
       </div>
-      <div class="meta mono fade-up" style="--d:1.2s"><span>Windows 10 / 11</span><span>Android 8+</span><span class="js-version">Version 1.4.1</span><span>Free · MIT</span></div>
+      <div class="meta mono fade-up" style="--d:1.2s"><span>Windows 10 / 11</span><span>Android 8+</span><span class="js-version">Version 1.5.0</span><span>Free · MIT</span></div>
 
       <div class="stage fade-up" style="--d:1.3s" id="stage">
         <div class="frame dots laptop" id="laptop"><img src="img/overview.png" width="1440" height="900" alt="Nyx on Windows: the Overview page with the phone's battery, today's notifications, quick actions and unread messages"></div>
@@ -440,8 +442,9 @@
         <div class="card rise tilt" style="--d:.08s"><span class="mono tagline">Camera &amp; sound</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5z M15.5 8.5a5 5 0 0 1 0 7 M19 5a10 10 0 0 1 0 14"/></svg></div><h3>Phone sound on the laptop</h3><p>Music and videos move to the laptop's speakers, and the phone goes quiet.</p></div>
         <div class="card rise tilt" style="--d:.12s"><span class="mono tagline">Control</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0 M12 2v10"/></svg></div><h3>Control the laptop</h3><p>Lock, sleep, wake, restart or shut down from the phone, and see each request go through.</p></div>
         <div class="card rise tilt"><span class="mono tagline">Control</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3 M7 8l5-5 5 5 M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg></div><h3>Send files</h3><p>Drop files onto the window, or share to Nyx from any app on the phone.</p></div>
+        <div class="card rise tilt" style="--d:.04s"><span class="mono tagline">Control</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2 M9 3h6v3H9z M9 12h6 M9 16h4"/></svg></div><h3>Shared clipboard</h3><p>Copy on one, paste on the other. Passwords from your password manager stay put.</p></div>
         <div class="card rise tilt" style="--d:.04s"><span class="mono tagline">Control</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.35-4.35"/></svg></div><h3>Find your phone</h3><p>Ring it at full volume from the laptop, even when it's on silent.</p></div>
-        <div class="card wide rise tilt" style="--d:.08s"><span class="mono tagline" style="color:var(--red-text)">Beta</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3c-1 .1-2.2.7-2.9 1.6-.6.7-1.1 1.8-1 2.9 1.1.1 2.2-.6 2.9-1.4.7-.9 1.1-2 1-3.1z M12 8c-1 0-2-.7-3.2-.7C6.6 7.3 4.5 9.2 4.5 12.6c0 3.6 2.5 8.4 4.6 8.4 1 0 1.6-.7 2.9-.7s1.8.7 2.9.7c2 0 3.6-3.4 4.3-5.3-2-.9-2.8-2.6-2.8-4.4 0-1.6.8-3 2-3.8-.9-1.3-2.3-2-3.7-2-1.4 0-2.5.8-3.2.8z"/></svg></div><h3>iPhone, too</h3><p>iPhone notifications on the laptop over Bluetooth, no iPhone app needed.</p></div>
+        <div class="card rise tilt" style="--d:.12s"><span class="mono tagline" style="color:var(--red-text)">Beta</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3c-1 .1-2.2.7-2.9 1.6-.6.7-1.1 1.8-1 2.9 1.1.1 2.2-.6 2.9-1.4.7-.9 1.1-2 1-3.1z M12 8c-1 0-2-.7-3.2-.7C6.6 7.3 4.5 9.2 4.5 12.6c0 3.6 2.5 8.4 4.6 8.4 1 0 1.6-.7 2.9-.7s1.8.7 2.9.7c2 0 3.6-3.4 4.3-5.3-2-.9-2.8-2.6-2.8-4.4 0-1.6.8-3 2-3.8-.9-1.3-2.3-2-3.7-2-1.4 0-2.5.8-3.2.8z"/></svg></div><h3>iPhone, too</h3><p>iPhone notifications on the laptop over Bluetooth, no iPhone app needed.</p></div>
       </div>
     </div>
   </section>
@@ -535,6 +538,7 @@
         <details class="rise" style="--d:.12s"><summary><span class="mono">04</span>Can the phone wake my laptop from sleep?</summary><div class="ans"><div><p>Yes, when Windows lets the laptop's Wi-Fi wake it. Nyx's Settings shows whether it does and turns it on for you (Windows asks first). Some laptops turn Wi-Fi off during long sleeps on battery; plugged in, they stay reachable.</p></div></div></details>
         <details class="rise" style="--d:.16s"><summary><span class="mono">05</span>Is it safe to let my phone control my laptop?</summary><div class="ans"><div><p>Only your paired phone can, and only after both devices prove they share the pairing secret. Restart and shut down wait 15 seconds so you can cancel, and you can turn phone control off in Settings.</p></div></div></details>
         <details class="rise" style="--d:.2s"><summary><span class="mono">06</span>Do I need developer options on my phone?</summary><div class="ans"><div><p>No. Everything works without them. USB mirroring with scrcpy and "USB quality over Wi-Fi" need USB debugging, which Nyx explains when you choose them.</p></div></div></details>
+        <details class="rise" style="--d:.24s"><summary><span class="mono">07</span>Why do phone copies need a setup step?</summary><div class="ans"><div><p>Since Android 10, apps can't read the clipboard in the background, so text you copy on the laptop reaches the phone by itself, but the other way needs one of two things. Tap Send clipboard (quick settings, or long-press the Nyx icon), or turn on Auto clipboard: a one-time setup with the USB cable (Nyx &gt; Settings &gt; Set up automatic clipboard) after which phone copies arrive by themselves. Auto clipboard lets Nyx read the phone's system log, where Android notes each copy; Nyx looks only for that note, and you can switch it off any time.</p></div></div></details>
       </div>
     </div>
   </section>

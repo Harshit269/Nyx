@@ -944,6 +944,15 @@
                                         <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Off: while a game or other full-screen app is in front, notifications and texts arrive quietly in Nyx's lists instead. Calls always pop up."/>
                                     </StackPanel>
                                 </CheckBox>
+                                <CheckBox x:Name="ClipSyncBox" Margin="0,16,0,0" Click="ClipSync_Click">
+                                    <StackPanel>
+                                        <TextBlock Text="Share clipboard with your phone"/>
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Text you copy here is ready to paste on the phone. On the phone, opening Nyx, its Send clipboard button or sharing text to Nyx sends it here. Passwords copied from a password manager stay put."/>
+                                    </StackPanel>
+                                </CheckBox>
+                                <Button x:Name="ClipAutoBtn" Content="Set up automatic clipboard" Click="ClipAuto_Click" Margin="28,10,0,0" HorizontalAlignment="Left"
+                                        ToolTip="Once, with the phone plugged in by USB (USB debugging on): lets copies on the phone arrive here by themselves. Android 10+ hides the clipboard from background apps, so this lets Nyx read the phone's system log, where Android notes each copy."/>
+                                <TextBlock x:Name="ClipAutoStatus" Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="28,6,0,0" Visibility="Collapsed"/>
                                 <CheckBox x:Name="StartWithWindowsBox" Margin="0,16,0,0" Click="StartWithWindows_Click">
                                     <StackPanel>
                                         <TextBlock Text="Start Nyx with Windows"/>

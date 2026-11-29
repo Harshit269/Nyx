@@ -108,11 +108,17 @@ class LinkService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Nyx link", NotificationManager.IMPORTANCE_LOW)
         )
+        // "Send clipboard": opens an invisible screen for a moment, since only the app in front may read it
+        val clipPi = android.app.PendingIntent.getActivity(this, 11,
+            Intent(this, ClipActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            android.app.PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, CHANNEL)
             .setContentTitle("Nyx is running")
             .setContentText("Links to your laptop over Wi-Fi or Bluetooth")
             .setSmallIcon(R.drawable.ic_stat_nyx)
             .setOngoing(true)
+            .addAction(Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_nyx), "Send clipboard", clipPi).build())
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
@@ -131,6 +137,8 @@ class LinkService : Service() {
         }
 
         running = true
+        ClipShare.listen(this)
+        ClipAuto.start(this, inFront = false)
         Pairing.phoneId(this)
         thread(name = "bridge-accept") { acceptLoop() }
         thread(name = "wifi-accept") { wifiAcceptLoop() }
@@ -147,6 +155,8 @@ class LinkService : Service() {
 
     override fun onDestroy() {
         running = false
+        ClipShare.stopListening(this)
+        ClipAuto.stop()
         try { unregisterReceiver(receiver) } catch (e: Exception) {}
         try { btServer?.close() } catch (e: Exception) {}
         try { tcpServer?.close() } catch (e: Exception) {}
@@ -488,6 +498,7 @@ class LinkService : Service() {
                     .put("mic", true)    // can be a microphone
                     .put("mirror", true) // can show its screen over Wi-Fi
                     .put("audio", Build.VERSION.SDK_INT >= 29) // can play its sound on the laptop
+                    .put("clip", true)   // shares the clipboard
                     .put("app", try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "" })
                     .put("notifAccess", NotifListener.hasAccess(this))
                     .put("wallAccess", Wallpaper.canReadWallpaper())
@@ -683,7 +694,11 @@ class LinkService : Service() {
                         .put("linked_since", System.currentTimeMillis()))
                     emit(JSONObject().put("t", "link").put("kind", l.kind))
                 }
+                ClipShare.laptopWants = c.optBoolean("clip", true)
             }
+            // shared clipboard: the laptop copied text, or switched the feature on or off
+            "clip" -> ClipShare.fromLaptop(this, c.optString("text"))
+            "clip_on" -> ClipShare.laptopWants = c.optBoolean("on", true)
             "get_status" -> { sendStatus(force = true); sendWallpaper() }
             "file_start", "file_part", "file_end", "file_cancel" -> FileShare.onMessage(this, c)?.let { send(it) }
             "file_done" -> {
