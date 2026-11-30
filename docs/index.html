@@ -182,6 +182,29 @@
   .marquee span i { display: inline-block; width: .22em; height: .22em; border-radius: 50%; background: var(--red); vertical-align: middle; margin: 0 .5em; font-style: normal; }
   .marquee .row.ghost span { color: transparent; -webkit-text-stroke: 1px var(--line2); }
 
+  /* phone -> laptop: the phone's screen breaks into dots that fly over and become the laptop's */
+  .beam { height: 300vh; height: 300svh; position: relative; padding: 0; }
+  .beam .pin { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; }
+  .beam canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .beam .cap { position: absolute; left: 0; right: 0; top: clamp(76px, 11vh, 120px); text-align: center; pointer-events: none; padding: 0 16px; }
+  .beam .cap .idx { font: 700 12px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+  .beam .cap h2 { margin: 14px 0 0; font: 900 clamp(30px, 5vw, 58px)/1 var(--dot); text-transform: uppercase; letter-spacing: .01em; }
+  .beam .cap h2 b { color: var(--red); font-weight: 900; }
+  .beam .foot { position: absolute; left: 0; right: 0; bottom: clamp(28px, 7vh, 64px); display: flex; justify-content: center; gap: 22px; flex-wrap: wrap;
+    font: 400 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); pointer-events: none; padding: 0 16px; }
+  .beam .foot span { opacity: var(--o, 0); transition: opacity .4s var(--ease); }
+  .beam .foot b { color: var(--ink); font-weight: 700; }
+  .beam .still { display: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .beam { height: auto; padding: 136px 0 0; }
+    .beam .pin { position: relative; height: auto; overflow: visible; }
+    .beam canvas, .beam .foot { display: none; }
+    .beam .cap { position: static; }
+    .beam .still { display: flex; gap: 18px; justify-content: center; align-items: center; margin: 40px auto 0; max-width: 900px; padding: 0 16px; }
+    .beam .still img { border-radius: 16px; border: 1px solid var(--line2); }
+    .beam .still .ph { width: 20%; } .beam .still .lp { width: 64%; }
+  }
+
   /* sections */
   section { padding: 136px 0 0; }
   .head { display: grid; grid-template-columns: 180px 1fr; gap: 24px; margin-bottom: 44px; align-items: start; }
@@ -420,6 +443,15 @@
     <div class="row" data-speed="1"><span>Notifications<i></i>Texts<i></i>Calls<i></i>Mirroring<i></i>Webcam<i></i>Microphone<i></i>Files<i></i></span><span>Notifications<i></i>Texts<i></i>Calls<i></i>Mirroring<i></i>Webcam<i></i>Microphone<i></i>Files<i></i></span></div>
     <div class="row ghost" data-speed="-1"><span>No account<i></i>No cloud<i></i>Encrypted<i></i>Open source<i></i>120 fps<i></i>Free<i></i></span><span>No account<i></i>No cloud<i></i>Encrypted<i></i>Open source<i></i>120 fps<i></i>Free<i></i></span></div>
   </div>
+
+  <section class="beam" id="beam" aria-label="Your phone's screen, carried over to the laptop">
+    <div class="pin">
+      <canvas id="beamCanvas" aria-hidden="true"></canvas>
+      <div class="cap"><div class="idx">Phone <span style="color:var(--red)">&rarr;</span> Laptop</div><h2>Pocket to <b>screen</b></h2></div>
+      <div class="foot" id="beamFoot"><span data-at=".2"><b>Direct</b> over your Wi-Fi</span><span data-at=".45"><b>Encrypted</b> end to end</span><span data-at=".7"><b>No cloud</b> in between</span></div>
+      <div class="still"><img class="ph" src="img/phone.png" alt="" loading="lazy"><img class="lp" src="img/overview.png" alt="" loading="lazy"></div>
+    </div>
+  </section>
 
   <section id="features">
     <div class="wrap">
@@ -987,6 +1019,156 @@
       }, 2300);
     });
   })();
+})();
+</script>
+<script>
+// ---- pocket to screen: as you scroll, the phone's screenshot turns into halftone dots that
+// arc across and settle into the laptop's screenshot. Canvas only; nothing loads from elsewhere.
+(function () {
+  var sec = document.getElementById("beam"), cv = document.getElementById("beamCanvas");
+  if (!sec || !cv || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  var ctx = cv.getContext("2d"), foot = Array.prototype.slice.call(document.querySelectorAll("#beamFoot span"));
+  var W = 0, H = 0, dpr = 1, ph = null, lp = null, parts = [], ready = 0, last = -1, ink = "255,255,255", line = "#2e2e2e", red = "215,25,33";
+  var imgP = new Image(), imgL = new Image();
+
+  function css(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+  function colours() { ink = css("--dot-rgb") || "255,255,255"; line = css("--line2") || "#2e2e2e"; }
+
+  // device rectangles for this screen size: side by side, or stacked on a phone
+  function layout() {
+    var r = cv.getBoundingClientRect();
+    dpr = Math.min(2, devicePixelRatio || 1);
+    W = r.width; H = r.height;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    var top = Math.min(H * 0.3, 230), bottom = H * 0.86, avail = bottom - top;
+    if (W < 720) {
+      var phH = avail * 0.4, phW = phH * 9 / 20;
+      var lpW = Math.min(W - 32, (avail * 0.5) * 16 / 10), lpH = lpW * 10 / 16;
+      ph = { x: (W - phW) / 2, y: top, w: phW, h: phH, r: 14 };
+      lp = { x: (W - lpW) / 2, y: bottom - lpH, w: lpW, h: lpH, r: 12 };
+    } else {
+      var hgt = avail * 0.92, phW2 = hgt * 9 / 20;
+      var lpW2 = Math.min(W * 0.5, 760), lpH2 = lpW2 * 10 / 16;
+      var gap = Math.max(60, W * 0.09), total = phW2 + gap + lpW2, x0 = (W - total) / 2, cy = top + avail / 2;
+      ph = { x: x0, y: cy - hgt / 2, w: phW2, h: hgt, r: 22 };
+      lp = { x: x0 + phW2 + gap, y: cy - lpH2 / 2, w: lpW2, h: lpH2, r: 16 };
+    }
+    build();
+  }
+
+  // a picture as a grid of brightness values, one per dot
+  function sample(img, cols, rows) {
+    var c = document.createElement("canvas"); c.width = cols; c.height = rows;
+    var g = c.getContext("2d"); g.drawImage(img, 0, 0, cols, rows);
+    var d;
+    try { d = g.getImageData(0, 0, cols, rows).data; } catch (e) { return null; }
+    var out = new Float32Array(cols * rows);
+    for (var i = 0; i < out.length; i++) out[i] = (0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2]) / 255;
+    return out;
+  }
+
+  function build() {
+    if (ready < 2 || !ph) return;
+    var step = W < 720 ? 6 : 7.5;
+    var lc = Math.max(8, Math.floor(lp.w / step)), lr = Math.max(5, Math.floor(lp.h / step));
+    var pc = Math.max(6, Math.floor(ph.w / (step * 0.8))), pr = Math.max(10, Math.floor(ph.h / (step * 0.8)));
+    var Ls = sample(imgL, lc, lr), Ps = sample(imgP, pc, pr);
+    if (!Ls || !Ps) { parts = []; return; }
+    // phone dots, in reading order (top row first) so the screen leaves top-down
+    var src = [];
+    for (var y = 0; y < pr; y++) for (var x = 0; x < pc; x++) src.push({ x: ph.x + (x + 0.5) * ph.w / pc, y: ph.y + (y + 0.5) * ph.h / pr, v: Ps[y * pc + x], u: y / pr });
+    parts = [];
+    var n = lc * lr, seed = 7;
+    function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+    for (var j = 0; j < n; j++) {
+      var tx = j % lc, ty = Math.floor(j / lc), t = Ls[j];
+      // laptop dot j takes the phone dot at the same place in reading order
+      var s = src[Math.min(src.length - 1, Math.floor(j / n * src.length))];
+      var k = rnd();
+      parts.push({
+        sx: s.x + (k - 0.5) * 2, sy: s.y, sv: s.v,
+        tx: lp.x + (tx + 0.5) * lp.w / lc, ty: lp.y + (ty + 0.5) * lp.h / lr, tv: t,
+        delay: s.u * 0.55 + k * 0.18, arc: 0.25 + rnd() * 0.75, hot: rnd() < 0.05
+      });
+    }
+    last = -1;
+    draw();
+  }
+
+  function ease(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+  function frame(f, alpha) {
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = line; ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(f.x - 6, f.y - 6, f.w + 12, f.h + 12, f.r + 4); else ctx.rect(f.x - 6, f.y - 6, f.w + 12, f.h + 12);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  function picture(img, f, alpha) {
+    if (alpha <= 0.01) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(f.x, f.y, f.w, f.h, f.r); else ctx.rect(f.x, f.y, f.w, f.h);
+    ctx.clip();
+    ctx.drawImage(img, f.x, f.y, f.w, f.h);
+    ctx.restore();
+  }
+
+  function progress() {
+    var r = sec.getBoundingClientRect();
+    return clamp(-r.top / Math.max(1, r.height - innerHeight), 0, 1);
+  }
+
+  function draw() {
+    if (!ph || !parts.length) return;
+    var p = progress();
+    if (Math.abs(p - last) < 0.0005) return;
+    last = p;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    // 0-0.12: the phone's real screen; 0.12-0.88: dots travel; 0.88-1: the laptop's real screen
+    var q = clamp((p - 0.12) / 0.76, 0, 1);
+    var dotIn = clamp((p - 0.04) / 0.1, 0, 1), lapIn = clamp((p - 0.86) / 0.12, 0, 1);
+    frame(ph, 1); frame(lp, 1);
+    picture(imgP, ph, 1 - dotIn);
+    picture(imgL, lp, lapIn);
+    var cell = W < 720 ? 6 : 7.5, maxR = cell * 0.46, dotsA = 1 - lapIn * 0.85;
+    var arcH = Math.min(H * 0.22, 180);
+    ctx.fillStyle = "rgb(" + ink + ")";
+    var hot = [];
+    for (var i = 0; i < parts.length; i++) {
+      var a = parts[i];
+      var t = ease(clamp((q - a.delay * 0.55) / 0.45, 0, 1));
+      var x = a.sx + (a.tx - a.sx) * t, y = a.sy + (a.ty - a.sy) * t - Math.sin(Math.PI * t) * arcH * a.arc;
+      var v = a.sv + (a.tv - a.sv) * t;
+      var rr = maxR * (0.18 + 0.82 * Math.sqrt(v)) * (t > 0 && t < 1 ? 0.8 : 1);
+      if (t === 0 && dotIn < 1) rr *= dotIn;
+      if (rr < 0.35) continue;
+      if (a.hot && t > 0 && t < 1) { hot.push(x, y, rr); continue; }
+      ctx.globalAlpha = dotsA * (0.35 + 0.65 * v);
+      ctx.beginPath(); ctx.arc(x, y, rr, 0, 6.2832); ctx.fill();
+    }
+    // a few dots glow red while in flight, like the red dot on the app
+    ctx.fillStyle = "rgb(" + red + ")";
+    ctx.globalAlpha = 1;
+    for (var h = 0; h < hot.length; h += 3) { ctx.beginPath(); ctx.arc(hot[h], hot[h + 1], hot[h + 2] * 1.15, 0, 6.2832); ctx.fill(); }
+    ctx.globalAlpha = 1;
+    foot.forEach(function (el) { el.style.setProperty("--o", p >= +el.getAttribute("data-at") ? 1 : 0); });
+  }
+
+  var queued = false;
+  function soon() { if (!queued) { queued = true; requestAnimationFrame(function () { queued = false; draw(); }); } }
+  function loaded() { if (++ready === 2) { colours(); layout(); } }
+  imgP.onload = imgL.onload = loaded;
+  imgP.src = "img/phone.png"; imgL.src = "img/overview.png";
+  addEventListener("scroll", soon, { passive: true });
+  addEventListener("resize", function () { if (ready === 2) layout(); });
+  // the theme switch changes the dot colour
+  new MutationObserver(function () { colours(); last = -1; soon(); }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 })();
 </script>
 </body>

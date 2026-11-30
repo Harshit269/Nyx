@@ -99,6 +99,8 @@ public partial class MainWindow : Window
         if (SendToBox.IsChecked == true) SendToMenu.Add(); else SendToMenu.Remove();
         if (AppPrefs.Get("browserExt", false)) NativeHost.Register(); // keeps the path right after updates
         TodayWholeDayBox.IsChecked = AppPrefs.Get("todayWholeDay", true);
+        // a mirror left open from before Nyx (re)started gets its sound controls too
+        if (Process.GetProcessesByName("scrcpy").Length > 0) ScrcpyMute.Attach();
         MirrorSoundBox.IsChecked = AppPrefs.Get("mirrorSound", true);
         WifiAdbBox.IsChecked = AppPrefs.Get("wifiAdb", true);
         var v = typeof(MainWindow).Assembly.GetName().Version;
@@ -3090,6 +3092,15 @@ public partial class MainWindow : Window
             MirrorStatus.Text = !r.Started ? "Windows could not start scrcpy: " + r.Output
                 : !r.Exited || r.Code == 0 ? "The mirror is open in its own window."
                 : Mirror.Explain(r.Output);
+            // scrcpy records the phone's sound after its volume: a muted phone sends silence
+            if (r.Started && (!r.Exited || r.Code == 0) && UsbSoundBox.IsChecked == true) ScrcpyMute.Attach();
+            if (r.Started && (!r.Exited || r.Code == 0) && UsbSoundBox.IsChecked == true && Mirror.FindAdb(scrcpy) is { } adb)
+            {
+                var vol = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(5), "-d", "shell", "cmd", "media_session", "volume", "--stream", "3", "--get");
+                if (Mirror.MediaVolumeIsZero(vol.Output))
+                    MirrorStatus.Text = "The mirror is open, but your phone's media volume is at zero, so there's no sound. " +
+                                        "Turn it up on the phone: it stays quiet there while the sound plays here.";
+            }
         });
     }
 
@@ -3200,7 +3211,7 @@ public partial class MainWindow : Window
             var port = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(6), "-s", usb, "shell", "getprop", "service.adb.tcp.port");
             if (port.Output.Trim() == "5555") { _armedSerial = usb; return; }
             // switching restarts the phone's debugging service, which would cut a mirror running over USB
-            if (System.Diagnostics.Process.GetProcessesByName("scrcpy").Length > 0) return;
+            if (Mirror.AnyOpen()) return;
             var r = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(15), "-s", usb, "tcpip", "5555");
             bool ok = r.Exited && r.Code == 0 && !r.Output.Contains("error", StringComparison.OrdinalIgnoreCase);
             if (ok) _armedSerial = usb;
@@ -3219,7 +3230,7 @@ public partial class MainWindow : Window
         var scrcpy = Mirror.FindScrcpy(ScrcpyPath.Text);
         var adb = scrcpy == null ? null : Mirror.FindAdb(scrcpy);
         if (scrcpy == null || adb == null) return false;
-        if (System.Diagnostics.Process.GetProcessesByName("scrcpy").Length > 0)
+        if (Mirror.AnyOpen())
         {
             MirrorStatus.Text = "The mirror is already open in its own window.";
             return true;
@@ -3235,9 +3246,26 @@ public partial class MainWindow : Window
         }
         var args = new List<string> { "-s", target, "--window-title", "Nyx", "--video-bit-rate=16M" };
         if (MirrorSoundBox.IsChecked != true) args.Add("--no-audio");
+        // Wi-Fi delivers sound in bursts; scrcpy suggests a bigger buffer than its 50 ms default
+        // for wireless links (sound plays about a tenth of a second behind the picture)
+        else args.Add("--audio-buffer=150");
         var r = await Mirror.RunAsync(scrcpy, TimeSpan.FromSeconds(6), args.ToArray());
         bool open = r.Started && (!r.Exited || r.Code == 0);
+        if (r.Output.Contains("audio", StringComparison.OrdinalIgnoreCase) && r.Output.Contains("ERROR", StringComparison.Ordinal))
+            Diag.Log("mirror: scrcpy sound problem: " + string.Join(" | ", r.Output.Split('\n').Where(l => l.Contains("ERROR") || l.Contains("WARN")).Take(4)).Trim());
         MirrorStatus.Text = open ? "The mirror is open in its own window (USB quality, over Wi-Fi)." : Mirror.Explain(r.Output);
+        if (open && MirrorSoundBox.IsChecked == true) ScrcpyMute.Attach(); // scrcpy has no mute button of its own
+        // scrcpy records the phone's sound after its volume: a muted phone sends silence
+        if (open && MirrorSoundBox.IsChecked == true)
+        {
+            var vol = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(5), "-s", target, "shell", "cmd", "media_session", "volume", "--stream", "3", "--get");
+            if (Mirror.MediaVolumeIsZero(vol.Output))
+            {
+                MirrorStatus.Text = "The mirror is open, but your phone's media volume is at zero, so there's no sound. " +
+                                    "Turn it up on the phone: it stays quiet there while the sound plays here.";
+                ToastWindow.Show("No sound: phone volume is at zero", "Turn up the media volume on your phone. It stays quiet there while mirroring.");
+            }
+        }
         Diag.Log("mirror: scrcpy over wifi " + (open ? "open" : "failed"));
         return open;
     }

@@ -243,6 +243,12 @@ time, tick "Always allow from this computer" on the phone. Without it, Nyx's own
 The picture is real video: the phone's hardware H.264 encoder (720x1600, up to 120 fps) and
 Windows' built-in decoder in low-latency mode, 100+ fps while things move. If
 either side can't do video, it falls back to a JPEG per frame.
+The scrcpy mirror window gets sound controls in its top-right corner: a round speaker button
+mutes the phone's sound on the laptop, and pointing at it slides out a volume bar (drag, click or
+scroll; Nyx remembers the level for the next mirror). If there's no sound at all, check the phone's media volume:
+scrcpy records the sound after the volume, so a phone turned all the way down sends silence
+(Nyx warns you when it is).
+
 The phone's screen stays on (dimmed) while mirroring, because Android ends screen sharing when
 the phone locks. Turning the phone sideways turns the window too.
 

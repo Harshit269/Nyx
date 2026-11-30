@@ -91,6 +91,32 @@ public static class Mirror
         && !connectOutput.Contains("cannot", StringComparison.OrdinalIgnoreCase)
         && !connectOutput.Contains("failed", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>From "volume is 0 in range [0..16]" (adb shell cmd media_session volume --get).</summary>
+    public static bool MediaVolumeIsZero(string output) =>
+        System.Text.RegularExpressions.Regex.IsMatch(output, @"volume is 0 in range");
+
+    /// <summary>
+    /// Whether a mirror window is open. A scrcpy left running with no window (its phone went
+    /// away mid-start) would otherwise block every new mirror with "already open": it's ended.
+    /// </summary>
+    public static bool AnyOpen()
+    {
+        bool open = false;
+        foreach (var p in Process.GetProcessesByName("scrcpy"))
+        {
+            try
+            {
+                p.Refresh();
+                if (p.MainWindowHandle != IntPtr.Zero) open = true;
+                else if (DateTime.Now - p.StartTime > TimeSpan.FromSeconds(20)) { p.Kill(); Diag.Log("mirror: ended a scrcpy with no window"); }
+                else open = true; // still starting up
+            }
+            catch { }
+            finally { p.Dispose(); }
+        }
+        return open;
+    }
+
     /// <summary>
     /// Starts a tool with each argument passed separately (never one command string) and waits
     /// up to <paramref name="wait"/>. A mirror window that is still open after the wait is a success.
