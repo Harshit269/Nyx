@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Nyx.Tests;
 
+[Collection("shots")]
 public class LaptopShotsTests : IDisposable
 {
     readonly string _dir = Directory.CreateTempSubdirectory("nyxshots").FullName;
@@ -57,5 +58,17 @@ public class LaptopShotsTests : IDisposable
         var b = Convert.FromBase64String(LaptopShots.Jpeg(Png("a.png"), 360, 75)!);
         var f = BitmapFrame.Create(new MemoryStream(b));
         Assert.Equal((360, 120), (f.PixelWidth, f.PixelHeight));
+    }
+
+    [Fact]
+    public void Deletes_only_what_is_listed()
+    {
+        string a = Png("a.png"), b = Png("b.png", minutesOld: 3);
+        File.WriteAllText(Path.Combine(_dir, "notes.txt"), "x");
+        var asked = new List<string>();
+        string id = LaptopShots.Id(new FileInfo(a)), id2 = LaptopShots.Id(new FileInfo(b));
+        var gone = LaptopShots.Trash(new[] { id, id, "0000000000000000", "..", a, "notes.txt", id2 }, f => { asked.Add(f); return f == a; });
+        Assert.Equal(new[] { a, b }, asked); // each once, and nothing outside the list
+        Assert.Equal(new[] { id }, gone);    // only what really went
     }
 }

@@ -26,6 +26,19 @@ public partial class MainWindow
         MediaControlsBox.IsChecked = AppPrefs.Get("mediaControls", true);
         SetMediaControls();
         if (PhoneMusicBox.IsChecked != true) ShowMedia(new JsonObject { ["none"] = true });
+        LyricsCardHolder.Children.Add(_lyricsCard);
+        foreach (var v in new[] { LyricsPane, _lyricsCard })
+        {
+            v.Command += SendMediaCmd;
+            v.Seek += ms =>
+            {
+                if (_client.IsConnected && PhoneMusicBox.IsChecked == true)
+                    _ = _client.TrySendAsync(new JsonObject { ["t"] = "media_cmd", ["cmd"] = "seek", ["pos"] = ms });
+            };
+            v.Closed += () => { if (LyricsBtn.IsVisible) LyricsBtn.Focus(); };
+        }
+        LyricsPane.Switch += () => OpenLyrics(false);
+        _lyricsCard.Switch += () => OpenLyrics(true);
         _media.Command += cmd => Dispatcher.InvokeAsync(() => SendMediaCmd(cmd));
         // and the other way: what plays on this laptop, on the phone
         LaptopMediaBox.IsChecked = AppPrefs.Get("laptopMedia", true);
@@ -103,6 +116,10 @@ public partial class MainWindow
             ShowCover(null);
             _coverFor = "";
             MediaButtons.IsEnabled = false;
+            LyricsBtn.Visibility = Visibility.Collapsed;
+            LyricsPane.Song("", "", "", false, false, false, false, false, -1, -1, 1);
+            _lyricsCard.Close();
+            _lyricsCard.Song("", "", "", false, false, false, false, false, -1, -1, 1);
             _mediaPlaying = false;
             MediaPlaying(false);
             _media.Clear();
@@ -123,14 +140,45 @@ public partial class MainWindow
         else if (_coverFor != S(m, "app") + "|" + title + "|" + artist) ShowCover(null); // a new song with no cover: not the last one's
         _coverFor = S(m, "app") + "|" + title + "|" + artist;
         MediaButtons.IsEnabled = true;
+        // songs, not videos
+        bool words = S(m, "app") != "YouTube" && m["canPause"] == null;
+        LyricsBtn.Visibility = words ? Visibility.Visible : Visibility.Collapsed;
+        double rate = m["speed"] is JsonValue sp && sp.TryGetValue(out double speed) ? speed : 1;
+        if (!words) _lyricsCard.Close(); // a video: the plain card
+        foreach (var v in new[] { LyricsPane, _lyricsCard })
+            v.Song(title, artist, album, _mediaPlaying, m["canPause"] == null || B(m, "canPause"), B(m, "canPrev"), B(m, "canNext"), B(m, "canSeek"), Ms(m, "pos"), Ms(m, "dur"), rate);
+        MediaPlayBtn.IsEnabled = m["canPause"] == null || B(m, "canPause"); // YouTube Shorts take no commands
         MediaPrevBtn.IsEnabled = B(m, "canPrev");
         MediaNextBtn.IsEnabled = B(m, "canNext");
         MediaPlaying(_mediaPlaying);
         if (!_demo) _media.Show(title, artist, album, _mediaPlaying, B(m, "canNext"), B(m, "canPrev"), art);
     }
 
+    static long Ms(JsonObject m, string k) => m[k] is JsonValue v && v.TryGetValue(out long n) && n is >= 0 and <= 86_400_000 ? n : -1;
+
+    readonly LyricsView _lyricsCard = new(small: true);
+
+    /// <summary>The microphone opens the size used last; each has a button for the other.</summary>
+    void Lyrics_Click(object sender, RoutedEventArgs e) => OpenLyrics(AppPrefs.Get("lyricsWhole", false));
+
+    void OpenLyrics(bool whole)
+    {
+        AppPrefs.Set("lyricsWhole", whole);
+        if (whole) { _lyricsCard.Close(); LyricsPane.Open(Everything); }
+        else { LyricsPane.Close(); Go(PageHome); if (MediaCard.Visibility == Visibility.Visible) _lyricsCard.Open(MediaCard); }
+    }
+
+    void MediaCard_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        _lyricsCard.Width = Math.Max(0, MediaCard.ActualWidth - 2); // inside its line
+        _lyricsCard.Height = Math.Max(0, MediaCard.ActualHeight - 2);
+        FitMedia();
+    }
+
     void ShowCover(BitmapImage? img)
     {
+        LyricsPane.Cover(img);
+        _lyricsCard.Cover(img);
         MediaCover.Background = img == null ? null : new System.Windows.Media.ImageBrush(img) { Stretch = System.Windows.Media.Stretch.UniformToFill };
         MediaNoArt.Visibility = img == null ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -148,9 +196,28 @@ public partial class MainWindow
         ShowMedia(new JsonObject
         {
             ["title"] = "Night drive", ["artist"] = "Sample artist", ["app"] = "Sample music", ["playing"] = true,
-            ["canNext"] = true, ["canPrev"] = true, ["art"] = DemoPicture(0, 240, 240)
+            ["canNext"] = true, ["canPrev"] = true, ["art"] = DemoPicture(5, 320, 320),
+            ["pos"] = 21500L, ["dur"] = 201000L, ["canSeek"] = true, ["speed"] = 1.0
         });
+        LyricsPane.Sample = _lyricsCard.Sample = new Lyrics { Timed = true, Lines = SampleLines() };
         DemoPhotos();
+    }
+
+    /// <summary>Made-up lines for --demo.</summary>
+    static List<Lyrics.Line> SampleLines()
+    {
+        var lines = new List<Lyrics.Line>();
+        int at = 2000;
+        foreach (var s in new[] { "Streetlights hum a quiet tune", "The radio knows the way back home", "Every window is a little moon", "And none of them is mine alone",
+            "So drive a little slower through the rain", "Let the wipers keep the time for us", "Tell me all the places you would change", "And I'll tell you where the good ones was",
+            "Night drive, night drive", "Paint it on the dashboard light", "Night drive, night drive", "We could go around again tonight" })
+        {
+            var parts = s.Split(' ');
+            var words = parts.Select((w, i) => new Lyrics.Word(i < parts.Length - 1 ? w + " " : w, at + i * 480)).ToArray();
+            lines.Add(new Lyrics.Line(s, at, at + 4200, words));
+            at += 4600;
+        }
+        return lines;
     }
 
     /// <summary>A made-up picture: a dot moon over dots, in one of a few tones.</summary>

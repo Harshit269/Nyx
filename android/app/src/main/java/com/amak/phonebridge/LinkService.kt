@@ -773,13 +773,17 @@ class LinkService : Service() {
             // a web link shared on the laptop opens here
             "open_url" -> OpenLink.fromLaptop(this, c.optString("url"))
             // music: what's playing, and play/pause/skip from the laptop
-            "media_cmd" -> MediaWatch.command(c.optString("cmd"))
+            "media_cmd" -> MediaWatch.command(c.optString("cmd"), c.optLong("pos", -1))
             "pc_media" -> LaptopMedia.update(this, c) // what plays on the laptop, for the card and Android's media controls
-            "shots", "shot" -> ShotsActivity.onMessage(c) // the laptop's screenshots, while that screen is open
-            "remote_off" -> TouchpadActivity.refused()
+            "shot_new" -> ShotPop.onMessage(this, c)
+            "shots", "shot", "shot_trash_done" -> ShotsActivity.onMessage(c) // the laptop's screenshots, while that screen is open
+            "remote_off" -> { TouchpadActivity.refused(); ControllerActivity.refused() }
+            "pad_state", "pad_rumble" -> ControllerActivity.onMessage(c)
             "get_media" -> MediaWatch.wanted(c.optBoolean("on", true))
             // recent photos and screenshots
             "get_photos" -> PhotoShare.sendList(this)
+            "get_albums" -> PhotoShare.sendAlbums(this)
+            "get_album" -> PhotoShare.sendAlbum(this, c.optString("id"), c.optInt("from"), c.optString("req"))
             "photo_get" -> PhotoShare.sendFull(this, c.optString("id"), c.optString("req"))
             "photo_trash" -> PhotoTrash.ask(this, c.optJSONArray("ids"), c.optString("req")) // the phone always asks you first
             "get_status" -> { sendStatus(force = true); sendWallpaper() }

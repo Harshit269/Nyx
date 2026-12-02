@@ -17,7 +17,8 @@ public partial class MainWindow
 
     partial void InitPhotos()
     {
-        PhotoList.ItemsSource = _photos;
+        PhotoList.ItemsSource = _rows;
+        AlbumList.ItemsSource = _albums;
         ShotPopupsBox.IsChecked = AppPrefs.Get("shotPopups", true);
     }
 
@@ -32,14 +33,23 @@ public partial class MainWindow
                 ["thumb"] = DemoPicture(i, i % 3 == 0 ? 320 : 240, i % 3 == 0 ? 240 : 320)
             });
         ShowPhotos(new JsonObject { ["allowed"] = true, ["items"] = items });
+        DemoAlbums();
     }
 
-    partial void RequestPhotos() => _ = _client.TrySendAsync(new JsonObject { ["t"] = "get_photos" });
+    partial void RequestPhotos()
+    {
+        _ = _client.TrySendAsync(new JsonObject { ["t"] = "get_photos" });
+        // a phone just linked: its albums, when they're on screen (else when the page is opened)
+        _albumsAt = default;
+        if (NavList.SelectedIndex == PagePictures) { if (_open != null && !_oldPhone) AskAlbum(0); AskAlbums(); }
+    }
 
     partial void PhotosGone()
     {
-        foreach (var p in _photos) p.Busy = false;
+        foreach (var p in EveryPhoto) p.Busy = false;
         _photoReqs.Clear();
+        _albumAsked = false; // whatever was coming isn't any more
+        _albumReq = "";
         if (_trashReqs.Count > 0) PhotoSay("The phone disconnected, so Nyx doesn't know whether the pictures were deleted. The list updates when it's back.");
         _trashReqs.Clear();
         PhotoState();
@@ -48,6 +58,8 @@ public partial class MainWindow
     partial void PhotoMessage(string t, JsonObject m, ref bool handled)
     {
         if (t == "photos") { ShowPhotos(m); handled = true; }
+        else if (t == "albums") { ShowAlbums(m); handled = true; }
+        else if (t == "album") { ShowAlbum(m); handled = true; }
         else if (t == "photo_new") { AddPhoto(m); handled = true; }
         else if (t == "photo_trash_wait") { TrashWaiting(m); handled = true; }
         else if (t == "photo_trash_done") { TrashDone(m); handled = true; }
@@ -60,32 +72,29 @@ public partial class MainWindow
         if (m["allowed"]?.GetValue<bool>() == false)
         {
             _photos.Clear();
-            _selecting = false;
-            PhotosEmptyTitle.Text = "Photos are off on your phone";
-            PhotosEmptySub.Text = "On your phone, open Nyx and tap Settings, then Photos on laptop. Your newest photos and screenshots then show here: click one to open it.";
-            PhotoState();
+            PhotosOff();
             return;
         }
-        var keep = _photos.Where(p => p.Path != null).ToDictionary(p => p.Id, p => p.Path);
-        var picked = _photos.Where(p => p.Selected).Select(p => p.Id).ToHashSet();
+        var known = Known();
         var leaving = _trashReqs.Values.SelectMany(x => x).ToHashSet();
         _photos.Clear();
         if (m["items"] is JsonArray items)
             foreach (var o in items.OfType<JsonObject>().Take(60))
-                if (PhotoItem.From(o) is { } p) { 
-                    if (keep.TryGetValue(p.Id, out var path)) p.Path = path;
-                    p.Selected = _selecting && picked.Contains(p.Id);
+                if (PhotoItem.From(o) is { } p) {
+                    if (known.TryGetValue(p.Id, out var same)) p = same;
                     if (leaving.Contains(p.Id)) { p.BusyText = ConfirmText; p.Busy = true; }
                     _photos.Add(p);
                 }
         PhotosEmptyTitle.Text = "No photos yet";
         PhotosEmptySub.Text = "Photos and screenshots you take on your phone show up here.";
+        if (_oldPhone) OpenRecent();
         PhotoState();
     }
 
     void AddPhoto(JsonObject m)
     {
         if (PhotoItem.From(m) is not { } p || _photos.Any(x => x.Id == p.Id)) return;
+        NewInAlbums(p);
         _photos.Insert(0, p);
         while (_photos.Count > 60) _photos.RemoveAt(_photos.Count - 1);
         PhotoState();
@@ -96,17 +105,17 @@ public partial class MainWindow
 
     void PhotoState()
     {
-        PhotosEmpty.Visibility = _photos.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        int shots = _photos.Count(p => p.Shot), pics = _photos.Count - shots;
-        static string Some(int n, string one) => n == 1 ? "1 " + one : n + " " + one + "s";
-        PhotoSummary.Text = _photos.Count == 0 ? "Photos"
-            : shots == 0 ? Some(pics, "photo")
-            : pics == 0 ? Some(shots, "screenshot")
-            : Some(pics, "photo") + ", " + Some(shots, "screenshot");
+        bool open = _open != null;
+        PhotosEmpty.Visibility = (open ? _album.Count == 0 && !_albumAsked : _albums.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
+        PhotoSummary.Text = open ? _open!.Name : "Albums";
+        PhotoCap.Text = !open ? "From your phone" : _albumTotal == 1 ? "1 picture" : _albumTotal.ToString("N0") + " pictures";
+        AlbumBackBtn.Visibility = open && !_oldPhone ? Visibility.Visible : Visibility.Collapsed;
+        AlbumScroll.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
+        PhotoList.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
 
-        if (_photos.Count == 0) _selecting = false;
-        int picked = _photos.Count(p => p.Selected);
-        PhotoSelectBtn.Visibility = _photos.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_album.Count == 0) _selecting = false;
+        int picked = _album.Count(p => p.Selected);
+        PhotoSelectBtn.Visibility = open && _album.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         PhotoSelectBtn.Content = _selecting ? "Cancel" : "Select";
         PhotoRefreshBtn.Visibility = _selecting ? Visibility.Collapsed : Visibility.Visible;
         PhotoDeleteBtn.Visibility = _selecting ? Visibility.Visible : Visibility.Collapsed;
@@ -132,20 +141,20 @@ public partial class MainWindow
     void SelectMode(bool on)
     {
         _selecting = on;
-        foreach (var p in _photos) p.Selected = false;
+        foreach (var p in EveryPhoto) p.Selected = false;
         PhotoSay(on ? "Click the pictures to delete. Your phone asks before anything is moved to its trash." : "");
         PhotoState();
     }
 
-    void PhotoDelete_Click(object sender, RoutedEventArgs e) => DeletePhotos(_photos.Where(p => p.Selected).ToList());
+    void PhotoDelete_Click(object sender, RoutedEventArgs e) => DeletePhotos(_album.Where(p => p.Selected).ToList());
     void PhotoDelete_Menu(object sender, RoutedEventArgs e) { if (PhotoOf(sender) is { } p) DeletePhotos(new() { p }); }
 
     void PhotoList_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (e.Key == System.Windows.Input.Key.Escape && _selecting) { SelectMode(false); e.Handled = true; }
+        if (e.Key == System.Windows.Input.Key.Escape) { if (_selecting) SelectMode(false); else if (!_oldPhone) CloseAlbum(); e.Handled = true; return; }
         if (e.Key != System.Windows.Input.Key.Delete) return;
         e.Handled = true;
-        if (_selecting) DeletePhotos(_photos.Where(p => p.Selected).ToList());
+        if (_selecting) DeletePhotos(_album.Where(p => p.Selected).ToList());
         else if (PhotoOf(e.OriginalSource) is { } p) DeletePhotos(new() { p });
     }
 
@@ -158,7 +167,7 @@ public partial class MainWindow
         var req = Guid.NewGuid().ToString("N")[..12];
         _trashReqs[req] = items.Select(p => p.Id).ToList();
         _selecting = false;
-        foreach (var p in _photos) p.Selected = false;
+        foreach (var p in EveryPhoto) p.Selected = false;
         foreach (var p in items) { p.BusyText = ConfirmText; p.Busy = true; }
         PhotoSay("Asking your phone…");
         PhotoState();
@@ -178,7 +187,7 @@ public partial class MainWindow
     List<string> TrashOver(string req)
     {
         if (!_trashReqs.Remove(req, out var ids)) return new();
-        foreach (var p in _photos.Where(p => ids.Contains(p.Id))) p.Busy = false;
+        foreach (var p in EveryPhoto.Where(p => ids.Contains(p.Id))) p.Busy = false;
         return ids;
     }
 
@@ -201,8 +210,10 @@ public partial class MainWindow
         }
         var gone = (m["ids"] as JsonArray)?.Select(x => x?.ToString() ?? "").ToHashSet() ?? new();
         int n = 0;
+        n = EveryPhoto.Where(p => gone.Contains(p.Id)).Select(p => p.Id).Distinct().Count();
         for (int i = _photos.Count - 1; i >= 0; i--)
-            if (gone.Contains(_photos[i].Id)) { _photos.RemoveAt(i); n++; }
+            if (gone.Contains(_photos[i].Id)) _photos.RemoveAt(i);
+        GoneFromAlbums(gone);
         PhotoSay((n == 1 ? "1 picture" : n + " pictures") + " moved to your phone's trash, where you can restore " + (n == 1 ? "it." : "them."));
         PhotoState();
         if (_client.IsConnected) _ = _client.TrySendAsync(new JsonObject { ["t"] = "get_photos" }); // older ones fill the gap
@@ -211,6 +222,7 @@ public partial class MainWindow
     void PhotosRefresh_Click(object sender, RoutedEventArgs e)
     {
         if (_client.IsConnected) _ = _client.TrySendAsync(new JsonObject { ["t"] = "get_photos" });
+        if (_open != null && !_oldPhone) AskAlbum(0); else AskAlbums();
     }
 
     static PhotoItem? PhotoOf(object sender) =>
@@ -223,8 +235,10 @@ public partial class MainWindow
         if (!p.Busy) p.Selected = !p.Selected;
         PhotoState();
     }
+    void HomePhoto_Click(object sender, RoutedEventArgs e) { if (PhotoOf(sender) is { } p) FetchPhoto(p, "open"); }
     void PhotoOpen_Menu(object sender, RoutedEventArgs e) { if (PhotoOf(sender) is { } p) FetchPhoto(p, "open"); }
     void PhotoCopy_Menu(object sender, RoutedEventArgs e) { if (PhotoOf(sender) is { } p) FetchPhoto(p, "copy"); }
+    void PhotoShare_Menu(object sender, RoutedEventArgs e) { if (PhotoOf(sender) is { } p) FetchPhoto(p, "share"); }
     void PhotoFolder_Menu(object sender, RoutedEventArgs e) { if (PhotoOf(sender) is { } p) FetchPhoto(p, "folder"); }
 
     /// <summary>Gets the full picture from the phone (once), then opens, copies or shows it.</summary>
@@ -258,7 +272,34 @@ public partial class MainWindow
     internal static bool IsPicture(string path) => System.IO.Path.GetExtension(path).ToLowerInvariant()
         is ".jpg" or ".jpeg" or ".png" or ".gif" or ".webp" or ".bmp" or ".heic" or ".heif" or ".avif" or ".dng" or ".tif" or ".tiff";
 
-    static void PhotoThen(string path, string then)
+    string? _sharing;
+    Windows.ApplicationModel.DataTransfer.DataTransferManager? _share;
+
+    /// <summary>Windows' own share window: mail, WhatsApp, a nearby PC…</summary>
+    void ShareFile(string path)
+    {
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (_share == null)
+        {
+            _share = Windows.ApplicationModel.DataTransfer.DataTransferManagerInterop.GetForWindow(hwnd);
+            _share.DataRequested += async (_, e) =>
+            {
+                var wait = e.Request.GetDeferral();
+                try
+                {
+                    string p = _sharing!;
+                    e.Request.Data.Properties.Title = Path.GetFileName(p);
+                    e.Request.Data.SetStorageItems(new[] { await Windows.Storage.StorageFile.GetFileFromPathAsync(p) });
+                }
+                catch (Exception ex) { Diag.Log("share: " + ex.Message); e.Request.FailWithDisplayText("Couldn't open this picture."); }
+                finally { wait.Complete(); }
+            };
+        }
+        _sharing = path;
+        Windows.ApplicationModel.DataTransfer.DataTransferManagerInterop.ShowShareUIForWindow(hwnd);
+    }
+
+    void PhotoThen(string path, string then)
     {
         try
         {
@@ -273,6 +314,7 @@ public partial class MainWindow
                     Clipboard.SetImage(img);
                     ToastWindow.Show("Picture copied", "Paste it anywhere on the laptop.");
                     break;
+                case "share": ShareFile(path); break;
                 case "folder":
                     Process.Start(new ProcessStartInfo(Sys.Explorer) { ArgumentList = { "/select," + path } });
                     break;

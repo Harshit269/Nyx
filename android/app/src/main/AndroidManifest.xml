@@ -32,6 +32,7 @@
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" /> <!-- the game controller's rumble -->
     <!-- granted once over USB from the laptop (adb), never at install: lets Nyx switch its own
          laptop-control service on only while mirroring, so payment apps aren't blocked the rest of the time -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
@@ -147,6 +148,12 @@
             android:name=".TouchpadActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize|stateHidden" />
+        <!-- the phone as a game controller for the laptop -->
+        <activity
+            android:name=".ControllerActivity"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
         <activity
             android:name=".ScreenActivity"
             android:exported="false"

@@ -52,6 +52,7 @@ class PadOut {
         val t = o.optString("t")
         if (last != null && last.optString("t") == t) when (t) {
             "mouse", "scroll" -> { last.put("dx", last.optInt("dx") + o.optInt("dx")).put("dy", last.optInt("dy") + o.optInt("dy")); return false }
+            "pad" -> if (last.optInt("b") == o.optInt("b")) { waiting[waiting.size - 1] = o; return false } // no press is skipped
             "zoom" -> { last.put("d", last.optInt("d") + o.optInt("d")); return false }
         }
         waiting.add(o)

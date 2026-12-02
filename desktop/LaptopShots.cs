@@ -84,6 +84,37 @@ public static class LaptopShots
         return o;
     }
 
+    /// <summary>Moves these to the Recycle Bin. Only listed ones can be named; returns the ids that went.</summary>
+    public static List<string> Trash(IEnumerable<string> ids, Func<string, bool>? recycle = null)
+    {
+        recycle ??= Recycle;
+        var listed = Newest().ToDictionary(Id, f => f.FullName);
+        return ids.Distinct().Take(Limit).Where(id => listed.TryGetValue(id, out var path) && recycle(path)).ToList();
+    }
+
+    /// <summary>Into the Recycle Bin; where there is none Windows asks on the laptop rather than deleting for good.</summary>
+    static bool Recycle(string path)
+    {
+        var op = new SHFILEOPSTRUCT { wFunc = 3, pFrom = path + "\0\0", fFlags = 0x40 | 0x10 | 0x4 | 0x400 | 0x4000 };
+        return SHFileOperationW(ref op) == 0 && !op.fAnyOperationsAborted && !File.Exists(path);
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct SHFILEOPSTRUCT
+    {
+        public IntPtr hwnd;
+        public uint wFunc;
+        public string pFrom;
+        public string? pTo;
+        public ushort fFlags;
+        [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted;
+        public IntPtr hNameMappings;
+        public string? lpszProgressTitle;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern int SHFileOperationW(ref SHFILEOPSTRUCT op);
+
     public static string? Jpeg(string path, int longest, int quality)
     {
         try

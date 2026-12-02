@@ -18,6 +18,16 @@
     <Geometry x:Key="IconSettings">M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z</Geometry>
     <Geometry x:Key="IconSmartphone">M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z M11 18h2</Geometry>
     <Geometry x:Key="IconSend">M22 2L11 13 M22 2l-7 20-4-9-9-4 20-7z</Geometry>
+    <Geometry x:Key="IconCamera">M3 8a2 2 0 0 1 2-2h3l1.6-2.4h4.8L16 6h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8z M12 16.6a3.6 3.6 0 1 0 0-7.2 3.6 3.6 0 0 0 0 7.2z</Geometry>
+    <Geometry x:Key="IconHeart">M12 20.5 3.8 12.2a5 5 0 0 1 7-7.1L12 6.2l1.2-1.1a5 5 0 0 1 7 7.1L12 20.5z</Geometry>
+    <Geometry x:Key="IconDownload">M12 3v12 M7 10.5l5 5 5-5 M4 20h16</Geometry>
+    <Geometry x:Key="IconFolder">M3 7a2 2 0 0 1 2-2h4l2.2 2.6H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z</Geometry>
+    <Geometry x:Key="IconBack">M15 5l-7 7 7 7</Geometry>
+    <Geometry x:Key="IconMusic">M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z</Geometry>
+    <Geometry x:Key="IconToday">M5 20v-6 M12 20V4 M19 20v-9</Geometry>
+    <Geometry x:Key="IconClock">M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 6v6l4 2</Geometry>
+    <Geometry x:Key="IconBattery">M4 7h13a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z M22.5 11v2 M6 11v2 M10 11v2</Geometry>
+    <Geometry x:Key="IconPencil">M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z</Geometry>
     <Geometry x:Key="IconClose">M18 6L6 18 M6 6l12 12</Geometry>
     <Geometry x:Key="IconPlus">M12 5v14 M5 12h14</Geometry>
     <Geometry x:Key="IconSearch">M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.35-4.35</Geometry>

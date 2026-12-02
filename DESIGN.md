@@ -16,10 +16,15 @@ dashboard (Haulix): an icon rail, a top bar with live status, then rounded tiles
   pill (name plus "Wi-Fi" or "Bluetooth"), whose red dot pulses while the link is
   live, then the theme button: a 7x7 dot sun that redraws itself into a moon in
   a diagonal sweep (`DotIcon`), with the sun's centre dot in red.
-- **Pages** are tiles with a 20 px radius on the canvas. The Overview grid holds
-  Phone (connection and link facts) beside Now playing (two columns); Latest
-  notifications (two columns) beside Quick actions; then Today (dot-matrix count and
-  a 12-hour dot chart) beside Unread texts (two columns).
+- **Pages** are tiles with a 20 px radius on the canvas. The Overview is yours to
+  arrange (`HomeLayout`, 16 columns). As it comes: Phone beside Now playing; Notifications
+  beside Quick actions; then Today (dot-matrix count and a 12-hour dot chart) beside
+  Unread texts. Clock, Battery and Photos can be added. While editing, widgets get dotted
+  frames, and a red dotted outline shows where the held one lands.
+- **Photos** is a grid of albums, each a mosaic of three pictures; an opened one is
+  grouped by day. **Settings** has tabs.
+- **Lyrics** lie on the blurred page and cover, in the card or over the whole window; the song's
+  progress is a row of dots with the moment in red.
 - Lists are rows inside tiles, never cards inside cards.
 
 ## Tokens

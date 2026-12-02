@@ -2,6 +2,9 @@ package com.amak.phonebridge
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.Intent
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -11,12 +14,15 @@ import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.format.DateUtils
 import android.util.Base64
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -29,6 +35,7 @@ import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.max
 import kotlin.math.min
@@ -36,7 +43,7 @@ import kotlin.math.roundToInt
 
 /**
  * The laptop's newest screenshots. Nothing is sent until this screen is open, and nothing is
- * kept on the phone unless you tap Save.
+ * kept on the phone unless you tap Save or Share. Deleting moves them to the laptop's Recycle Bin.
  */
 class ShotsActivity : Activity() {
     companion object {
@@ -46,6 +53,12 @@ class ShotsActivity : Activity() {
         /** {t:"shots"} and {t:"shot"} from the laptop (on the link's thread: decode here). */
         fun onMessage(o: JSONObject) {
             if (current == null) return // no screen open: nothing was asked for
+            if (o.optString("t") == "shot_trash_done") {
+                val ids = HashSet<String>()
+                o.optJSONArray("ids")?.let { a -> for (i in 0 until min(a.length(), 60)) ids.add(a.optString(i)) }
+                main.post { current?.trashed(ids) }
+                return
+            }
             if (o.optString("t") == "shot") {
                 val b = decode(o.optString("data"), 3_000_000)
                 main.post { current?.opened(o.optString("id"), b) }
@@ -62,7 +75,12 @@ class ShotsActivity : Activity() {
             main.post { current?.listed(o.optBoolean("on"), o.optString("stamp"), items) }
         }
 
-        private fun decode(b64: String, limit: Int): Bitmap? {
+        /** A file from the laptop is in Downloads/Nyx: maybe one you're sharing. */
+        fun arrived(name: String, uri: Uri) { if (current != null) main.post { current?.gotFile(name, uri) } }
+
+        fun showing() = current != null
+
+        internal fun decode(b64: String, limit: Int): Bitmap? {
             if (b64.isEmpty() || b64.length > limit) return null
             return try {
                 val b = Base64.decode(b64, Base64.DEFAULT)
@@ -92,6 +110,9 @@ class ShotsActivity : Activity() {
     private lateinit var viewer: LinearLayout
     private lateinit var image: ZoomView
     private lateinit var viewerNote: TextView
+    private lateinit var title: TextView
+    private lateinit var bar: LinearLayout
+    private val picked = LinkedHashSet<String>()
     private val adapter = Adapter()
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
@@ -122,11 +143,12 @@ class ShotsActivity : Activity() {
         top.gravity = Gravity.CENTER_VERTICAL
         val names = LinearLayout(this)
         names.orientation = LinearLayout.VERTICAL
-        names.addView(label("Laptop screenshots", 22f, ink, true))
+        title = label("Laptop screenshots", 22f, ink, true)
+        names.addView(title)
         sub = label("", 13f, dim, false)
         names.addView(sub)
         top.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(close { finish() })
+        top.addView(close { if (picked.isEmpty()) finish() else unpick() })
         page.addView(top)
 
         val body = FrameLayout(this)
@@ -138,13 +160,23 @@ class ShotsActivity : Activity() {
         grid.setPadding(0, dp(16), 0, dp(24))
         grid.isVerticalScrollBarEnabled = false
         grid.adapter = adapter
-        grid.setOnItemClickListener { _, _, i, _ -> shots.getOrNull(i)?.let { show(it) } }
+        grid.setOnItemClickListener { _, _, i, _ -> shots.getOrNull(i)?.let { if (picked.isEmpty()) show(it) else pick(it) } }
+        grid.setOnItemLongClickListener { v, _, i, _ ->
+            shots.getOrNull(i)?.let { v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); pick(it) }
+            true
+        }
         body.addView(grid, FrameLayout.LayoutParams(-1, -1))
         empty = label("", 15f, dim, false)
         empty.gravity = Gravity.CENTER
         empty.setPadding(dp(24), 0, dp(24), dp(60))
         body.addView(empty, FrameLayout.LayoutParams(-1, -1))
         page.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+        bar = LinearLayout(this)
+        bar.visibility = View.GONE
+        bar.setPadding(0, dp(12), 0, dp(16))
+        button(bar, "Share", true) { share(shots.filter { it.id in picked }) }
+        button(bar, "Delete", false) { askDelete(shots.filter { it.id in picked }) }
+        page.addView(bar)
         root.addView(page, FrameLayout.LayoutParams(-1, -1))
 
         // one picture, full screen
@@ -153,28 +185,54 @@ class ShotsActivity : Activity() {
         viewer.setBackgroundColor(black)
         viewer.isClickable = true // nothing behind it gets the taps
         viewer.visibility = View.GONE
-        val bar = LinearLayout(this)
-        bar.gravity = Gravity.CENTER_VERTICAL
-        bar.setPadding(dp(16), dp(14), dp(16), dp(8))
+        val head = LinearLayout(this)
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.setPadding(dp(16), dp(14), dp(16), dp(8))
         viewerNote = label("", 13f, dim, false)
         viewerNote.maxLines = 2
-        bar.addView(viewerNote, LinearLayout.LayoutParams(0, -2, 1f))
-        bar.addView(close { hide() })
-        viewer.addView(bar)
+        head.addView(viewerNote, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(close { hide() })
+        viewer.addView(head)
         image = ZoomView(this)
         viewer.addView(image, LinearLayout.LayoutParams(-1, 0, 1f))
-        val save = label("Save to phone", 15f, black, true)
-        save.gravity = Gravity.CENTER
-        save.background = GradientDrawable().apply { setColor(ink); cornerRadius = dp(24).toFloat() }
-        save.setOnClickListener {
-            val s = open ?: return@setOnClickListener
-            if (!linked()) { viewerNote.text = "Your laptop isn't linked."; return@setOnClickListener }
-            send(JSONObject().put("t", "shot_save").put("id", s.id))
-            viewerNote.text = "Saving the full picture to Downloads/Nyx…"
+        val acts = LinearLayout(this)
+        acts.setPadding(dp(16), dp(12), dp(16), dp(16))
+        button(acts, "Share", true) { open?.let { share(listOf(it)) } }
+        button(acts, "Save to phone", false, 1.4f) {
+            val s = open
+            if (s == null) {}
+            else if (!linked()) say("Your laptop isn't linked.")
+            else {
+                send(JSONObject().put("t", "shot_save").put("id", s.id))
+                say("Saving the full picture to Downloads/Nyx…")
+            }
         }
-        viewer.addView(save, LinearLayout.LayoutParams(-1, dp(48)).also { it.setMargins(dp(16), dp(12), dp(16), dp(16)) })
+        button(acts, "Delete", false) { open?.let { askDelete(listOf(it)) } }
+        viewer.addView(acts)
         root.addView(viewer, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
+        fromPop(intent)
+    }
+
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); fromPop(i) }
+
+    // the pop-up's screenshot, to open (and share) once the list is here
+    private var popId = ""
+    private var popShare = false
+    private fun fromPop(i: Intent?) {
+        popId = i?.getStringExtra(ShotPop.EXTRA_ID) ?: return
+        popShare = i.getBooleanExtra(ShotPop.EXTRA_SHARE, false)
+        i.removeExtra(ShotPop.EXTRA_ID) // not again after turning the phone
+        ShotPop.clear(this)
+        popOpen()
+    }
+
+    private fun popOpen() {
+        val s = shots.firstOrNull { it.id == popId } ?: return
+        popId = ""
+        unpick()
+        show(s)
+        if (popShare) share(listOf(s))
     }
 
     override fun onResume() {
@@ -187,13 +245,15 @@ class ShotsActivity : Activity() {
     override fun onPause() {
         super.onPause()
         main.removeCallbacks(poll)
+        main.removeCallbacks(late)
+        wanted = emptyList()
         if (current === this) current = null
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         @Suppress("DEPRECATION")
-        if (open != null) hide() else super.onBackPressed()
+        if (open != null) hide() else if (picked.isNotEmpty()) unpick() else super.onBackPressed()
     }
 
     private fun listed(on: Boolean, newStamp: String, items: List<Shot>) {
@@ -201,14 +261,23 @@ class ShotsActivity : Activity() {
         off = !on
         shots = if (on) items else emptyList()
         stamp = if (on) newStamp else ""
+        picked.retainAll(shots.map { it.id }.toSet())
         adapter.notifyDataSetChanged()
         state()
+        if (popId.isNotEmpty()) {
+            popOpen()
+            if (popId.isNotEmpty() && answered) { popId = ""; say("That screenshot isn't on the laptop any more.") }
+        }
     }
 
     private fun state() {
+        title.text = if (picked.isEmpty()) "Laptop screenshots" else "${picked.size} picked"
+        bar.visibility = if (picked.isEmpty()) View.GONE else View.VISIBLE
         sub.text = when {
             !linked() -> "Laptop not linked"
             shots.isEmpty() -> ""
+            message.isNotEmpty() -> message
+            picked.isNotEmpty() -> "Tap more to pick them"
             else -> "${shots.size} newest"
         }
         empty.visibility = if (shots.isEmpty()) View.VISIBLE else View.GONE
@@ -236,6 +305,102 @@ class ShotsActivity : Activity() {
         else viewerNote.text = "The laptop couldn't open this one. It may have been deleted there."
     }
 
+    // ------------------------------------------------------------------ several at once
+
+    private fun pick(s: Shot) {
+        if (!picked.remove(s.id)) picked.add(s.id)
+        adapter.notifyDataSetChanged()
+        state()
+    }
+
+    private fun unpick() { picked.clear(); adapter.notifyDataSetChanged(); state() }
+
+    private var message = ""
+    private val quiet = Runnable { message = ""; state() }
+    private fun say(s: String) {
+        if (open != null) { viewerNote.text = s; return }
+        message = s
+        main.removeCallbacks(quiet)
+        main.postDelayed(quiet, 6000)
+        state()
+    }
+
+    // ------------------------------------------------------------------ sharing: the full pictures come first, then any app
+
+    private val saved = HashMap<String, Uri>() // what already came over while this was open, by id
+    private var wanted: List<Shot> = emptyList()
+    private val late = Runnable { wanted = emptyList(); say("The laptop didn't send it. Try again.") }
+
+    private fun share(list: List<Shot>) {
+        if (list.isEmpty()) return
+        wanted = list.take(20) // what the laptop sends in one go
+        val missing = wanted.filter { it.id !in saved }
+        if (missing.isEmpty()) { shareNow(); return }
+        if (!linked()) { wanted = emptyList(); say("Your laptop isn't linked."); return }
+        if (Build.VERSION.SDK_INT < 29) { wanted = emptyList(); say("Sharing needs Android 10. Use Save to phone."); return }
+        send(JSONObject().put("t", "shot_save").put("id", missing[0].id).put("ids", JSONArray(missing.map { it.id })))
+        say(if (missing.size == 1) "Getting the full picture…" else "Getting ${missing.size} pictures…")
+        main.removeCallbacks(late)
+        main.postDelayed(late, 60_000)
+    }
+
+    private fun gotFile(name: String, uri: Uri) {
+        val s = wanted.firstOrNull { it.id !in saved && FileShare.safeName(it.name) == name } ?: return
+        saved[s.id] = uri
+        if (wanted.all { it.id in saved }) shareNow()
+        else { main.removeCallbacks(late); main.postDelayed(late, 60_000) }
+    }
+
+    private fun shareNow() {
+        main.removeCallbacks(late)
+        val uris = ArrayList(wanted.mapNotNull { saved[it.id] })
+        wanted = emptyList()
+        if (uris.isEmpty()) return
+        say("Also saved in Downloads/Nyx.")
+        val i = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+        else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        i.type = if (uris.size == 1) contentResolver.getType(uris[0]) ?: "image/*" else "image/*"
+        i.clipData = ClipData.newUri(contentResolver, "Screenshot", uris[0]).also { c -> uris.drop(1).forEach { c.addItem(ClipData.Item(it)) } }
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try { startActivity(Intent.createChooser(i, null)) } catch (e: Exception) { say("No app can take it.") }
+    }
+
+    // ------------------------------------------------------------------ deleting
+
+    private fun askDelete(list: List<Shot>) {
+        if (list.isEmpty()) return
+        if (!linked()) { say("Your laptop isn't linked."); return }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(if (list.size == 1) "Delete this screenshot?" else "Delete ${list.size} screenshots?")
+            .setMessage("It's deleted from your laptop. You can get it back from the Recycle Bin there.".let { if (list.size == 1) it else "They're deleted from your laptop. You can get them back from the Recycle Bin there." })
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Delete") { _, _ ->
+                send(JSONObject().put("t", "shot_trash").put("ids", JSONArray(list.map { it.id })))
+                asked = list.size
+                say("Deleting…")
+                main.postDelayed(unanswered, 15_000)
+            }.show()
+    }
+
+    private var asked = 0
+    private val unanswered = Runnable { asked = 0; say("The laptop didn't answer. Check that Nyx there is up to date.") }
+
+    private fun trashed(ids: Set<String>) {
+        main.removeCallbacks(unanswered)
+        val failed = asked - ids.size
+        asked = 0
+        if (open?.id in ids) hide()
+        shots = shots.filter { it.id !in ids }
+        picked.removeAll(ids)
+        stamp = "" // older ones fill the gap
+        adapter.notifyDataSetChanged()
+        say(when {
+            ids.isEmpty() -> "The laptop couldn't delete it."
+            failed > 0 -> "Deleted ${ids.size}; $failed couldn't be."
+            else -> if (ids.size == 1) "Deleted. It's in the laptop's Recycle Bin." else "Deleted ${ids.size}. They're in the laptop's Recycle Bin."
+        })
+    }
+
     private fun hide() {
         open = null
         viewer.visibility = View.GONE
@@ -245,6 +410,16 @@ class ShotsActivity : Activity() {
     private fun label(s: String, size: Float, color: Int, bold: Boolean) = TextView(this).apply {
         text = s; textSize = size; setTextColor(color)
         if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    }
+
+    private fun button(row: LinearLayout, s: String, strong: Boolean, weight: Float = 1f, go: () -> Unit) {
+        val b = label(s, 15f, if (strong) black else ink, true)
+        b.gravity = Gravity.CENTER
+        b.background = GradientDrawable().apply { setColor(if (strong) ink else tile); cornerRadius = dp(24).toFloat() }
+        b.isClickable = true
+        b.isFocusable = true
+        b.setOnClickListener { go() }
+        row.addView(b, LinearLayout.LayoutParams(0, dp(48), weight).also { if (row.childCount > 0) it.marginStart = dp(8) })
     }
 
     private fun close(onClick: () -> Unit): View {
@@ -274,10 +449,13 @@ class ShotsActivity : Activity() {
                 addView(label("", 12f, dim, false).apply { setPadding(dp(4), dp(6), 0, 0) })
             }
             val s = shots[i]
-            (box.getChildAt(0) as ImageView).setImageBitmap(s.thumb)
+            (box.getChildAt(0) as ImageView).apply {
+                setImageBitmap(s.thumb)
+                alpha = if (picked.isEmpty() || s.id in picked) 1f else 0.4f
+            }
             val ago = DateUtils.getRelativeTimeSpanString(s.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
             (box.getChildAt(1) as TextView).text = ago
-            box.contentDescription = "Screenshot, $ago"
+            box.contentDescription = "Screenshot, $ago" + if (s.id in picked) ", picked" else ""
             return box
         }
     }

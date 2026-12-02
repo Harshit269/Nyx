@@ -7,18 +7,18 @@ public class MirrorTests
 {
     const string Mdns =
         "List of discovered mdns services\n" +
-        "adb-R5CT10ABCDE-AbCdEf\t_adb-tls-pairing._tcp\t192.168.29.35:41111\n" +
-        "adb-R5CT10ABCDE-AbCdEf\t_adb-tls-connect._tcp\t192.168.29.35:37425\n" +
-        "adb-OTHERPHONE-xyz\t_adb-tls-connect._tcp\t192.168.29.80:40000\n";
+        "adb-R5CT10ABCDE-AbCdEf\t_adb-tls-pairing._tcp\t192.168.50.35:41111\n" +
+        "adb-R5CT10ABCDE-AbCdEf\t_adb-tls-connect._tcp\t192.168.50.35:37425\n" +
+        "adb-OTHERPHONE-xyz\t_adb-tls-connect._tcp\t192.168.50.80:40000\n";
 
     [Fact]
     public void Wireless_debugging_port_is_found_for_this_phone_only()
     {
-        Assert.Equal("192.168.29.35:37425", Mirror.FindWirelessPort(Mdns, "192.168.29.35"));
-        Assert.Equal("192.168.29.80:40000", Mirror.FindWirelessPort(Mdns, "192.168.29.80"));
-        Assert.Null(Mirror.FindWirelessPort(Mdns, "192.168.29.99"));     // not on the network
-        Assert.Null(Mirror.FindWirelessPort("", "192.168.29.35"));
-        Assert.Null(Mirror.FindWirelessPort("x\t_adb-tls-connect._tcp\t192.168.29.35:99999", "192.168.29.35")); // bad port
+        Assert.Equal("192.168.50.35:37425", Mirror.FindWirelessPort(Mdns, "192.168.50.35"));
+        Assert.Equal("192.168.50.80:40000", Mirror.FindWirelessPort(Mdns, "192.168.50.80"));
+        Assert.Null(Mirror.FindWirelessPort(Mdns, "192.168.50.99"));     // not on the network
+        Assert.Null(Mirror.FindWirelessPort("", "192.168.50.35"));
+        Assert.Null(Mirror.FindWirelessPort("x\t_adb-tls-connect._tcp\t192.168.50.35:99999", "192.168.50.35")); // bad port
     }
 
     [Theory]
@@ -33,7 +33,7 @@ public class MirrorTests
 
     [Theory]
     [InlineData("adb: device unauthorized.", "allowed this laptop")]
-    [InlineData("INFO: Connected to 192.168.29.35:5555\nadb: error: failed to get feature set: device unauthorized.", "Connected over Wi-Fi, but")]
+    [InlineData("INFO: Connected to 192.168.50.35:5555\nadb: error: failed to get feature set: device unauthorized.", "Connected over Wi-Fi, but")]
     [InlineData("ERROR: Could not find any ADB device", "No phone found")]
     [InlineData("adb: more than one device/emulator", "More than one")]
     [InlineData("failed to connect to '10.0.0.5:5555': Connection refused", "refused")]

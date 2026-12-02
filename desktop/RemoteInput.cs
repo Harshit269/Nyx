@@ -39,7 +39,7 @@ public static class RemoteInput
     }
 
     /// <summary>Whether this is a message for the phone's Mousepad.</summary>
-    public static bool Is(string? t) => t is "mouse" or "click" or "btn" or "scroll" or "zoom" or "gesture" or "key" or "type";
+    public static bool Is(string? t) => t is "mouse" or "click" or "btn" or "scroll" or "zoom" or "gesture" or "key" or "type" || PhonePad.Is(t);
 
     /// <summary>Carries out one message. Returns false for something it doesn't do.</summary>
     public static bool Handle(JsonObject m)
@@ -98,7 +98,7 @@ public static class RemoteInput
         Held.Clear();
     }
 
-    static int Int(JsonObject m, string k) { try { return m[k]?.GetValue<int>() ?? 0; } catch { return 0; } }
+    internal static int Int(JsonObject m, string k) { try { return m[k]?.GetValue<int>() ?? 0; } catch { return 0; } }
     internal static int Amount(JsonObject m, string k, int max) => Clamp(Int(m, k), max);
     internal static int Clamp(int v, int max) => Math.Clamp(v, -max, max);
 

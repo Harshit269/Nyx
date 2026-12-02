@@ -196,6 +196,7 @@ class TouchpadActivity : Activity() {
         row.addView(label("Mousepad", 18f, P.ink, bold = true).also { it.setPadding(dp(4), 0, dp(10), 0) })
         status = label("", 12f, P.text2)
         row.addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(icon(R.drawable.ic_gamepad, "Controller") { startActivity(android.content.Intent(this, ControllerActivity::class.java)) }, LinearLayout.LayoutParams(dp(44), dp(44)))
         feelBtn = icon(R.drawable.ic_sliders, "Speed and scrolling") { feel.visibility = if (feel.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
         row.addView(feelBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
         val close = label("✕", 17f, P.ink)

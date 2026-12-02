@@ -74,6 +74,49 @@ public class PhotoItemTests
     public void BrokenPreviewIsIgnored() => Assert.Null(PhotoItem.Image("not base64!"));
 }
 
+public class AlbumTests
+{
+    [Theory]
+    [InlineData("all", true)]
+    [InlineData("-1739773001", true)]
+    [InlineData("", false)]
+    [InlineData("recent", false)]
+    [InlineData("1;2", false)]
+    public void Ids(string id, bool ok) => Assert.Equal(ok, AlbumItem.From(new JsonObject { ["id"] = id }) != null);
+
+    [Fact]
+    public void Odd_values_are_put_right()
+    {
+        var a = AlbumItem.From(new JsonObject { ["id"] = "1", ["name"] = new string('x', 500), ["count"] = -4, ["covers"] = new JsonArray("junk", 5) })!;
+        Assert.Equal(80, a.Name.Length);
+        Assert.Equal(0, a.Count);
+        Assert.Empty(a.Covers);
+        Assert.Equal("Pictures", AlbumItem.From(new JsonObject { ["id"] = "1", ["count"] = "x" })!.Name);
+    }
+
+    [Fact]
+    public void Days()
+    {
+        var today = new DateTime(2026, 12, 3);
+        Assert.Equal("Today", PhotoItem.DayOf(today.AddHours(5), today));
+        Assert.Equal("Yesterday", PhotoItem.DayOf(today.AddMinutes(-1), today));
+        Assert.Equal(today.AddDays(-4).ToString("dddd"), PhotoItem.DayOf(today.AddDays(-4), today));
+        Assert.Equal(today.AddMonths(-2).ToString("MMMM"), PhotoItem.DayOf(today.AddMonths(-2), today));
+        Assert.Equal(today.AddYears(-1).ToString("MMMM yyyy"), PhotoItem.DayOf(today.AddYears(-1), today));
+    }
+
+    [Fact]
+    public void Rows()
+    {
+        static PhotoItem P(int id, int daysAgo) => PhotoItem.From(new JsonObject { ["id"] = id.ToString(), ["time"] = DateTimeOffset.Now.AddDays(-daysAgo).ToUnixTimeMilliseconds() })!;
+        var rows = PhotoRow.Make(new[] { P(1, 0), P(2, 0), P(3, 0), P(4, 1), P(5, 400) }, 2, 160);
+        Assert.Equal(new[] { 0, 2, 1, 0, 1, 0, 1 }, rows.Select(r => r.Items.Count));
+        Assert.Equal("Today", rows[0].Head);
+        Assert.Equal("Yesterday", rows[3].Head);
+        Assert.Empty(PhotoRow.Make(Array.Empty<PhotoItem>(), 4, 160));
+    }
+}
+
 public class SquareGridTests
 {
     [Theory]

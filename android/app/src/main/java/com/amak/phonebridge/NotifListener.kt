@@ -79,6 +79,8 @@ class NotifListener : NotificationListenerService() {
         val n = sbn.notification ?: return null
         if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return null
         val ex = n.extras ?: return null
+        // a player's controls (Spotify, YouTube): Now playing shows those, and every song would be another one
+        if (ex.containsKey(Notification.EXTRA_MEDIA_SESSION) || n.category == Notification.CATEGORY_TRANSPORT) return null
         val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
         val body = (ex.getCharSequence(Notification.EXTRA_BIG_TEXT)
             ?: ex.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: ""

@@ -548,7 +548,7 @@ public sealed class SecondScreen : IDisposable
     }
 
     /// <summary>Real pixels on every monitor for the current thread, undone on Dispose.</summary>
-    static IDisposable PerMonitorDpi()
+    internal static IDisposable PerMonitorDpi()
     {
         IntPtr old = IntPtr.Zero;
         try { old = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch { } // PER_MONITOR_AWARE_V2

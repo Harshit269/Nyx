@@ -27,6 +27,10 @@ a week.
 - **The USB link** listens on the phone's internal address (127.0.0.1) only, reached through
   adb's port forwarding over the cable; it uses the same pairing proof and encryption as Wi-Fi.
 
+- **Online questions** (GitHub for updates, LRCLIB for lyrics you open, YouTube for the picture of a video playing on the
+  phone) go over HTTPS with no account, cookies or identifiers. Answers are size-limited and only read as text or a picture.
+- **The controller** is a virtual one, plugged in only while your paired phone has its screen open.
+
 ## What it doesn't protect against
 
 - Someone who can already run programs as you on the laptop, or who has your unlocked

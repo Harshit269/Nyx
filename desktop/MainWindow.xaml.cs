@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using System.Windows;
@@ -122,6 +122,7 @@ public partial class MainWindow : Window
         LaptopSound.RestoreIfLeftMuted();
         ScreenSoundBox.IsChecked = AppPrefs.Get("screenSound", false);
         _screenSoundReady = true;
+        InitHome();
         InitPhoneExtras();
         InitUpdates();
         MirrorSoundBox.IsChecked = AppPrefs.Get("mirrorSound", true);
@@ -158,7 +159,7 @@ public partial class MainWindow : Window
         SetupNotifApps();
         // once a minute: the dots move along with the clock, and the date turns over at midnight
         var minute = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
-        minute.Tick += (_, _) => { PageSub.Text = DateTime.Now.ToString("dddd, d MMMM"); RefreshToday(); };
+        minute.Tick += (_, _) => { PageSub.Text = DateTime.Now.ToString("dddd, d MMMM"); RefreshToday(); RefreshNotifAppsDaily(); };
         minute.Start();
 
         int start = PageHome;
@@ -176,6 +177,9 @@ public partial class MainWindow : Window
         for (int i = 0; i < _pages.Length; i++)
             _pages[i].Visibility = i == page ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = PageNames[page].ToUpperInvariant();
+        LyricsPane?.Close(); // a pop-up was clicked
+        EditHome(false);
+        HomeEditBtn.Visibility = page == PageHome ? Visibility.Visible : Visibility.Collapsed;
         // Messages always opens on the list with no conversation open; pick one to read it
         if (page == PageSms && _lastPage != PageSms && !_composing && ConvList.SelectedItem != null)
         {
@@ -185,9 +189,9 @@ public partial class MainWindow : Window
         }
         _lastPage = page;
         if (page == PageNotifications) _nav[PageNotifications].Count = 0;
-        if (page == PagePictures) _nav[PagePictures].Count = 0;
+        if (page == PagePictures) { _nav[PagePictures].Count = 0; PhotosOpened(); }
         if (page == PageScreen) RefreshMirror();
-        if (_pages[page] == PageSettings) _ = RefreshWakeSetup();
+        if (_pages[page] == PageSettings) { _ = RefreshWakeSetup(); _ = RefreshPadDriver(); }
         Enter(_pages[page]);
         Dispatcher.InvokeAsync(MovePuck, System.Windows.Threading.DispatcherPriority.Loaded);
     }
@@ -966,6 +970,7 @@ public partial class MainWindow : Window
         _lan.Dispose();
         _client.Close();
         _pump.Dispose();
+        _padMade?.Dispose();
         CloseCallWindow();
     }
 
@@ -1108,6 +1113,7 @@ public partial class MainWindow : Window
         // green while charging, red when low, yellow in battery saver, plain otherwise
         string tone = charging ? "Charge" : pct >= 0 && pct <= 15 ? "Red" : saver ? "Saver" : "Ink";
         BatteryFill.SetResourceReference(Border.BackgroundProperty, tone);
+        HomeBattery(pct, tone, charging ? "Charging" : saver ? "Battery saver is on" : pct is >= 0 and <= 15 ? "Low" : "");
         BatteryText.SetResourceReference(TextBlock.ForegroundProperty, tone);
         BatteryText.ToolTip = charging ? "Charging" : saver ? "Battery saver is on" : pct >= 0 && pct <= 15 ? "Battery low" : null;
         if (_linkKind.Length > 0)
@@ -2078,6 +2084,7 @@ public partial class MainWindow : Window
             if (!NotifApps.Valid(pkg)) continue;
             _appRows.Add(new NotifAppRow { Pkg = pkg, Name = name.Length > 0 ? name : pkg, On = !NotifApps.IsMuted(pkg) });
         }
+        _notifAppsAt = DateTime.UtcNow;
         RefreshNotifAppsText();
     }
 
@@ -2086,13 +2093,39 @@ public partial class MainWindow : Window
         NotifAppsEmpty.Visibility = _appRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         int off = _appRows.Count(r => !r.On);
         NotifAppsSub.Text = "Pick which apps' notifications come to this laptop. Switched off, they stay on your phone only: no pop-up here and not counted in Today." +
-                            (off > 0 ? $" {off} switched off." : "");
+                            (off > 0 ? $" {off} switched off." : "") +
+                            (_notifAppsAt != default ? $" Updated {_notifAppsAt.ToLocalTime():d MMM, HH:mm}." : "");
     }
 
     async Task SyncNotifAppsAsync()
     {
         await SendNotifMuteAsync();
-        await _client.TrySendAsync(new JsonObject { ["t"] = "get_notif_apps" });
+        await AskNotifAppsAsync();
+    }
+
+    DateTime _notifAppsAsked, _notifAppsAt; // UTC
+
+    Task AskNotifAppsAsync()
+    {
+        _notifAppsAsked = DateTime.UtcNow;
+        return _client.TrySendAsync(new JsonObject { ["t"] = "get_notif_apps" });
+    }
+
+    /// <summary>Connecting loads the list; a link that stays up gets a new one once a day.</summary>
+    void RefreshNotifAppsDaily()
+    {
+        if (_client.IsConnected && DateTime.UtcNow - _notifAppsAsked >= TimeSpan.FromDays(1)) _ = AskNotifAppsAsync();
+    }
+
+    async void NotifAppsRefresh_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_client.IsConnected) { ToastWindow.Show("No phone connected", "Connect your phone to refresh its apps."); return; }
+        NotifAppsRefreshBtn.IsEnabled = false;
+        var asked = DateTime.UtcNow;
+        await AskNotifAppsAsync();
+        for (int i = 0; i < 50 && _notifAppsAt < asked; i++) await Task.Delay(100); // a moment for the phone to answer
+        NotifAppsRefreshBtn.IsEnabled = true;
+        if (_notifAppsAt < asked) ToastWindow.Show("Couldn't refresh", "Your phone didn't answer. Try again in a moment.");
     }
 
     Task SendNotifMuteAsync() =>
@@ -2132,11 +2165,14 @@ public partial class MainWindow : Window
         RefreshToday();
     }
 
+    void SettingsTab_Checked(object sender, RoutedEventArgs e) => SettingsScroll?.ScrollToTop();
+
     async void ChooseNotifApps_Click(object sender, RoutedEventArgs e)
     {
         NavList.SelectedIndex = PageSetup;
+        TabNotifs.IsChecked = true;
         await Dispatcher.InvokeAsync(() => NotifAppsCard.BringIntoView(new Rect(0, 0, 1, 1)), System.Windows.Threading.DispatcherPriority.Loaded); // its title at the top
-        if (_client.IsConnected) await _client.TrySendAsync(new JsonObject { ["t"] = "get_notif_apps" }); // fresh list
+        if (_client.IsConnected) await AskNotifAppsAsync(); // fresh list
     }
 
     async void ClearNotifs_Click(object sender, RoutedEventArgs e)
@@ -2503,6 +2539,7 @@ public partial class MainWindow : Window
     /// <summary>Esc on Messages closes the open conversation and goes back to the empty view.</summary>
     void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && Home.Editing && !Home.Holding) { EditHome(false); e.Handled = true; return; }
         if (e.Key != Key.Escape || NavList.SelectedIndex != PageSms) return;
         if (ConvList.SelectedItem == null && !_composing) return;
         ConvList.SelectedItem = null;

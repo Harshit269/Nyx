@@ -176,6 +176,7 @@ object FileShare {
                     return done(id, false, "The phone couldn't save it.")
                 }
                 received(c, f)
+                f.uri?.let { ShotsActivity.arrived(f.name, it) }
                 return done(id, true, "Saved on the phone in Downloads/Nyx.")
             }
             "file_cancel" -> abort(c, id)

@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.database.ContentObserver
+import android.database.Cursor
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -19,8 +20,9 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Recent photos and screenshots on the laptop. Only after you allow Nyx to see your photos
- * (Nyx > Photos on laptop). The laptop gets small previews of the newest pictures; a full
+ * Photos and screenshots on the laptop. Only after you allow Nyx to see your photos
+ * (Nyx > Photos on laptop). The laptop gets small previews of the newest pictures, and of an album
+ * when you open it there; a full
  * picture is sent only when you click it on the laptop. New screenshots are announced, so
  * the laptop can show them straight away.
  */
@@ -60,33 +62,122 @@ object PhotoShare {
         observer = null
     }
 
-    private class Pic(val id: Long, val name: String, val added: Long, val shot: Boolean, val uri: Uri)
+    private class Pic(val id: Long, val name: String, val added: Long, val shot: Boolean, val uri: Uri, val album: String)
 
     private fun query(ctx: Context, limit: Int, after: Long = 0L): List<Pic> {
         val out = ArrayList<Pic>()
         val cols = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME,
             MediaStore.Images.Media.DATE_ADDED,
-            if (Build.VERSION.SDK_INT >= 29) MediaStore.Images.Media.RELATIVE_PATH else @Suppress("DEPRECATION") MediaStore.Images.Media.DATA)
+            pathColumn(), MediaStore.Images.Media.BUCKET_ID)
         val where = if (after > 0) "${MediaStore.Images.Media.DATE_ADDED} > ?" else null
         val args = if (after > 0) arrayOf(after.toString()) else null
         try {
             ctx.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cols, where, args,
                 "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
                 while (c.moveToNext() && out.size < limit) {
-                    val id = c.getLong(0)
-                    val name = c.getString(1) ?: "photo.jpg"
-                    val path = c.getString(3).orEmpty()
-                    val shot = path.contains("Screenshot", ignoreCase = true) || name.startsWith("Screenshot", ignoreCase = true)
-                    out.add(Pic(id, name, c.getLong(2), shot,
-                        ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)))
+                    out.add(pic(c))
                 }
             }
         } catch (e: Exception) {}
         return out
     }
 
-    private fun thumb(ctx: Context, uri: Uri): String? = try {
-        val b: Bitmap = if (Build.VERSION.SDK_INT >= 29) ctx.contentResolver.loadThumbnail(uri, Size(320, 320), null)
+    private fun pathColumn() = if (Build.VERSION.SDK_INT >= 29) MediaStore.Images.Media.RELATIVE_PATH else @Suppress("DEPRECATION") MediaStore.Images.Media.DATA
+
+    /** _ID, DISPLAY_NAME, DATE_ADDED, path, BUCKET_ID. */
+    private fun pic(c: Cursor): Pic {
+        val id = c.getLong(0)
+        val name = c.getString(1) ?: "photo.jpg"
+        val path = c.getString(3).orEmpty()
+        val shot = path.contains("Screenshot", ignoreCase = true) || name.startsWith("Screenshot", ignoreCase = true)
+        return Pic(id, name, c.getLong(2), shot, ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id), c.getString(4).orEmpty())
+    }
+
+    // ---------------------------------------------------------- albums
+
+    private class Album(val id: String, val name: String, val kind: String) {
+        var count = 0
+        var newest = 0L
+        val covers = ArrayList<Pic>(3)
+        fun add(p: Pic) { count++; if (p.added > newest) newest = p.added; if (covers.size < 3) covers.add(p) }
+    }
+
+    @Volatile private var askedAlbums = 0 // which question is the last: an older one stops
+    @Volatile private var asked = 0
+
+    private fun columns() = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.DATE_ADDED,
+        pathColumn(), MediaStore.Images.Media.BUCKET_ID, MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+
+    private val order = "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC"
+
+    /** Every folder with pictures in it, a few at a time, each with three small covers. */
+    fun sendAlbums(ctx: Context) {
+        val mine = ++askedAlbums
+        bg.post {
+            val svc = LinkService.instance ?: return@post
+            if (!allowed(ctx)) { svc.send(JSONObject().put("t", "albums").put("allowed", false)); return@post }
+            val all = Album(Albums.ALL, "All photos", "all")
+            val by = LinkedHashMap<String, Album>()
+            try {
+                ctx.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, columns(), null, null, order)?.use { c ->
+                    while (c.moveToNext()) {
+                        val p = pic(c)
+                        all.add(p)
+                        if (p.album.isEmpty()) continue
+                        // before Android 10 the path is the whole file's
+                        val folder = c.getString(3).orEmpty().let { if (Build.VERSION.SDK_INT >= 29) it else it.substringBeforeLast('/').removePrefix("/storage/emulated/0/") }
+                        by.getOrPut(p.album) { Album(p.album, Albums.name(c.getString(5).orEmpty(), folder), Albums.kind(folder)) }.add(p)
+                    }
+                }
+            } catch (e: Exception) {}
+            val list = (if (all.count > 0) listOf(all) else emptyList()) +
+                by.values.sortedWith(compareBy<Album> { Albums.order(it.kind) }.thenByDescending { it.newest }).take(200)
+            val parts = list.chunked(6).ifEmpty { listOf(emptyList()) }
+            // one part at a time, so an album opened meanwhile doesn't wait for all of them
+            fun next(i: Int) { bg.post {
+                if (mine != askedAlbums || i >= parts.size) return@post
+                val part = parts[i]
+                val arr = JSONArray()
+                for (a in part) arr.put(JSONObject().put("id", a.id).put("name", a.name).put("kind", a.kind).put("count", a.count).put("time", a.newest * 1000)
+                    .put("covers", JSONArray().apply { a.covers.forEachIndexed { n, p -> thumb(ctx, p.uri, if (n == 0) 320 else 200)?.let { put(it) } } }))
+                svc.send(JSONObject().put("t", "albums").put("allowed", true).put("part", i).put("items", arr).put("more", i < parts.size - 1))
+                next(i + 1)
+            } }
+            next(0)
+        }
+    }
+
+    /** The next pictures of one album, newest first, a few at a time. */
+    fun sendAlbum(ctx: Context, id: String, from: Int, req: String) {
+        if (!Albums.valid(id) || from !in 0..1_000_000) return
+        val mine = ++asked
+        bg.post {
+            val svc = LinkService.instance ?: return@post
+            if (!allowed(ctx)) { svc.send(JSONObject().put("t", "albums").put("allowed", false)); return@post }
+            val pics = ArrayList<Pic>()
+            var total = 0
+            try {
+                val where = if (id == Albums.ALL) null else "${MediaStore.Images.Media.BUCKET_ID} = ?"
+                ctx.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, columns(), where, if (id == Albums.ALL) null else arrayOf(id), order)?.use { c ->
+                    total = c.count
+                    if (c.moveToPosition(from)) do pics.add(pic(c)) while (pics.size < Albums.PAGE && c.moveToNext())
+                }
+            } catch (e: Exception) {}
+            val parts = pics.chunked(12).ifEmpty { listOf(emptyList()) }
+            var at = from
+            for ((i, part) in parts.withIndex()) {
+                if (mine != asked) return@post // another album was opened
+                val arr = JSONArray()
+                part.forEach { arr.put(json(ctx, it)) }
+                at += part.size
+                svc.send(JSONObject().put("t", "album").put("id", id).put("req", req.take(40)).put("items", arr).put("total", total)
+                    .put("next", at).put("done", i == parts.size - 1))
+            }
+        }
+    }
+
+    private fun thumb(ctx: Context, uri: Uri, side: Int = 320): String? = try {
+        val b: Bitmap = if (Build.VERSION.SDK_INT >= 29) ctx.contentResolver.loadThumbnail(uri, Size(side, side), null)
         else {
             val o = android.graphics.BitmapFactory.Options().apply { inSampleSize = 8 }
             ctx.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o)!! }
@@ -97,7 +188,7 @@ object PhotoShare {
     } catch (e: Exception) { null }
 
     private fun json(ctx: Context, p: Pic): JSONObject = JSONObject()
-        .put("id", p.id.toString()).put("name", p.name).put("time", p.added * 1000).put("shot", p.shot)
+        .put("id", p.id.toString()).put("name", p.name).put("time", p.added * 1000).put("shot", p.shot).put("album", p.album)
         .apply { thumb(ctx, p.uri)?.let { put("thumb", it) } }
 
     /** The laptop asked for the list (it just linked, or opened the photos card). */

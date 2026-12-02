@@ -232,7 +232,7 @@ class MainActivity : Activity() {
         if (PhotoShare.allowed(this)) {
             android.app.AlertDialog.Builder(this)
                 .setTitle("Photos on laptop")
-                .setMessage("Your laptop shows your newest photos and screenshots, and gets a full picture only when you click it there. To stop, remove Nyx's photo access in Android's settings.")
+                .setMessage("Your laptop shows your photo albums as small previews, and gets a full picture only when you click it there. To stop, remove Nyx's photo access in Android's settings.")
                 .setPositiveButton("Open settings") { _, _ ->
                     startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         android.net.Uri.fromParts("package", packageName, null)))
@@ -286,7 +286,7 @@ class MainActivity : Activity() {
             if (PhotoShare.allowed(this)) {
                 PhotoShare.start(this)
                 PhotoShare.sendList(this) // the laptop's photo card fills in now
-                toast("Your newest photos and screenshots now show on the laptop.")
+                toast("Your photos now show on the laptop.")
             } else toast("Nyx needs photo access to show your photos on the laptop.")
         }
         if (requestCode == MIC_PERM) {
@@ -763,6 +763,7 @@ class MainActivity : Activity() {
         Shortcut("webcam", "Webcam", R.drawable.ic_camera) { startActivity(Intent(this, CameraActivity::class.java)) },
         Shortcut("mic", "Microphone", R.drawable.ic_mic) { toggleMic() },
         Shortcut("sound", "Sound on laptop", R.drawable.ic_speaker) { toggleSound() },
+        Shortcut("pad", "Controller", R.drawable.ic_gamepad) { startActivity(Intent(this, ControllerActivity::class.java)) },
     ) }
 
     private lateinit var shortcutRows: LinearLayout
@@ -921,7 +922,15 @@ class MainActivity : Activity() {
             MediaWatch.resend()
         }
         there = valueOf(b, label(Music.phoneThere(this)))
-        return group("Music controls", listOf(a, b))
+        lateinit var yt: TextView
+        val d = row(R.drawable.ic_image, "YouTube pictures", "Looked up on youtube.com by title and channel") {
+            val on = !Music.ytCovers(this)
+            Music.setYtCovers(this, on)
+            yt.text = label(on)
+            MediaWatch.resend()
+        }
+        yt = valueOf(d, label(Music.ytCovers(this)))
+        return group("Music controls", listOf(a, b, d))
     }
 
     private fun sendClipboard() = toast(ClipShare.say(ClipShare.sendCurrent(this, onlyIfNew = false)))
@@ -930,6 +939,7 @@ class MainActivity : Activity() {
         row(R.drawable.ic_send, "Send files", "To Downloads/Nyx on the laptop") { pickFiles() },
         row(R.drawable.ic_clip, "Send clipboard", "What you copied last") { sendClipboard() },
         row(R.drawable.ic_touchpad, "Mousepad", "Pointer, keys, media and slides", chevron = true) { startActivity(Intent(this, TouchpadActivity::class.java)) },
+        row(R.drawable.ic_gamepad, "Controller", "Play the laptop's games: Xbox or PlayStation layout", chevron = true) { startActivity(Intent(this, ControllerActivity::class.java)) },
         row(R.drawable.ic_image, "Laptop screenshots", "See the newest ones here", chevron = true) { startActivity(Intent(this, ShotsActivity::class.java)) },
     ))
 
@@ -948,7 +958,7 @@ class MainActivity : Activity() {
     private fun sharing(): View {
         val auto = row(R.drawable.ic_clip, "Auto clipboard", "Copies go to the laptop by themselves") { toggleAutoClip() }
         autoClipButton = valueOf(auto, autoClipLabel())
-        val photos = row(R.drawable.ic_image, "Photos on laptop", "Newest photos and screenshots") { togglePhotos() }
+        val photos = row(R.drawable.ic_image, "Photos on laptop", "Your albums, as small previews") { togglePhotos() }
         photosButton = valueOf(photos, photosLabel())
         val t = group("Sharing", listOf(
             photos,

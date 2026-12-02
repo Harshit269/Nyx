@@ -4,7 +4,7 @@ Your Android phone and your Windows laptop, linked. Nyx is named after Pluto's s
 moon: the laptop is the planet, the phone is its moon.
 
 No account, no cloud. The phone and the laptop talk to each other directly, over your
-own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.7.0**.
+own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.8.0**.
 
 | On the laptop | On the phone |
 |---|---|
@@ -20,8 +20,10 @@ own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.7.0**.
 | **Shared clipboard** both ways | Share a web link to Nyx and it **opens in the laptop's browser** |
 | **Right-click any link: Open link on phone** (Chrome, Vivaldi, Edge, Brave extension), or Share > Nyx | |
 | **Lock when you walk away** with your phone (optional) | **Mousepad**: pointer, keyboard, media keys and slide clicker for the laptop |
-| **Now playing**: the phone's music, play/pause and skip, also in Windows' media controls and media keys | **Playing on your laptop**: the laptop's music, with play/pause and skip, also in Android's media controls |
-| **Photos from your phone**: newest photos and screenshots, click to open or copy (optional) | |
+| **Now playing**: the phone's music, play/pause and skip, with **lyrics** lit up as they're sung; also in Windows' media controls and media keys | **Playing on your laptop**: the laptop's music, with play/pause and skip, also in Android's media controls |
+| **Photos from your phone**: every album, click a picture to open, copy, share or delete it (optional) | **Laptop screenshots**: see, save, share or delete them |
+| **Ctrl + Alt + S**: select part of the screen, and your phone asks whether to share it | **Controller**: play the laptop's games, in an Xbox or PlayStation layout |
+| **Your own home page**: move, resize, add and remove its widgets | |
 | Pick **Wi-Fi or the USB cable** from the link pill (green dot when linked) | |
 | Starts with Windows, lives in the tray (double-click to open) | |
 | iPhone notifications too (beta, no iPhone app needed) | |
@@ -103,6 +105,10 @@ your paired phone:
 
 See [SECURITY.md](SECURITY.md) to report a problem.
 
+**What goes online.** Nyx has no server of its own. It asks GitHub for new versions (about once a day), LRCLIB for a
+song's lyrics (only while you have them open) and YouTube for a video's picture (only while one plays on the phone and its app
+gives none). Each can be switched off or left closed, and is sent only what it's asked for: see Updates and Now playing below.
+
 ## Wi-Fi or the USB cable
 
 Tap the link pill (top right on the laptop, next to light/dark; top right on the phone) and pick
@@ -158,7 +164,7 @@ never opens it by itself.
   default browser. Shared text with no link (or several) goes to the laptop's clipboard instead.
 - **Laptop to phone:** right-click any link (or the page) and pick **Open link on phone
   (Nyx)**, or click Nyx's toolbar button. This needs the small Nyx browser extension, for Chrome,
-  Vivaldi, Edge or Brave: Nyx > Settings > **Add Open on phone to your browser**, then in the
+  Vivaldi, Edge or Brave: Nyx > Settings > Sharing > **Open on phone, in your browser > Add**, then in the
   browser open `chrome://extensions` (`vivaldi://extensions`), switch on **Developer mode**, click
   **Load unpacked** and pick the folder Nyx opened. The extension only talks to the Nyx app on
   this laptop (browser native messaging, no network port), and Nyx accepts only its extension.
@@ -169,6 +175,14 @@ never opens it by itself.
 Only plain `http`/`https` addresses are opened on either side, never files, apps or other
 kinds of link.
 
+## Your home page
+
+Press the pencil at the top of Overview to edit it: drag a widget to move it, drag a side or bottom corner to resize it, press its cross to
+take it away, and add others from the bar at the bottom (a clock, the phone's battery and its newest photos are there too).
+With the keyboard: Tab to a widget, then the arrow keys move it, Shift and arrow keys resize it and Delete removes it.
+**Settings > Home** has a small map of the page to do the same on, a switch for each widget, and Reset (which can be undone).
+Hide the phone's own widget and it only shows while no phone is connected, so you can always pair.
+
 ## Now playing
 
 What's playing on the phone (Spotify, YouTube, podcasts...) shows on Overview with its cover,
@@ -176,6 +190,16 @@ and play/pause, previous and next control it. It also appears in Windows' own me
 (the volume pop-up), so the laptop's media keys work on the phone too; switch that off in
 Settings > Control your phone's music here (and, under it, Phone music in Windows' media controls). Nothing to allow: Android shares this with
 apps that have notification access, which Nyx already has.
+
+YouTube gives Android a video's title but usually no picture, so Nyx on the phone asks youtube.com for the video
+with exactly that title and channel and shows its picture (the app's icon if there's none). Only the title and channel
+are sent: no account, no cookies, though YouTube sees your internet address, as any website does. Switch it off in
+Nyx on the phone: Settings > Music controls > YouTube pictures. Shorts tell Android nothing, so they show as "YouTube".
+
+**Lyrics.** Press the microphone on Now playing to see the song's words, lit up as they're sung, in the card or over
+the whole window (the arrows button switches, and Nyx remembers which); click a line (or the dots
+under the cover) to go there. They come from the free, open [LRCLIB](https://lrclib.net): while the lyrics are open, the laptop
+asks it with the song's title, artist, album and length, and nothing else. Not every song has them.
 
 It works the other way too: whatever plays on the laptop (Spotify, a YouTube tab in any browser,
 anything that shows in Windows' media pop-up) shows on the phone, in a **Playing on your laptop**
@@ -187,10 +211,11 @@ switches for both directions: Settings > Music controls.
 ## Photos from your phone
 
 Off until you tap **Settings > Photos on laptop** in Nyx on the phone (Android asks for photo access; on
-Android 14+ you can pick "Select photos" to share only some). Then the **Photos** page shows small previews
-of your newest 30 photos and screenshots. Click one to open the full picture, or right-click to
-copy it or show it in `Downloads\Nyx`. Only previews travel until you click; the full picture is
-sent only when you ask. A new screenshot pops up on the laptop (Settings > Pop up new
+Android 14+ you can pick "Select photos" to share only some). Then the **Photos** page shows your albums
+(Camera, Screenshots, WhatsApp Images, Download and every other folder with pictures, and All photos). Open one to see
+small previews of its pictures, newest first; more load as you scroll. Click one to open the full picture, or right-click to
+copy it, share it (Windows' own share window) or show it in `Downloads\Nyx`. Only previews travel until you click; the full picture is
+sent only when you ask. A new screenshot pops up on the laptop (Settings > Screenshots > Pop up new
 screenshots switches that off). To stop, remove Nyx's photo access in Android's settings.
 
 **Deleting:** right-click a picture and pick **Delete from phone**, or press **Select** to choose
@@ -216,12 +241,35 @@ It works only while **Allow control from the phone** is on in the laptop's Setti
 your paired phone, and only with a fixed list of keys (no other shortcuts than zoom and the window gestures above). Windows doesn't
 let any app type into the sign-in screen or into apps running as administrator.
 
+## Controller: play the laptop's games with your phone
+
+On the phone, tap **Controller** (Tools, the Home shortcuts, or the gamepad button in Mousepad) and
+hold it sideways. The sliders button in the middle picks the layout:
+
+- **Xbox:** left stick above the d-pad, A B X Y. Games see an Xbox 360 controller.
+- **PlayStation:** d-pad above, sticks level, ✕ ○ □ △ and a touchpad button. Games see a PS4
+  controller, or an Xbox one if you turn on **Show games an Xbox controller**.
+
+Other settings: size, sticks that start where your thumb lands, soft triggers, and rumble.
+
+Games need the free [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases/latest) driver on the
+laptop. Nyx doesn't install it: **Settings > Phone control > Get the controller driver** opens its page. It's signed,
+but its author no longer updates it; everything else in Nyx works without it.
+
+Like Mousepad, it needs **Allow control from the phone** and your paired phone. The controller is
+only plugged in while that screen is open, and lets go if the phone goes quiet for a second.
+
 ## Laptop screenshots on your phone
 
 In Nyx on the phone, tap **Screenshots** on Home or **Tools > Laptop screenshots**: the 30 newest pictures in the laptop's Screenshots
 folder. Tap one to see it, pinch to zoom, and **Save to phone** puts the full picture in
-Downloads/Nyx. Nothing is sent until you open that screen, and nothing stays on the phone unless you
-save it. Pictures OneDrive keeps only online are left out. Switch it off in the laptop's Settings.
+Downloads/Nyx. **Share** sends it to any app on the phone (and keeps it in Downloads/Nyx), and **Delete**
+moves it to the laptop's Recycle Bin after asking you. Press and hold to pick several.
+
+Press **Ctrl + Alt + S** on the laptop: the screen the pointer is on holds still. Drag over the part you
+want (Enter takes all of it, Esc cancels), and the phone pops up asking whether to share it. Tap **Share** and pick the app and person. Choose other keys (or none) in the
+laptop's Settings, where you can also have it ask after every other screenshot. Only a small preview is sent unless you do, and it isn't shown on a locked screen. Otherwise nothing is sent until
+you open that screen, and nothing stays on the phone unless you save or share it. Pictures OneDrive keeps only online are left out. Switch it off in the laptop's Settings.
 
 ## Lock when you walk away
 
@@ -239,7 +287,7 @@ typing, not when you press Disconnect, and not when the laptop wakes from sleep.
   tap the **Send clipboard** quick-settings tile (Nyx > Settings > Clipboard tile), use the button in
   Nyx's notification, or share the text to **Nyx**.
 - **Phone to laptop, automatic (optional):** plug the phone in by USB with USB debugging on,
-  press **Settings > Set up automatic clipboard** on the laptop, then in Nyx on the phone tap
+  press **Settings > Sharing > Automatic clipboard > Set up** on the laptop, then in Nyx on the phone tap
   **Settings > Auto clipboard** and allow **Display over other apps** (and device logs, if Android asks).
   From then on phone copies arrive by themselves. How it works: the one-time grant lets Nyx
   read the phone's system log, where Android notes every copy; Nyx looks only for that note,
@@ -259,7 +307,7 @@ over Bluetooth LE, the way smartwatches do.
 1. Windows Settings > Bluetooth & devices > Add device > Bluetooth, with the iPhone's
    Bluetooth settings open; confirm the code on both.
 2. On the iPhone: Settings > Bluetooth > (i) next to the laptop > **Share System Notifications**.
-3. Nyx > Settings > **Connect iPhone**.
+3. Nyx > Settings > Notifications > **Connect iPhone**.
 
 iPhone notifications join the same list as Android ones, and dismissing one on the laptop
 clears it on the iPhone where the iPhone allows it. While no Android phone is linked, the
@@ -441,7 +489,7 @@ One laptop test listens on Nyx's discovery port, so close Nyx before running the
 `dist/release/`: `Nyx-windows-x64.exe` (one self-contained exe, nothing else to
 install) and `Nyx-phone.apk`.
 
-**Automatic.** Publish a release on GitHub (tag like `v1.7.0`) and the *Release* workflow
+**Automatic.** Publish a release on GitHub (tag like `v1.8.0`) and the *Release* workflow
 builds both and attaches them. The *CI* workflow runs all tests on every push.
 
 **Phone signing.** Phones only install signed APKs. Create a release key once (see
@@ -454,7 +502,7 @@ Never commit the keystore or its passwords. Keep a backup: without it you can't 
 updates that install over the old app.
 
 **Update notices.** People are told once a published release (not a draft or pre-release) has a tag
-like `v1.7.0` and both files attached. Raise `<Version>` in `desktop/PhoneBridge.csproj` and
+like `v1.8.0` and both files attached. Raise `<Version>` in `desktop/PhoneBridge.csproj` and
 `versionName` **and** `versionCode` in `android/app/build.gradle.kts` first: an app that doesn't know
 it's the new version would keep offering it.
 
