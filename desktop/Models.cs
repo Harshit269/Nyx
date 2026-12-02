@@ -87,8 +87,14 @@ public class NavItem : Observable
     public string CountText => _count > 99 ? "99+" : _count.ToString();
 }
 
-public class NotifItem
+public class NotifItem : Observable
 {
+    bool _expanded, _long;
+    /// <summary>Opened with Read more.</summary>
+    public bool Expanded { get => _expanded; set { _expanded = value; Raise(); } }
+    /// <summary>There's more than its card shows.</summary>
+    public bool Long { get => _long; set { if (_long == value) return; _long = value; Raise(); } }
+
     public string Id { get; set; } = "";
     public string App { get; set; } = "";
     /// <summary>The phone app's package name (com.whatsapp...), for switching an app off.</summary>
@@ -109,7 +115,13 @@ public class NotifItem
 public class MessageRow
 {
     public string Display { get; init; } = "";
-    public string Last { get; init; } = "";
+    string _last = "";
+    /// <summary>One line, whatever it was (an email can be forty): rows keep one height.</summary>
+    public string Last { get => _last; init => _last = OneLine(value); }
+
+    public static string OneLine(string s) =>
+        string.Join(' ', (s.Length > 400 ? s[..400] : s).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     public string Initial { get; init; } = "";
     public string Badge { get; init; } = "";
     public DateTime Time { get; init; }
@@ -198,7 +210,7 @@ public class Conversation : Observable
     public string Last
     {
         get => _last;
-        set { _last = value; Raise(); }
+        set { _last = MessageRow.OneLine(value); Raise(); }
     }
 
     DateTime _lastTime;

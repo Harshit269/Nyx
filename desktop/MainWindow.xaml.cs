@@ -13,8 +13,8 @@ namespace PhoneBridge;
 
 public partial class MainWindow : Window
 {
-    const int PageHome = 0, PageNotifications = 1, PageSms = 2, PageCall = 3, PageScreen = 4, PageSetup = 5;
-    static readonly string[] PageNames = { "Overview", "Notifications", "Messages", "Calls", "Mirror", "Settings" };
+    const int PageHome = 0, PageNotifications = 1, PageSms = 2, PageCall = 3, PageScreen = 4, PagePictures = 5, PageSetup = 6;
+    static readonly string[] PageNames = { "Overview", "Notifications", "Messages", "Calls", "Mirror", "Photos", "Settings" };
 
     readonly BridgeClient _client = new();
     readonly ObservableCollection<NavItem> _nav = new();
@@ -62,9 +62,10 @@ public partial class MainWindow : Window
         _nav.Add(new NavItem { Title = "Messages", Icon = Theme.Geo("IconMessage") });
         _nav.Add(new NavItem { Title = "Calls", Icon = Theme.Geo("IconPhone") });
         _nav.Add(new NavItem { Title = "Screen mirror", Icon = Theme.Geo("IconMonitor") });
+        _nav.Add(new NavItem { Title = "Photos", Icon = Theme.Geo("IconImage") });
         _nav.Add(new NavItem { Title = "Settings", Icon = Theme.Geo("IconSettings") });
         NavList.ItemsSource = _nav;
-        _pages = new FrameworkElement[] { PageOverview, PageNotifs, PageMessages, PageCalls, PageMirror, PageSettings };
+        _pages = new FrameworkElement[] { PageOverview, PageNotifs, PageMessages, PageCalls, PageMirror, PagePhotos, PageSettings };
 
         NotifList.ItemsSource = _notifs;
         RecentList.ItemsSource = _recent;
@@ -94,11 +95,16 @@ public partial class MainWindow : Window
                 _ = _client.SendAsync(new JsonObject { ["t"] = "clip", ["text"] = text });
         };
         AwayLockBox.IsChecked = _away.Enabled = AppPrefs.Get("awayLock", false);
+        _away.Warning += () => ToastWindow.Show("Locking in 15 seconds", "Your phone left. Move the mouse or press a key to stay.", null, 15, always: true);
         _away.Locked += () => Diag.Log("awaylock: phone left, laptop locked");
         SendToBox.IsChecked = AppPrefs.Get("sendTo", true);
         if (SendToBox.IsChecked == true) SendToMenu.Add(); else SendToMenu.Remove();
         if (AppPrefs.Get("browserExt", false)) NativeHost.Register(); // keeps the path right after updates
         TodayWholeDayBox.IsChecked = AppPrefs.Get("todayWholeDay", true);
+        LaptopSound.Ours = true; // a second Nyx that only wakes this one mustn't touch the sound
+        LaptopSound.RestoreIfLeftMuted();
+        ScreenSoundBox.IsChecked = AppPrefs.Get("screenSound", false);
+        _screenSoundReady = true;
         InitPhoneExtras();
         InitUpdates();
         MirrorSoundBox.IsChecked = AppPrefs.Get("mirrorSound", true);
@@ -112,7 +118,7 @@ public partial class MainWindow : Window
         {
             await ArmWifiAdb();
             // you chose the cable: relink through it whenever it's plugged in
-            if (LinkPrefer == "usb" && _client.Kind != "USB" && !_connecting && !_closing) await ConnectUsbAsync(quiet: true);
+            if (LinkPrefer == "usb" && _client.Kind != "USB" && !_connecting && !_closing && !_autoPaused) await ConnectUsbAsync(quiet: true);
         };
         _wifiAdbTimer.Start();
         UsbSoundBox.IsChecked = AppPrefs.Get("usbSound", true);
@@ -161,6 +167,7 @@ public partial class MainWindow : Window
         }
         _lastPage = page;
         if (page == PageNotifications) _nav[PageNotifications].Count = 0;
+        if (page == PagePictures) _nav[PagePictures].Count = 0;
         if (page == PageScreen) RefreshMirror();
         if (_pages[page] == PageSettings) _ = RefreshWakeSetup();
         Enter(_pages[page]);
@@ -249,6 +256,7 @@ public partial class MainWindow : Window
     async Task SwitchLink(string kind, bool fromPhone)
     {
         AppPrefs.SetText("linkPrefer", kind);
+        _autoPaused = false; // asked for a link: that ends an earlier Disconnect
         string? problem = kind == "usb" ? await ConnectUsbAsync(quiet: false) : await ConnectWifiNowAsync();
         Diag.Log("link: switch to " + kind + " " + (problem ?? "ok"));
         if (problem != null)
@@ -269,6 +277,7 @@ public partial class MainWindow : Window
         var pair = PairStore.Find(_phoneId) ?? PairStore.Phones.FirstOrDefault();
         if (pair == null) return "Pair the phone first.";
         _connecting = true;
+        (string Adb, string Serial, int Port)? forward = null;
         try
         {
             var list = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(6), "devices");
@@ -277,16 +286,27 @@ public partial class MainWindow : Window
             var fwd = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(8), "-s", serial, "forward", "tcp:0", "tcp:47823");
             if (!int.TryParse(fwd.Output.Trim(), out int port) || port is <= 0 or > 65535)
                 return "adb couldn't open the cable link: " + fwd.Output.Trim();
+            forward = (adb, serial, port);
             if (!quiet && !_client.IsConnected) SetConn("busy", pair.Name, "Linking through the USB cable...");
             await _client.ConnectLanAsync(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, port), pair, kind: "USB");
             _linkKind = "USB";
             _userDisconnected = false;
             SetConn("on", pair.Name, "Connected over the USB cable, encrypted.");
+            var old = _usbForward;
+            _usbForward = forward;
+            forward = old; // the last link's way through is finished with
             return null;
         }
         catch (Exception ex) { return "The phone didn't answer through the cable (" + ex.Message + "). Update Nyx on the phone and keep it unlocked."; }
-        finally { _connecting = false; }
+        finally
+        {
+            _connecting = false;
+            // adb keeps every forward it's given: take back the ones nothing uses
+            if (forward is { } f) _ = Mirror.RunAsync(f.Adb, TimeSpan.FromSeconds(6), "-s", f.Serial, "forward", "--remove", "tcp:" + f.Port);
+        }
     }
+
+    (string Adb, string Serial, int Port)? _usbForward;
 
     /// <summary>Links over Wi-Fi straight away, using the phone's last Wi-Fi address. Null = linked.</summary>
     async Task<string?> ConnectWifiNowAsync()
@@ -386,11 +406,12 @@ public partial class MainWindow : Window
 
         // Overview: notifications (WhatsApp, Instagram, everything) on the left, unread texts on the right
         _unread.Clear();
-        foreach (var n in _notifs.Where(n => !MessageRow.IsText(n)).Take(5)) _unread.Add(MessageRow.From(n));
+        foreach (var n in _notifs.Where(n => !MessageRow.IsText(n)).Take(30)) _unread.Add(MessageRow.From(n));
+        ClearUnreadBtn.Visibility = _unread.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         UnreadEmpty.Visibility = _unread.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         _recent.Clear();
-        foreach (var c in _waConvs.Concat(_convs).Where(c => c.Unread > 0).OrderByDescending(c => c.LastTime).Take(4))
+        foreach (var c in _waConvs.Concat(_convs).Where(c => c.Unread > 0).OrderByDescending(c => c.LastTime).Take(30))
             _recent.Add(MessageRow.From(c));
         RecentEmpty.Visibility = _recent.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         MarkAllReadTile.Visibility = _recent.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
@@ -572,9 +593,10 @@ public partial class MainWindow : Window
         foreach (var (isLink, value) in SendQueue.TakeNotes())
         {
             // shared from Windows' Share window: a link opens on the phone, text goes on its clipboard
-            await _client.TrySendAsync(isLink
+            bool went = await _client.TrySendAsync(isLink
                 ? new JsonObject { ["t"] = "open_url", ["url"] = value }
                 : new JsonObject { ["t"] = "clip", ["text"] = value });
+            if (!went) { ToastWindow.Show("Not sent", "The phone's link dropped. Share it again when it's back."); continue; }
             ToastWindow.Show(isLink ? "Link sent to your phone" : "Text sent to your phone",
                 isLink ? (LinkOpen.Safe(value)?.Host ?? value) : "Ready to paste on the phone.");
         }
@@ -597,6 +619,7 @@ public partial class MainWindow : Window
         if (!_client.IsConnected) { ToastWindow.Show("Phone not connected", "Connect your phone first, then send the files again."); return; }
         if (_sendingFiles) { ToastWindow.Show("Still sending", "Wait for the current files to finish."); return; }
         _sendingFiles = true;
+        int sent = 0;
         try
         {
             for (int i = 0; i < files.Count; i++)
@@ -616,10 +639,13 @@ public partial class MainWindow : Window
                     Dispatcher.InvokeAsync(() => StatusText.Text = $"Sending {prefix}{name} to your phone · {pct}%");
                 });
                 if (problem != null) { ToastWindow.Show("Couldn't send " + name, problem); break; }
+                sent++;
             }
-            StatusText.Text = files.Count == 1 ? "Sent to your phone." : $"Sent {files.Count} files to your phone.";
+            StatusText.Text = sent < files.Count ? (sent == 0 ? "Not sent." : $"Sent {sent} of {files.Count} files to your phone.")
+                : sent == 1 ? "Sent to your phone." : $"Sent {sent} files to your phone.";
         }
         finally { _sendingFiles = false; }
+        SendQueuedFiles(); // anything handed over meanwhile
     }
 
     void OnFileReceived(FileTransfer.Received f)
@@ -630,7 +656,7 @@ public partial class MainWindow : Window
         // click the notice to see the file in its folder (it is never opened by itself)
         ToastWindow.Show("Received " + f.Name, "From your phone · Downloads\\Nyx. Click to show it.", () =>
         {
-            try { Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { "/select," + f.Path } }); } catch { }
+            try { Process.Start(new ProcessStartInfo(Sys.Explorer) { ArgumentList = { "/select," + f.Path } }); } catch { }
         }, 10);
     }
 
@@ -905,6 +931,7 @@ public partial class MainWindow : Window
         ThemeManager.Switching -= OnThemeSwitching;
         _lan.Dispose();
         _client.Close();
+        RemoteGone();
         CloseCallWindow();
     }
 
@@ -969,8 +996,10 @@ public partial class MainWindow : Window
             _autoPaused = true;
             _away.Cancel(); // you disconnected on purpose
             _client.Close();
+            LinkGone();
             SetConn("off", "No phone connected", "Pick your phone below, then connect.");
             CloseCallWindow();
+            SetCall("idle", "", "");
             return;
         }
         _autoPaused = false;
@@ -1187,7 +1216,8 @@ public partial class MainWindow : Window
 
     async void PairNearby_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not NearbyPhone phone || _pairing != null) return;
+        if ((sender as FrameworkElement)?.DataContext is not NearbyPhone phone || _pairing != null || _pairStarting) return;
+        _pairStarting = true;
         PairPanel.Visibility = Visibility.Visible;
         PairButtons.Visibility = Visibility.Collapsed;
         PairTitle.Text = "Asking " + phone.Name + "...";
@@ -1206,7 +1236,10 @@ public partial class MainWindow : Window
         {
             EndPairing("Couldn't reach the phone: " + ex.Message);
         }
+        finally { _pairStarting = false; }
     }
+
+    bool _pairStarting;
 
     async void PairConfirm_Click(object sender, RoutedEventArgs e)
     {
@@ -1296,16 +1329,28 @@ public partial class MainWindow : Window
         }
     }
 
-    async void OnDisconnected()
+    /// <summary>The link ended, whoever ended it: nothing that needed it keeps running.</summary>
+    void LinkGone()
     {
         FileTransfer.AbortAll(); // half-received files from this link are thrown away
+        _sound?.Stop();
         _screen?.Stop();          // touches would have no way back
         _cam?.Stop();
         _mic?.Stop();
         _mirror?.Stop();
         _audio?.Stop();
+        RemoteGone();
+        _sendingNames.Clear();
+        _ringing = false;
         if (_closing) return;
+        FindPhoneText.Text = "Find phone";
         PhoneExtrasGone();
+    }
+
+    async void OnDisconnected()
+    {
+        LinkGone();
+        if (_closing) return;
         if (!_userDisconnected) _away.PhoneLost();
         CloseCallWindow();
         SetCall("idle", "", "");
@@ -1699,6 +1744,12 @@ public partial class MainWindow : Window
             case "screen_ready":
                 if (m["port"] is JsonNode pp && int.TryParse(pp.ToString(), out int sport)) _ = StartSecondScreen(sport);
                 break;
+            case "screen_audio": // the phone wants this laptop's sound too
+                if (m["port"] is JsonNode lp && int.TryParse(lp.ToString(), out int lport)) _ = StartScreenSound(lport, S(m, "key"));
+                break;
+            case "screen_audio_stop":
+                _sound?.Stop();
+                break;
             case "screen_touch":
                 _screen?.Touch(S(m, "a"), D(m, "x"), D(m, "y"), D(m, "d"));
                 break;
@@ -1814,7 +1865,17 @@ public partial class MainWindow : Window
     {
         if ((sender as FrameworkElement)?.DataContext is not PairedPhone p) return;
         PairStore.Forget(p.Id);
-        if (_phoneId == p.Id && _client.Kind == "Wi-Fi") { _autoPaused = true; _client.Close(); }
+        if (_phoneId == p.Id && _client.IsConnected) // whatever it's linked over, cable and Bluetooth included
+        {
+            _userDisconnected = true;
+            _autoPaused = true;
+            _away.Cancel();
+            _client.Close();
+            LinkGone();
+            SetConn("off", "No phone connected", "That phone is forgotten. Pair it again to link.");
+            CloseCallWindow();
+            SetCall("idle", "", "");
+        }
         RefreshPaired();
     }
 
@@ -1867,7 +1928,7 @@ public partial class MainWindow : Window
             // the grant only counts for a fresh start of the app: restart Nyx on the phone and open it
             await Mirror.RunAsync(adb, TimeSpan.FromSeconds(10), "-d", "shell", "am", "force-stop", pkg);
             await Mirror.RunAsync(adb, TimeSpan.FromSeconds(10), "-d", "shell", "am", "start", "-n", pkg + "/.MainActivity");
-            Say("Done. On the phone, Nyx opened: tap Auto clipboard, allow Display over other apps, then tap it again. If Android asks to allow access to device logs, tap Allow.");
+            Say("Done. On the phone, Nyx opened: tap Settings, then Auto clipboard, allow Display over other apps, then tap it again. If Android asks to allow access to device logs, tap Allow.");
         }
         finally { ClipAutoBtn.IsEnabled = true; }
     }
@@ -1897,7 +1958,7 @@ public partial class MainWindow : Window
             return;
         }
         AppPrefs.Set("browserExt", true);
-        try { Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { NativeHost.ExtensionDir } }); } catch { }
+        try { Process.Start(new ProcessStartInfo(Sys.Explorer) { ArgumentList = { NativeHost.ExtensionDir } }); } catch { }
         BrowserExtStatus.Text = "The extension's folder just opened. In Chrome or Vivaldi, go to chrome://extensions " +
             "(Vivaldi: vivaldi://extensions), switch on Developer mode, click Load unpacked and pick that folder. " +
             "Then right-click any link: Open link on phone (Nyx).";
@@ -2043,15 +2104,61 @@ public partial class MainWindow : Window
 
     async void ClearNotifs_Click(object sender, RoutedEventArgs e)
     {
-        // the list mirrors the phone's shade, so clearing here clears them on the phone too
-        foreach (var n in _notifs.ToList())
+        _nav[PageNotifications].Count = 0;
+        await ClearNotifs(_notifs.ToList());
+    }
+
+    /// <summary>The list mirrors the phone's shade, so clearing here clears them on the phone too.</summary>
+    async Task ClearNotifs(List<NotifItem> items)
+    {
+        foreach (var n in items) _notifs.Remove(n);
+        RefreshEmptyStates();
+        foreach (var n in items)
         {
             if (n.Id.StartsWith("ios:")) await _iphone.DismissAsync(n.Id);
             else await _client.SendAsync(new JsonObject { ["t"] = "dismiss_notif", ["id"] = n.Id });
         }
-        _notifs.Clear();
-        _nav[PageNotifications].Count = 0;
-        RefreshEmptyStates();
+    }
+
+    /// <summary>Overview's Clear all: everything that list is for. Texts have their own tile.</summary>
+    async void ClearUnread_Click(object sender, RoutedEventArgs e) =>
+        await ClearNotifs(_notifs.Where(n => !MessageRow.IsText(n)).ToList());
+
+    async void ClearOne_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true; // don't open it as well
+        if ((sender as FrameworkElement)?.DataContext is MessageRow { Notif: { } n }) await ClearNotifs(new() { n });
+    }
+
+    // ---- reading a whole one
+
+    void NotifMore_Click(object sender, RoutedEventArgs e) => ToggleNotif(sender);
+
+    void NotifCard_Click(object sender, MouseButtonEventArgs e) => ToggleNotif(sender);
+
+    static void ToggleNotif(object sender)
+    {
+        if ((sender as FrameworkElement)?.DataContext is NotifItem { Long: true } n) n.Expanded = !n.Expanded;
+    }
+
+    /// <summary>Read more shows only on a card that has more: measured at the width it has now.</summary>
+    void NotifText_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is not StackPanel { DataContext: NotifItem n } p || p.ActualWidth <= 0) return;
+        var head = (TextBlock)p.Children[0];
+        var body = (TextBlock)p.Children[1];
+        Size Full(TextBlock like, double width, TextWrapping wrap)
+        {
+            var t = new TextBlock
+            {
+                Text = like.Text, FontFamily = like.FontFamily, FontSize = like.FontSize, FontWeight = like.FontWeight,
+                LineHeight = like.LineHeight, TextWrapping = wrap
+            };
+            t.Measure(new Size(width, double.PositiveInfinity));
+            return t.DesiredSize;
+        }
+        n.Long = Full(head, double.PositiveInfinity, TextWrapping.NoWrap).Width > p.ActualWidth + 0.5 ||
+                 Full(body, p.ActualWidth, TextWrapping.Wrap).Height > 42.5;
     }
 
     /// <summary>Presses the notification's own "Mark as read" on the phone; the phone then clears it.</summary>
@@ -2096,11 +2203,16 @@ public partial class MainWindow : Window
     void AddNotification(NotifItem item, bool old)
     {
         if (!old) Diag.Log("notification from " + item.App); // the app only, never the text
+        item.Expanded = _notifs.Any(n => n.Id == item.Id && n.Expanded); // updated while you were reading it
         bool had = RemoveNotif(item.Id);
         _notifs.Insert(0, item);
         while (_notifs.Count > 200) _notifs.RemoveAt(_notifs.Count - 1);
         if (_notifAccessOff && !item.Id.StartsWith("ios:")) ShowNotifAccess(true);
-        if (!old) _arrivals.Add(item.Time);
+        if (!old)
+        {
+            _arrivals.Add(item.Time);
+            if (_arrivals.Count > 2000) _arrivals.RemoveAll(t => t < DateTime.Now.AddDays(-1)); // today and the last 12 hours are all that's shown
+        }
         if (!old && !had && !Watching(PageNotifications)) _nav[PageNotifications].Count++;
         RefreshEmptyStates();
         RefreshToday();
@@ -2395,12 +2507,36 @@ public partial class MainWindow : Window
         RefreshEmptyStates();
     }
 
+    /// <summary>A list inside a page scrolls itself; with nowhere further to go, the page scrolls instead.</summary>
+    void InnerList_Wheel(object sender, MouseWheelEventArgs e)
+    {
+        if (sender is not ListBox list || Scroller(list) is not { } inner) return;
+        bool more = e.Delta > 0 ? inner.VerticalOffset > 0.5 : inner.VerticalOffset < inner.ScrollableHeight - 0.5;
+        if (more) return;
+        e.Handled = true;
+        PageOverview.ScrollToVerticalOffset(PageOverview.VerticalOffset - e.Delta);
+    }
+
+    static ScrollViewer? Scroller(DependencyObject d)
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
+        {
+            var c = VisualTreeHelper.GetChild(d, i);
+            if ((c as ScrollViewer ?? Scroller(c)) is { } s) return s;
+        }
+        return null;
+    }
+
     void UnreadList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         // a notification: read and dismiss it on the Notifications page
-        if (UnreadList.SelectedItem is not MessageRow) return;
+        if (UnreadList.SelectedItem is not MessageRow { Notif: { } n }) return;
         UnreadList.SelectedItem = null;
         Go(PageNotifications);
+        n.Expanded = true; // it was picked to be read: all of it
+        Dispatcher.InvokeAsync(() =>
+            (NotifList.ItemContainerGenerator.ContainerFromItem(n) as FrameworkElement)?.BringIntoView(),
+            System.Windows.Threading.DispatcherPriority.Background);
     }
 
     void RecentList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -2807,7 +2943,8 @@ public partial class MainWindow : Window
         await _client.SendAsync(new JsonObject
         {
             ["t"] = "screen_offer", ["key"] = Convert.ToBase64String(_screen.Key),
-            ["w"] = _screenTarget!.Bounds.Width, ["h"] = _screenTarget.Bounds.Height
+            ["w"] = _screenTarget!.Bounds.Width, ["h"] = _screenTarget.Bounds.Height,
+            ["sound"] = ScreenSoundBox.IsChecked == true
         });
     }
 
@@ -2820,6 +2957,7 @@ public partial class MainWindow : Window
         var target = _screenTarget;
         s.Ended += () =>
         {
+            _sound?.Stop();
             // windows and pointer back on the laptop, virtual screen off: nothing lost out of sight
             SecondScreen.Tidy(target);
             Diag.Log("second screen: ended");
@@ -2843,8 +2981,49 @@ public partial class MainWindow : Window
         if (said.Length > 0 && !said.StartsWith("On your phone")) SecondScreenState.Text = said;
     }
 
+    LaptopSound? _sound;
+    Task _soundRun = Task.CompletedTask;
+    bool _screenSoundReady;
+
+    async void ScreenSound_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_screenSoundReady) return;
+        bool on = ScreenSoundBox.IsChecked == true;
+        AppPrefs.Set("screenSound", on);
+        if (_screen?.Running != true) return;
+        if (!on) _sound?.Stop();
+        await _client.TrySendAsync(new JsonObject { ["t"] = "screen_sound", ["on"] = on });
+    }
+
+    /// <summary>This laptop's sound to the phone, only while it's the second screen.</summary>
+    async Task StartScreenSound(int port, string key64)
+    {
+        string ip = PhoneIpBox.Text.Trim();
+        byte[] key;
+        try { key = Convert.FromBase64String(key64); } catch (FormatException) { return; }
+        if (key.Length != 32 || port is <= 0 or > 65535 || _screen?.Running != true || !InputCheck.IsIPv4(ip)) return;
+        if (_audio?.Running == true) // the phone's sound here would go straight back to it
+        {
+            _audio.Stop();
+            await _client.TrySendAsync(new JsonObject { ["t"] = "audio_stop" });
+            RefreshAudio();
+        }
+        _sound?.Stop();
+        var s = _sound = new LaptopSound(key);
+        await _soundRun; // the last one gives the speakers back first
+        if (_sound != s || _screen?.Running != true) return;
+        s.Ended += why =>
+        {
+            Diag.Log("screen sound: ended" + (why == null ? "" : ", " + why));
+            if (why != null) Dispatcher.BeginInvoke(() => SecondScreenState.Text = why);
+        };
+        Diag.Log("screen sound: started");
+        await (_soundRun = s.RunAsync(ip, port));
+    }
+
     async Task StopSecondScreen(bool tellPhone)
     {
+        _sound?.Stop();
         _screen?.Stop();
         if (tellPhone) await _client.TrySendAsync(new JsonObject { ["t"] = "screen_stop" });
         RefreshSecondScreen();
@@ -3588,7 +3767,7 @@ public partial class MainWindow : Window
             ("WhatsApp", "Lab group", "Rohan: who has the oscilloscope probes?", 300),
             ("Google Pay", "Rs 450 received", "From Meera Iyer.", 190),
             ("Instagram", "meera.iyer liked your photo", "", 150),
-            ("Gmail", "Your parcel is out for delivery", "Expected today by 6 pm.", 95),
+            ("Gmail", "Your parcel is out for delivery", "Expected today by 6 pm.\n\nYour order has left the Pune hub and is with the delivery partner. Someone needs to be at home to take it.\n\nOrder summary\n1 x USB-C cable, 2 m\n1 x Breadboard, 830 points\n2 x Jumper wire set\n\nTotal paid: Rs 1,245. Not at home? Pick another day or a pickup point until 2 pm.", 95),
             ("WhatsApp", "Mum", "Call when you are free", 40),
             ("Calendar", "Project review in 30 minutes", "Seminar hall, second floor.", 12),
             ("WhatsApp", "Lab group", "Priya: I have two, bringing them.", 2),

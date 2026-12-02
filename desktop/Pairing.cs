@@ -23,6 +23,7 @@ public static class PairStore
     static string _laptopId = "";
     static List<PairedPhone> _phones = new();
     static bool _loaded;
+    static bool _keepFile; // the file is there but couldn't be read or set aside: never write over it
 
     public static string LaptopId { get { Load(); return _laptopId; } }
 
@@ -79,12 +80,13 @@ public static class PairStore
             {
                 if (File.Exists(FilePath))
                 {
-                    var root = JsonNode.Parse(File.ReadAllText(FilePath))!.AsObject();
+                    var root = JsonNode.Parse(ReadRetrying(FilePath))!.AsObject();
                     _laptopId = root["laptop"]?.ToString() ?? "";
                     bool plainOnDisk = false;
                     if (root["phones"] is JsonArray arr)
                         foreach (var n in arr.OfType<JsonObject>())
                         {
+                            if (string.IsNullOrEmpty(n["id"]?.ToString())) continue; // one bad entry doesn't cost the others
                             plainOnDisk |= n["secret"] != null;
                             string? secret = n["sealed"] is JsonNode s ? Unseal(s.ToString()) : n["secret"]?.ToString();
                             if (secret != null)
@@ -94,7 +96,13 @@ public static class PairStore
                     if (plainOnDisk && _laptopId.Length > 0) SaveLocked();
                 }
             }
-            catch { _phones.Clear(); }
+            catch (Exception ex)
+            {
+                _phones.Clear();
+                Diag.Log("pairings: couldn't read them (" + ex.GetType().Name + ")");
+                // set aside, not overwritten
+                try { File.Copy(FilePath, FilePath + ".bad", overwrite: true); } catch { _keepFile = true; }
+            }
             if (_laptopId.Length == 0)
             {
                 _laptopId = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
@@ -103,13 +111,21 @@ public static class PairStore
         }
     }
 
+    /// <summary>Another program (a backup, a virus scan) may hold the file for a moment.</summary>
+    static string ReadRetrying(string path)
+    {
+        for (int i = 0; ; i++)
+            try { return File.ReadAllText(path); }
+            catch (IOException) when (i < 4) { Thread.Sleep(100); }
+    }
+
     static void Save() { lock (Gate) SaveLocked(); }
 
     static void SaveLocked()
     {
+        if (_keepFile) return;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             var root = new JsonObject
             {
                 ["laptop"] = _laptopId,
@@ -118,9 +134,9 @@ public static class PairStore
                     ["id"] = p.Id, ["name"] = p.Name, ["sealed"] = Seal(p.Secret)
                 }).ToArray())
             };
-            File.WriteAllText(FilePath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            Sys.WriteWhole(FilePath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         }
-        catch { }
+        catch (Exception ex) { Diag.Log("pairings: couldn't save (" + ex.GetType().Name + ")"); }
     }
 
     // The secrets on disk are sealed with Windows DPAPI for the current user: a copied
@@ -149,6 +165,7 @@ public static class PairStore
         {
             _testPath = path;
             _loaded = false;
+            _keepFile = false;
             _laptopId = "";
             _phones = new();
         }

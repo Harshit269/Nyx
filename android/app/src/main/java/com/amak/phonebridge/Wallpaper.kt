@@ -101,7 +101,8 @@ object Wallpaper {
             c.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
             var sample = 1
-            while (bounds.outHeight / (sample * 2) >= 1200) sample *= 2
+            while (minOf(bounds.outHeight, bounds.outWidth) / (sample * 2) >= 1200) sample *= 2
+            while (bounds.outWidth.toLong() * bounds.outHeight / sample / sample > 16_000_000) sample *= 2 // a long panorama
             val bmp = c.contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
             } ?: return false

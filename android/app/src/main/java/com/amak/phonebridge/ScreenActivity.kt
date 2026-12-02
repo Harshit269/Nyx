@@ -11,6 +11,9 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -23,6 +26,7 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.SeekBar
 import android.widget.TextView
 import org.json.JSONObject
 import java.io.DataInputStream
@@ -48,10 +52,19 @@ class ScreenActivity : Activity() {
 
         @Volatile private var pendingKey: ByteArray? = null
         @Volatile private var current: ScreenActivity? = null
+        /** Start with the laptop's sound? Null: this laptop's Nyx can't send it. */
+        @Volatile private var soundOffer: Boolean? = null
+
+        /** The laptop's own "With sound" box was switched. */
+        fun soundFromLaptop(on: Boolean) {
+            val open = current ?: return
+            open.runOnUiThread { if (on) open.startSound() else open.stopSound() }
+        }
 
         /** The laptop offered a session: hand the key to the open screen, or ask to open it. */
-        fun offer(c: Context, key: ByteArray) {
+        fun offer(c: Context, key: ByteArray, withSound: Boolean?) {
             pendingKey = key
+            soundOffer = withSound
             val open = current
             if (open != null) { open.runOnUiThread { open.begin() }; return }
             notifyOffer(c.applicationContext)
@@ -140,12 +153,49 @@ class ScreenActivity : Activity() {
             }
             setOnClickListener { finish() }
         }
+        volumeControlStream = AudioManager.STREAM_MUSIC // the volume keys, even before anything plays
+        soundPill = pill("Sound off") { soundTapped() }.apply { visibility = View.GONE }
+        mutePill = pill("Mute") { setMuted(!isMuted) }
+        volume = SeekBar(this).apply {
+            contentDescription = "Volume"
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            thumbTintList = progressTintList
+            max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(b: SeekBar, v: Int, byFinger: Boolean) {
+                    if (!byFinger) return
+                    try { audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0) } catch (e: Exception) {}
+                    if (v > 0 && isMuted) setMuted(false)
+                    panelSoon()
+                }
+                override fun onStartTrackingTouch(b: SeekBar) { dragging = true }
+                override fun onStopTrackingTouch(b: SeekBar) { dragging = false; panelSoon() }
+            })
+        }
+        panel = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(18, 12, 18, 12)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 60f; setColor(0xD9000000.toInt()); setStroke(2, 0x55FFFFFF)
+            }
+            isClickable = true // a near miss mustn't reach the laptop
+            addView(mutePill)
+            val dp = resources.displayMetrics.density
+            addView(volume, android.widget.LinearLayout.LayoutParams((200 * dp).toInt(), -2).also { it.marginStart = 18; it.marginEnd = 18 })
+            addView(pill("Turn off") { stopSound(); LinkService.instance?.send(JSONObject().put("t", "screen_audio_stop")) })
+            visibility = View.GONE
+        }
         val pills = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.HORIZONTAL
             addView(pick)
+            addView(soundPill, android.widget.LinearLayout.LayoutParams(-2, -2).also { it.marginStart = 18 })
             addView(stop, android.widget.LinearLayout.LayoutParams(-2, -2).also { it.marginStart = 18 })
         }
         root.addView(pills, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).also { it.setMargins(0, 36, 36, 0) })
+        root.addView(panel, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).also {
+            it.setMargins(0, 36 + (52 * resources.displayMetrics.density).toInt(), 36, 0)
+        })
         setContentView(root)
         image.setOnTouchListener { _, ev -> onTouch(ev); true }
         hideBars()
@@ -248,6 +298,12 @@ class ScreenActivity : Activity() {
                     shown = bmp
                     frameW = bmp.width; frameH = bmp.height
                     image.setImageBitmap(bmp)
+                    if (!soundAsked) { // once the picture is here: the laptop only sends sound beside it
+                        soundAsked = true
+                        val offered = soundOffer
+                        soundPill.visibility = if (offered == null) View.GONE else View.VISIBLE
+                        if (offered == true) startSound()
+                    }
                     if (!hinted) {
                         // a new monitor starts empty: say so, or it looks like nothing happened
                         hinted = true
@@ -264,8 +320,104 @@ class ScreenActivity : Activity() {
             running = false
             try { server?.close() } catch (e: Exception) {}
             try { socket?.close() } catch (e: Exception) {}
+            main.post { stopSound(); soundAsked = false; soundPill.visibility = View.GONE }
             main.post { if (wasRunning && !isFinishing) say("The laptop stopped sending. Press Extend to phone on the laptop, or go back.") }
         }
+    }
+
+    // ------------------------------------------------------------ the laptop's sound
+
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private lateinit var soundPill: TextView
+    private lateinit var mutePill: TextView
+    private lateinit var volume: SeekBar
+    private lateinit var panel: android.widget.LinearLayout
+    private var sound: ScreenSound? = null
+    private var isMuted = false
+    private var dragging = false
+    private var soundAsked = false
+    private var focus: AudioFocusRequest? = null
+    private val hidePanel = Runnable { panel.visibility = View.GONE }
+    // the phone's volume keys move the slider too
+    private val follow = object : Runnable {
+        override fun run() {
+            if (panel.visibility != View.VISIBLE) return
+            if (!dragging) volume.progress = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            main.postDelayed(this, 250)
+        }
+    }
+
+    private fun pill(label: String, tap: () -> Unit) = TextView(this).apply {
+        text = label
+        setTextColor(Color.WHITE); textSize = 14f
+        setPadding(36, 18, 36, 18)
+        background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = 60f; setColor(0xB3000000.toInt()); setStroke(2, 0x55FFFFFF)
+        }
+        setOnClickListener { tap() }
+    }
+
+    private fun soundTapped() {
+        if (sound == null) { startSound(); showPanel() }
+        else if (panel.visibility == View.VISIBLE) hidePanel.run()
+        else showPanel()
+    }
+
+    private fun showPanel() {
+        panel.visibility = View.VISIBLE
+        main.removeCallbacks(follow)
+        follow.run()
+        panelSoon()
+    }
+
+    private fun panelSoon() {
+        main.removeCallbacks(hidePanel)
+        if (!dragging) main.postDelayed(hidePanel, 5000)
+    }
+
+    private fun setMuted(on: Boolean) {
+        isMuted = on
+        sound?.muted = on
+        showSoundState()
+        panelSoon()
+    }
+
+    private fun showSoundState() {
+        soundPill.text = if (sound == null) "Sound off" else if (isMuted) "Muted" else "Sound on"
+        mutePill.text = if (isMuted) "Unmute" else "Mute"
+    }
+
+    fun startSound() {
+        if (sound != null || !running || isFinishing) return
+        lateinit var s: ScreenSound
+        s = ScreenSound { why -> main.post { if (sound === s) { stopSound(); brief(why) } } }
+        isMuted = false
+        sound = s
+        // pauses the phone's own music, and steps aside for calls
+        val f = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
+            .setOnAudioFocusChangeListener({ change ->
+                s.held = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+            }, main).build()
+        focus = f
+        audio.requestAudioFocus(f)
+        s.start()
+        showSoundState()
+    }
+
+    fun stopSound() {
+        sound?.stop()
+        sound = null
+        focus?.let { audio.abandonAudioFocusRequest(it) }
+        focus = null
+        isMuted = false
+        hidePanel.run()
+        showSoundState()
+    }
+
+    private fun brief(text: String) {
+        if (isFinishing || !running) return
+        android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show()
     }
 
     // ------------------------------------------------------------ touch
@@ -334,6 +486,8 @@ class ScreenActivity : Activity() {
         try { socket?.close() } catch (e: Exception) {}
         if (was) LinkService.instance?.send(JSONObject().put("t", "screen_stop"))
         shown = null
+        stopSound()
+        main.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 }

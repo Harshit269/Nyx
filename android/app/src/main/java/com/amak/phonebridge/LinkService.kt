@@ -139,6 +139,7 @@ class LinkService : Service() {
         running = true
         ClipShare.listen(this)
         MediaWatch.start(this)
+        PhotoShare.start(this)
         ClipAuto.start(this, inFront = false)
         Pairing.phoneId(this)
         thread(name = "bridge-accept") { acceptLoop() }
@@ -147,10 +148,14 @@ class LinkService : Service() {
         thread(name = "wifi-beacon") { beaconLoop() }
         // change the wallpaper and the laptop's phone card follows
         if (Build.VERSION.SDK_INT >= 27) try {
-            android.app.WallpaperManager.getInstance(this).addOnColorsChangedListener({ _, _ -> sendWallpaper() }, main)
+            val l = android.app.WallpaperManager.OnColorsChangedListener { _, _ -> sendWallpaper() }
+            android.app.WallpaperManager.getInstance(this).addOnColorsChangedListener(l, main)
+            wallpaperListener = l
         } catch (e: Exception) {
         }
     }
+
+    private var wallpaperListener: Any? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
@@ -159,8 +164,13 @@ class LinkService : Service() {
         ClipShare.stopListening(this)
         MediaWatch.stop()
         LaptopMedia.clear(this)
+        PhotoShare.stop(this)
         ClipAuto.stop()
         try { unregisterReceiver(receiver) } catch (e: Exception) {}
+        if (Build.VERSION.SDK_INT >= 27) try {
+            (wallpaperListener as? android.app.WallpaperManager.OnColorsChangedListener)
+                ?.let { android.app.WallpaperManager.getInstance(this).removeOnColorsChangedListener(it) }
+        } catch (e: Exception) {}
         try { btServer?.close() } catch (e: Exception) {}
         try { tcpServer?.close() } catch (e: Exception) {}
         try { link?.close?.invoke() } catch (e: Exception) {}
@@ -222,6 +232,8 @@ class LinkService : Service() {
     @Volatile var pending: Pending? = null
         private set
 
+    private val askLock = Any()
+
     private fun awaitApproval(l: Link): Boolean {
         if (l.peer.isEmpty()) return false
         return ask(Pending(l.peer, l.peerName), 90)
@@ -229,13 +241,22 @@ class LinkService : Service() {
 
     /** Show the question (notification + main screen) and wait for Allow / Deny. */
     private fun ask(p: Pending, seconds: Long): Boolean {
-        pending?.let { resolve(it.address, false) } // only one question at a time
-        pending = p
+        // one question at a time: another laptop can't push this one away (or get it refused).
+        // The same laptop asking again replaces its own older question.
+        synchronized(askLock) {
+            val old = pending
+            if (old != null && old.address != p.address) return false
+            pending = p
+            old?.done?.countDown()
+        }
         status = "waiting for you to allow " + p.name
         showApprovalNotification(p)
         emit(JSONObject().put("t", "approval"))
         val answered = p.done.await(seconds, java.util.concurrent.TimeUnit.SECONDS)
-        if (pending === p) pending = null
+        synchronized(askLock) {
+            if (pending !== p) return false // replaced: the newer question is on screen now
+            pending = null
+        }
         getSystemService(NotificationManager::class.java).cancel(APPROVAL_ID)
         emit(JSONObject().put("t", "approval"))
         return answered && p.allowed
@@ -247,7 +268,7 @@ class LinkService : Service() {
      * the middle can try keys until the 6-digit codes happen to match. Both screens show the
      * code; the pairing is saved only when you allow it here AND confirm it on the laptop.
      */
-    private fun wifiPair(s: Socket, input: LineIn, out: java.io.OutputStream, first: JSONObject) {
+    private fun wifiPair(s: Socket, input: LineIn, out: java.io.OutputStream, first: JSONObject, deadline: Runnable) {
         fun line(o: JSONObject) { out.write((o.toString() + "\n").toByteArray(Charsets.UTF_8)); out.flush() }
         val laptopId = first.getString("laptop").take(64)
         val laptopName = first.optString("name", "a laptop").take(64)
@@ -266,6 +287,8 @@ class LinkService : Service() {
         val secret = PairCrypto.secret(z, pubPhone, pubLaptop)
         val code = PairCrypto.code(z, pubPhone, pubLaptop)
 
+        main.removeCallbacks(deadline)
+        main.postDelayed(deadline, 300_000)
         s.soTimeout = 130_000 // the person needs time to compare the codes
         val allowed = ask(Pending("wifi:$laptopId", laptopName, code), 120)
         if (!allowed) { line(JSONObject().put("t", "nyx_pair_no")); return }
@@ -390,6 +413,9 @@ class LinkService : Service() {
      */
     private fun wifiHandshake(s: Socket, kind: String = "Wi-Fi") {
         var counted = true
+        // the whole handshake has this long: sending one byte at a time can't hold the door open
+        val deadline = Runnable { try { s.close() } catch (e: Exception) {} }
+        main.postDelayed(deadline, 15_000)
         try {
             s.tcpNoDelay = true
             s.soTimeout = 8000
@@ -402,11 +428,12 @@ class LinkService : Service() {
             out.flush()
 
             val auth = JSONObject(input.readLine() ?: throw java.io.IOException("closed"))
-            if (auth.optString("t") == "nyx_pair") { wifiPair(s, input, out, auth); return }
+            if (auth.optString("t") == "nyx_pair") { wifiPair(s, input, out, auth, deadline); return }
             val laptopId = auth.getString("laptop")
             val entry = Pairing.laptop(this, laptopId) ?: throw SecurityException("unknown laptop")
             val secret = LinkCipher.unb64(entry.getString("secret"))
             val nLaptop = LinkCipher.unb64(auth.getString("n"))
+            if (nLaptop.size != 16) throw SecurityException("bad hello")
             if (auth.optString("t") != "nyx_auth" ||
                 !LinkCipher.same(LinkCipher.unb64(auth.getString("mac")), LinkCipher.mac(secret, "L", nPhone, nLaptop))
             ) throw SecurityException("laptop failed the pairing check")
@@ -422,6 +449,7 @@ class LinkService : Service() {
 
             val cipher = LinkCipher(LinkCipher.mac(secret, "K", nPhone, nLaptop))
             val l = Link(s.getInputStream(), out, { try { s.close() } catch (e: Exception) {} }, cipher, kind, laptopId)
+            main.removeCallbacks(deadline)
             handshakes.decrementAndGet() // verified: no longer counts against the handshake limit
             counted = false
             input.maxLen = 4 * 1024 * 1024
@@ -429,6 +457,8 @@ class LinkService : Service() {
         } catch (e: Exception) {
             try { s.close() } catch (e2: Exception) {}
         } finally {
+            main.removeCallbacks(deadline)
+            try { s.close() } catch (e: Exception) {}
             if (counted) handshakes.decrementAndGet()
         }
     }
@@ -476,12 +506,20 @@ class LinkService : Service() {
     }
 
     /** Make this the one live link (dropping any older one), then serve it until it closes. */
+    private val linkLock = Any()
+
     private fun runLink(l: Link, input: LineIn) {
-        val old = link
-        link = l
-        linkKind = l.kind
-        linkLaptop = l.laptopId
-        if (old != null && old !== l) try { old.close() } catch (e: Exception) {}
+        synchronized(linkLock) {
+            if (!running) { try { l.close() } catch (e: Exception) {}; return }
+            val old = link
+            link = l
+            linkKind = l.kind
+            linkLaptop = l.laptopId
+            if (old != null && old !== l) {
+                try { old.close() } catch (e: Exception) {}
+                FileShare.abortAll(this) // its half-received files can't be finished here
+            }
+        }
         status = "connected over " + l.kind
         if (l.laptopId.isNotEmpty()) {
             Pairing.setCurrent(this, l.laptopId)
@@ -526,10 +564,11 @@ class LinkService : Service() {
         } catch (e: Exception) {
         } finally {
             try { l.close() } catch (e: Exception) {}
-            FileShare.abortAll(this) // half-received files from this link are thrown away
-            if (link === l) {
-                link = null
-                linkKind = ""
+            val mine = synchronized(linkLock) {
+                (link === l).also { if (it) { link = null; linkKind = "" } }
+            }
+            if (mine) {
+                FileShare.abortAll(this) // half-received files from this link are thrown away
                 LaptopMedia.clear(this) // its controls would have nothing to control
                 status = "waiting for laptop"
                 if (linkLaptop.isNotEmpty())
@@ -708,10 +747,17 @@ class LinkService : Service() {
             // music: what's playing, and play/pause/skip from the laptop
             "media_cmd" -> MediaWatch.command(c.optString("cmd"))
             "pc_media" -> LaptopMedia.update(this, c) // what plays on the laptop, for the card and Android's media controls
-            "get_media" -> MediaWatch.resend()
+            "shots", "shot" -> ShotsActivity.onMessage(c) // the laptop's screenshots, while that screen is open
+            "remote_off" -> TouchpadActivity.refused()
+            "get_media" -> MediaWatch.wanted(c.optBoolean("on", true))
+            // recent photos and screenshots
+            "get_photos" -> PhotoShare.sendList(this)
+            "photo_get" -> PhotoShare.sendFull(this, c.optString("id"), c.optString("req"))
+            "photo_trash" -> PhotoTrash.ask(this, c.optJSONArray("ids"), c.optString("req")) // the phone always asks you first
             "get_status" -> { sendStatus(force = true); sendWallpaper() }
             "file_start", "file_part", "file_end", "file_cancel" -> FileShare.onMessage(this, c)?.let { send(it) }
             "file_done" -> {
+                if (PhotoShare.isFetch(c.optString("id"))) return // a picture the laptop asked for: no "Sent" notice
                 val name = sendingNames.remove(c.optString("id")) ?: "file"
                 FileShare.sentResult(this, name, c.optBoolean("ok"), c.optString("msg"))
                 emit(c.put("name", name))
@@ -722,8 +768,9 @@ class LinkService : Service() {
             // second screen: a fresh key for one session, only ever sent inside this link
             "screen_offer" -> {
                 val key = LinkCipher.unb64(c.getString("key"))
-                if (key.size == 32) ScreenActivity.offer(this, key)
+                if (key.size == 32) ScreenActivity.offer(this, key, if (c.has("sound")) c.optBoolean("sound") else null)
             }
+            "screen_sound" -> ScreenActivity.soundFromLaptop(c.optBoolean("on"))
             "screen_stop" -> ScreenActivity.stopFromLaptop(null)
             // webcam: a fresh key for one session, only ever sent inside this link
             "cam_offer" -> {
@@ -798,7 +845,7 @@ class LinkService : Service() {
             "get_contacts" -> if (need(android.Manifest.permission.READ_CONTACTS, "contacts"))
                 send(JSONObject().put("t", "contacts").put("items", readContacts()))
             "get_sms" -> if (need(android.Manifest.permission.READ_SMS, "sms"))
-                send(JSONObject().put("t", "sms_list").put("items", readSms(c.optInt("limit", 300))))
+                send(JSONObject().put("t", "sms_list").put("items", readSms(c.optInt("limit", 300).coerceIn(1, 1000))))
             "get_calls" -> if (need(android.Manifest.permission.READ_CALL_LOG, "calls"))
                 send(JSONObject().put("t", "calls").put("items", readCalls(c.optInt("limit", 60).coerceIn(1, 200))))
             "send_sms" -> if (need(android.Manifest.permission.SEND_SMS, "send_sms"))

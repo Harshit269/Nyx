@@ -57,6 +57,23 @@ public class LinkTests : IDisposable
         client.Close();
     }
 
+    [Fact]
+    public async Task A_newer_link_survives_the_old_one_closing()
+    {
+        using var one = new FakePhone("phone-1", _secret);
+        using var two = new FakePhone("phone-1", _secret);
+        var client = new BridgeClient();
+        int drops = 0;
+        client.Disconnected += () => Interlocked.Increment(ref drops);
+        await client.ConnectLanAsync(one.EndPoint, _pair);
+        await client.ConnectLanAsync(two.EndPoint, _pair, kind: "USB");
+        one.Dispose();
+        await Task.Delay(300);
+        Assert.Equal("USB", client.Kind);
+        Assert.Equal(0, drops);
+        client.Close();
+    }
+
     [Theory]
     [InlineData(FakePhone.Mode.WrongSecret)]
     [InlineData(FakePhone.Mode.WrongPhoneId)]

@@ -57,4 +57,14 @@ class PairCryptoTest {
             try { PairCrypto.agree(kp, bad); fail("accepted a bad key") } catch (e: AssertionError) { throw e } catch (e: Exception) { }
         }
     }
+
+    @Test
+    fun `the code is plain digits in every language`() {
+        val was = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ar-EG-u-nu-arab"))
+            val code = PairCrypto.code(ByteArray(32), ByteArray(65), ByteArray(65))
+            org.junit.Assert.assertTrue(code, Regex("[0-9]{6}").matches(code))
+        } finally { java.util.Locale.setDefault(was) }
+    }
 }

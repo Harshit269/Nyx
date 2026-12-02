@@ -61,9 +61,11 @@ object ClipAuto {
         startedInFront = inFront
         val me = app.packageName
         thread(name = "nyx-clip-watch", isDaemon = true) {
+            var mine: Process? = null
             try {
                 // only the clipboard service's error lines, from now on
                 val p = Runtime.getRuntime().exec(arrayOf("logcat", "-v", "brief", "-T", "1", "ClipboardService:E", "*:S"))
+                mine = p
                 proc = p
                 p.inputStream.bufferedReader().useLines { lines ->
                     for (line in lines) {
@@ -76,7 +78,8 @@ object ClipAuto {
                 }
             } catch (e: Exception) {
             } finally {
-                proc = null
+                if (proc === mine) proc = null // a newer watcher may have taken over
+                try { mine?.destroy() } catch (e: Exception) {}
             }
         }
     }

@@ -108,6 +108,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        if (LaptopSound.Ours) LaptopSound.RestoreIfLeftMuted(); // sound was on the phone: give it back
         // a normal close isn't a crash: only odd exits get written down
         if (e.ApplicationExitCode != 0) Log("exit code " + e.ApplicationExitCode, null);
         base.OnExit(e);

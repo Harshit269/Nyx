@@ -32,14 +32,14 @@ public static class PowerControl
             case "shutdown":
                 return Shutdown("/s") ? $"Shutting down in {GraceSeconds} seconds." : "Windows refused to shut down.";
             case "cancel":
-                return Exec("shutdown", "/a") ? "Cancelled." : "Nothing to cancel.";
+                return Exec(Sys.Tool("shutdown.exe"), "/a") ? "Cancelled." : "Nothing to cancel.";
             default:
                 return null;
         }
     }
 
     static bool Shutdown(string mode) =>
-        Exec("shutdown", $"{mode} /t {GraceSeconds} /c \"Requested from your phone with Nyx.\"");
+        Exec(Sys.Tool("shutdown.exe"), $"{mode} /t {GraceSeconds} /c \"Requested from your phone with Nyx.\"");
 
     static bool Exec(string file, string args)
     {

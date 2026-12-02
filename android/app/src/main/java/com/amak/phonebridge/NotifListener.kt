@@ -110,13 +110,13 @@ class NotifListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         // counted even when no laptop is linked, so "today" is the whole day
-        if (count(sbn)) LinkService.instance?.send(TodayCount.json(this))
+        try { if (count(sbn)) LinkService.instance?.send(TodayCount.json(this)) } catch (e: Exception) {}
         val svc = LinkService.instance ?: return
         if (NotifApps.isMuted(this, sbn.packageName)) return // switched off on the laptop
         if (WhatsApp.ENABLED && WhatsApp.isWhatsApp(sbn.packageName)) {
             try { WhatsApp.fromNotification(sbn)?.let { svc.send(it) } } catch (e: Exception) {}
         }
-        toJson(sbn)?.let { svc.send(it) }
+        try { toJson(sbn)?.let { svc.send(it) } } catch (e: Exception) {}
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {

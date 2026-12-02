@@ -64,5 +64,6 @@ jobs:
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
         shell: pwsh
-        run: gh release upload "${{ github.event.release.tag_name }}" (Get-ChildItem dist/release/*).FullName --clobber
+        run: gh release upload "$env:TAG" (Get-ChildItem dist/release/*).FullName --clobber

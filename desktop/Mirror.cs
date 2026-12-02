@@ -13,13 +13,13 @@ public static class Mirror
     public static string? FindScrcpy(string typed)
     {
         typed = typed.Trim().Trim('"');
-        if (typed.Length > 0 && Path.IsPathRooted(typed) && File.Exists(typed)) return typed;
+        if (typed.Length > 0 && Path.IsPathFullyQualified(typed) && File.Exists(typed)) return typed;
 
         foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
         {
             try
             {
-                if (dir.Length == 0) continue;
+                if (!Path.IsPathFullyQualified(dir.Trim('"'))) continue; // never a folder relative to where Nyx was started
                 var p = Path.Combine(dir.Trim('"'), "scrcpy.exe");
                 if (File.Exists(p)) return p;
             }

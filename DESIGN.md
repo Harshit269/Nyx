@@ -7,10 +7,10 @@ dashboard (Haulix): an icon rail, a top bar with live status, then rounded tiles
 
 ## Layout
 
-- **Icon rail** (76 px, left): NYX mark in dot matrix, six round icons (Overview,
-  Notifications, Messages, Calls, Screen mirror, Settings). The theme button
+- **Icon rail** (76 px, left): NYX mark in dot matrix, seven round icons (Overview,
+  Notifications, Messages, Calls, Screen mirror, Photos, Settings). The theme button
   is in the top bar. The selected icon sits on an ink-filled puck that glides between
-  items. Red count badges sit on Notifications and Messages.
+  items. Red count badges sit on Notifications, Messages and Photos.
 - **Top bar**: the page name in dot-matrix capitals with today's date under it.
   On the right is a live call pill (only while there is a call) and the phone
   pill (name plus "Wi-Fi" or "Bluetooth"), whose red dot pulses while the link is

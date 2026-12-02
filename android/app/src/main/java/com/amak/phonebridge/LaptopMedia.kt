@@ -42,7 +42,7 @@ object LaptopMedia {
     fun update(ctx: Context, o: JSONObject) {
         val app = ctx.applicationContext
         main.post {
-            if (o.optBoolean("none") || o.optString("title").isEmpty()) { clear(app); return@post }
+            if (!Music.laptopHere(app) || o.optBoolean("none") || o.optString("title").isEmpty()) { clear(app); return@post }
             val keepArt = state?.let { it.title == o.optString("title") && it.artist == o.optString("artist") } == true
             val art = o.optString("art").takeIf { it.isNotEmpty() && it.length < 400_000 }?.let {
                 try { val b = Base64.decode(it, Base64.DEFAULT); BitmapFactory.decodeByteArray(b, 0, b.size) } catch (e: Exception) { null }

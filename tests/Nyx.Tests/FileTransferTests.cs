@@ -29,10 +29,24 @@ public class FileTransferTests : IDisposable
     [InlineData("../../Windows/System32/evil.dll", "evil.dll")]
     [InlineData(@"C:\Users\x\notes.txt", "notes.txt")]
     [InlineData("CON.txt", "_CON.txt")]
+    [InlineData("con.tar.gz", "_con.tar.gz")]
     [InlineData("a<b>c:d|e?.txt", "abcde.txt")]
     [InlineData("..", "file")]
     [InlineData("trailing. . ", "trailing")]
     public void Names_are_made_safe(string raw, string expected) => Assert.Equal(expected, FileTransfer.SafeName(raw));
+
+    [Fact]
+    public void A_photo_that_stops_halfway_says_so_for_its_own_request()
+    {
+        FileTransfer.OnMessage(new JsonObject { ["t"] = "file_start", ["id"] = "p1", ["name"] = "a.jpg", ["size"] = 10, ["req"] = "r1" });
+        var (_, got) = FileTransfer.OnMessage(new JsonObject { ["t"] = "file_cancel", ["id"] = "p1" });
+        Assert.Equal("r1", got!.Req);
+        Assert.False(got.Ok);
+        FileTransfer.OnMessage(new JsonObject { ["t"] = "file_start", ["id"] = "p2", ["name"] = "a.jpg", ["size"] = 10, ["req"] = "r2" });
+        (_, got) = FileTransfer.OnMessage(new JsonObject { ["t"] = "file_part", ["id"] = "p2", ["seq"] = 7, ["data"] = "AA==" });
+        Assert.Equal("r2", got!.Req);
+        Assert.Empty(Directory.GetFiles(FileTransfer.Folder));
+    }
 
     [Fact]
     public void Long_names_are_shortened_keeping_the_extension()

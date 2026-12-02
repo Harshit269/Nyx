@@ -50,6 +50,8 @@ object FileShare {
 
     /** Opens a picked or shared file while we still have permission to read it. */
     fun open(c: Context, uri: Uri): Outgoing? {
+        // only what another app is sharing: a plain file path could name Nyx's own private files
+        if (uri.scheme != "content" || uri.authority.orEmpty().substringAfterLast('@').startsWith(c.packageName)) return null
         return try {
             var name = "file"
             var size = -1L
@@ -127,6 +129,7 @@ object FileShare {
     private val incoming = HashMap<String, Incoming>()
 
     /** Handles file_start / file_part / file_end / file_cancel from the laptop. Returns a reply, if any. */
+    @Synchronized
     fun onMessage(c: Context, m: JSONObject): JSONObject? {
         val id = m.optString("id").take(40)
         if (id.isEmpty()) return null
@@ -152,20 +155,26 @@ object FileShare {
                 f.got += data.size
                 if (f.got > MAX_SIZE || (f.size >= 0 && f.got > f.size)) { abort(c, id); return done(id, false, "The file was bigger than announced.") }
                 f.sha.update(data)
-                f.out.write(data)
+                try { f.out.write(data) } catch (e: Exception) {
+                    abort(c, id)
+                    return done(id, false, "The phone couldn't save it. Is its storage full?")
+                }
                 f.next++
                 return null
             }
             "file_end" -> {
                 val f = incoming.remove(id) ?: return null
-                try { f.out.close() } catch (e: Exception) {}
+                val written = try { f.out.close(); true } catch (e: Exception) { false } // the last bytes are stored here
                 val sizeOk = f.got == m.optLong("size", -1) && (f.size < 0 || f.got == f.size)
                 val shaOk = hex(f.sha.digest()).equals(m.optString("sha256"), ignoreCase = true)
-                if (!sizeOk || !shaOk) {
+                if (!written || !sizeOk || !shaOk) {
                     discard(c, f)
                     return done(id, false, "The file didn't arrive intact, so it was thrown away. Try again.")
                 }
-                finish(c, f)
+                try { finish(c, f) } catch (e: Exception) {
+                    discard(c, f)
+                    return done(id, false, "The phone couldn't save it.")
+                }
                 received(c, f)
                 return done(id, true, "Saved on the phone in Downloads/Nyx.")
             }
@@ -175,6 +184,7 @@ object FileShare {
     }
 
     /** Drops every half-received file, e.g. when the link ends. */
+    @Synchronized
     fun abortAll(c: Context) { incoming.keys.toList().forEach { abort(c, it) } }
 
     private fun abort(c: Context, id: String) {
@@ -195,7 +205,11 @@ object FileShare {
             }
             val uri = c.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)
                 ?: throw java.io.IOException("no storage")
-            val out = c.contentResolver.openOutputStream(uri) ?: throw java.io.IOException("no storage")
+            val out = try { c.contentResolver.openOutputStream(uri) } catch (e: Exception) { null }
+            if (out == null) {
+                try { c.contentResolver.delete(uri, null, null) } catch (e: Exception) {}
+                throw java.io.IOException("no storage")
+            }
             return Incoming(name, size, out.buffered(256 * 1024), uri, null)
         }
         // Android 8-9: Nyx's own Downloads folder (no storage permission needed)

@@ -22,8 +22,10 @@ public partial class MainWindow
 
     void InitPhoneExtras()
     {
-        _media.SetEnabled(AppPrefs.Get("mediaControls", true));
-        MediaControlsBox.IsChecked = _media.Enabled;
+        PhoneMusicBox.IsChecked = AppPrefs.Get("phoneMusic", true);
+        MediaControlsBox.IsChecked = AppPrefs.Get("mediaControls", true);
+        SetMediaControls();
+        if (PhoneMusicBox.IsChecked != true) ShowMedia(new JsonObject { ["none"] = true });
         _media.Command += cmd => Dispatcher.InvokeAsync(() => SendMediaCmd(cmd));
         // and the other way: what plays on this laptop, on the phone
         LaptopMediaBox.IsChecked = AppPrefs.Get("laptopMedia", true);
@@ -34,12 +36,13 @@ public partial class MainWindow
         // a mirror left open from before Nyx (re)started gets its sound controls too
         if (Process.GetProcessesByName("scrcpy").Length > 0) ScrcpyMute.Attach();
         InitPhotos();
+        InitShots();
     }
 
     /// <summary>Asked for right after the phone links.</summary>
     async Task RequestPhoneExtras()
     {
-        await _client.TrySendAsync(new JsonObject { ["t"] = "get_media" });
+        await AskMedia();
         if (LaptopMediaBox.IsChecked == true) _pcMedia.Resend();
         RequestPhotos();
     }
@@ -50,11 +53,13 @@ public partial class MainWindow
         switch (t)
         {
             case "media": ShowMedia(m); return true;
+            case "get_pc_media": if (LaptopMediaBox.IsChecked == true) _pcMedia.Resend(); return true; // switched on again there
             case "pc_media_cmd": _ = _pcMedia.CommandAsync(S(m, "cmd")); return true; // the phone's controls for this laptop's music
         }
         bool handled = false;
         PhotoMessage(t, m, ref handled);
         RemoteMessage(t, m, ref handled);
+        ShotMessage(t, m, ref handled);
         return handled;
     }
 
@@ -79,17 +84,23 @@ public partial class MainWindow
     partial void PhotoMessage(string t, JsonObject m, ref bool handled);
     partial void PhotoArrived(FileTransfer.Received f, ref bool handled);
     partial void RemoteMessage(string t, JsonObject m, ref bool handled);
+    partial void RemoteGone();
+    partial void InitShots();
+    partial void ShotMessage(string t, JsonObject m, ref bool handled);
     partial void DemoPhotos();
 
     // ------------------------------------------------------------------ now playing
 
     void ShowMedia(JsonObject m)
     {
-        bool none = B(m, "none") || string.IsNullOrEmpty(S(m, "title"));
+        bool here = PhoneMusicBox.IsChecked == true;
+        bool none = !here || B(m, "none") || string.IsNullOrEmpty(S(m, "title"));
         if (none)
         {
-            MediaTitle.Text = "Nothing playing";
-            MediaArtist.Text = "Music and videos playing on your phone show here.";
+            MediaTitle.Text = here ? "Nothing playing" : "Music control is off";
+            MediaArtist.Text = !here ? "Switch it on in Settings to see and control your phone's music."
+                : B(m, "off") ? "Switched off on your phone: Nyx > Settings > Music controls."
+                : "Music and videos playing on your phone show here.";
             MediaApp.Text = "";
             ShowCover(null);
             _coverFor = "";
@@ -181,7 +192,7 @@ public partial class MainWindow
 
     void SendMediaCmd(string cmd)
     {
-        if (!_client.IsConnected) return;
+        if (!_client.IsConnected || PhoneMusicBox.IsChecked != true) return;
         _ = _client.TrySendAsync(new JsonObject { ["t"] = "media_cmd", ["cmd"] = cmd });
     }
 
@@ -196,7 +207,23 @@ public partial class MainWindow
     {
         bool on = MediaControlsBox.IsChecked == true;
         AppPrefs.Set("mediaControls", on);
-        _media.SetEnabled(on);
-        if (on && _client.IsConnected) _ = _client.TrySendAsync(new JsonObject { ["t"] = "get_media" });
+        SetMediaControls();
+        if (on) _ = AskMedia();
+    }
+
+    void PhoneMusic_Click(object sender, RoutedEventArgs e)
+    {
+        AppPrefs.Set("phoneMusic", PhoneMusicBox.IsChecked == true);
+        SetMediaControls();
+        ShowMedia(new JsonObject { ["none"] = true });
+        _ = AskMedia(); // switched off, this tells the phone to stop sending it
+    }
+
+    void SetMediaControls() => _media.SetEnabled(PhoneMusicBox.IsChecked == true && MediaControlsBox.IsChecked == true);
+
+    async Task AskMedia()
+    {
+        if (_client.IsConnected)
+            await _client.TrySendAsync(new JsonObject { ["t"] = "get_media", ["on"] = PhoneMusicBox.IsChecked == true });
     }
 }

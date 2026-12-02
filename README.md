@@ -4,7 +4,7 @@ Your Android phone and your Windows laptop, linked. Nyx is named after Pluto's s
 moon: the laptop is the planet, the phone is its moon.
 
 No account, no cloud. The phone and the laptop talk to each other directly, over your
-own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.5.0**.
+own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.6.0**.
 
 | On the laptop | On the phone |
 |---|---|
@@ -19,8 +19,9 @@ own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.5.0**.
 | Send files to the phone: drag onto the window, Send file, or right-click > **Send to > Nyx (phone)**, or **Share > Nyx** | Pick **Wi-Fi or the USB cable** from the link pill |
 | **Shared clipboard** both ways | Share a web link to Nyx and it **opens in the laptop's browser** |
 | **Right-click any link: Open link on phone** (Chrome, Vivaldi, Edge, Brave extension), or Share > Nyx | |
-| **Lock when you walk away** with your phone (optional) | |
+| **Lock when you walk away** with your phone (optional) | **Remote**: touchpad, keyboard and slide clicker for the laptop |
 | **Now playing**: the phone's music, play/pause and skip, also in Windows' media controls and media keys | **Playing on your laptop**: the laptop's music, with play/pause and skip, also in Android's media controls |
+| **Photos from your phone**: newest photos and screenshots, click to open or copy (optional) | |
 | Pick **Wi-Fi or the USB cable** from the link pill (green dot when linked) | |
 | Starts with Windows, lives in the tray (double-click to open) | |
 | iPhone notifications too (beta, no iPhone app needed) | |
@@ -132,7 +133,7 @@ notification, and a notice in the app until you update.
 
 Pairing and settings stay. The check sends nothing about you or your devices, though GitHub sees
 your internet address, as any website does. Switch it off in Settings > Check for updates once a
-day (laptop) or Daily check (phone).
+day (laptop) or Settings > Check once a day (phone).
 
 Opening a newer exe you downloaded yourself closes an older Nyx that's still in the tray, and Start
 with Windows follows the exe you last opened.
@@ -173,32 +174,71 @@ kinds of link.
 What's playing on the phone (Spotify, YouTube, podcasts...) shows on Overview with its cover,
 and play/pause, previous and next control it. It also appears in Windows' own media controls
 (the volume pop-up), so the laptop's media keys work on the phone too; switch that off in
-Settings > Phone music in Windows' media controls. Nothing to allow: Android shares this with
+Settings > Control your phone's music here (and, under it, Phone music in Windows' media controls). Nothing to allow: Android shares this with
 apps that have notification access, which Nyx already has.
 
 It works the other way too: whatever plays on the laptop (Spotify, a YouTube tab in any browser,
 anything that shows in Windows' media pop-up) shows on the phone, in a **Playing on your laptop**
 card in Nyx and in Android's own media controls (notification shade and lock screen), with
 play/pause and skip. Nothing plays on the phone; it's only the remote. Switch it off in the
-laptop's Settings > Show this laptop's music on your phone.
+laptop's Settings > Control this laptop's music from your phone. Nyx on the phone has its own
+switches for both directions: Settings > Music controls.
+
+## Photos from your phone
+
+Off until you tap **Settings > Photos on laptop** in Nyx on the phone (Android asks for photo access; on
+Android 14+ you can pick "Select photos" to share only some). Then the **Photos** page shows small previews
+of your newest 30 photos and screenshots. Click one to open the full picture, or right-click to
+copy it or show it in `Downloads\Nyx`. Only previews travel until you click; the full picture is
+sent only when you ask. A new screenshot pops up on the laptop (Settings > Pop up new
+screenshots switches that off). To stop, remove Nyx's photo access in Android's settings.
+
+**Deleting:** right-click a picture and pick **Delete from phone**, or press **Select** to choose
+several. Your phone always asks first, and nothing happens until you tap Allow there. Pictures go
+to the phone's trash, where you can restore them for about 30 days. Needs Android 11 or newer.
+A copy already opened on the laptop stays in `Downloads\Nyx`.
+
+## Remote: touchpad, keyboard and slides
+
+On the phone, tap **Remote**:
+
+- **Touchpad:** one finger moves the pointer, tap to click, two fingers scroll, tap with two
+  fingers to right-click, press and hold to drag. Buttons for left and right click, Esc, Tab,
+  the Windows key, volume, mute and play/pause.
+- **Keyboard:** tap Keyboard and type; the text appears wherever the laptop's cursor is (any
+  language, emoji too).
+- **Slides:** big Previous and Next buttons for PowerPoint, Google Slides or a PDF, Start show,
+  Black screen and End show. The phone's volume buttons flip slides too.
+
+It works only while **Allow control from the phone** is on in the laptop's Settings, only from
+your paired phone, and only with a fixed list of keys (no Ctrl or Alt shortcuts). Windows doesn't
+let any app type into the sign-in screen or into apps running as administrator.
+
+## Laptop screenshots on your phone
+
+In Nyx on the phone, tap **Screenshots** on Home or **Tools > Laptop screenshots**: the 30 newest pictures in the laptop's Screenshots
+folder. Tap one to see it, pinch to zoom, and **Save to phone** puts the full picture in
+Downloads/Nyx. Nothing is sent until you open that screen, and nothing stays on the phone unless you
+save it. Pictures OneDrive keeps only online are left out. Switch it off in the laptop's Settings.
 
 ## Lock when you walk away
 
 Off unless you switch it on (Settings > Lock the laptop when your phone leaves). When the link
-to your phone has been gone for 30 seconds and the keyboard and mouse haven't been touched for
-30 seconds, Nyx locks Windows. It locks once per departure, never while you're typing, not when
-you press Disconnect, and not when the laptop wakes from sleep. Nyx never unlocks the laptop.
+to your phone has been gone for a minute and the laptop has been left alone for a minute, Nyx shows a notice and locks
+Windows 15 seconds later; move the mouse or press a key to stay. It waits while a video or music
+plays, sound comes out or an app is full screen. It locks once per departure, never while you're
+typing, not when you press Disconnect, and not when the laptop wakes from sleep. Nyx never unlocks the laptop.
 
 ## Shared clipboard
 
 - **Laptop to phone:** copy any text on the laptop and it's ready to paste on the phone.
 - **Phone to laptop:** Android only lets the app in front read the clipboard, so after
   copying on the phone either open Nyx, long-press the Nyx icon and pick **Send clipboard**,
-  tap the **Send clipboard** quick-settings tile (Nyx > Add clipboard tile), use the button in
+  tap the **Send clipboard** quick-settings tile (Nyx > Settings > Clipboard tile), use the button in
   Nyx's notification, or share the text to **Nyx**.
 - **Phone to laptop, automatic (optional):** plug the phone in by USB with USB debugging on,
   press **Settings > Set up automatic clipboard** on the laptop, then in Nyx on the phone tap
-  **Auto clipboard** and allow **Display over other apps** (and device logs, if Android asks).
+  **Settings > Auto clipboard** and allow **Display over other apps** (and device logs, if Android asks).
   From then on phone copies arrive by themselves. How it works: the one-time grant lets Nyx
   read the phone's system log, where Android notes every copy; Nyx looks only for that note,
   then shows an invisible 1-pixel window for a split second (Android only lets the app in front
@@ -353,6 +393,11 @@ screen off again.
    bring one of the laptop's windows over (tap one marked ✓ to send it back), or drag a
    window off the edge of the laptop screen, or press Win+Shift+→ on it.
 
+**Sound.** Tick **With sound** beside Extend to phone, or tap **Sound off** on the phone once
+the picture is there. The laptop's sound then plays on the phone (or its headphones) and the
+laptop's own speakers are muted, until it ends. Tap **Sound on** for mute, volume and turn off;
+the phone's volume keys work too.
+
 The phone must be on the Wi-Fi link. Every session gets a fresh AES-256-GCM key sent
 inside Nyx's encrypted link; frames are JPEG, about 20 a second, and an unchanged screen
 isn't sent again. Touches only ever land on the extra display.
@@ -377,8 +422,8 @@ them; then Wake works only while the laptop is awake or after it wakes for anoth
 
 ## Tests
 
-    dotnet test tests/Nyx.Tests        (laptop: 112 tests)
-    cd android && gradlew testDebugUnitTest lintRelease   (phone: 21 tests + lint)
+    dotnet test tests/Nyx.Tests        (laptop: 279 tests)
+    cd android && gradlew testDebugUnitTest lintRelease   (phone: 66 tests + lint)
 
 Both suites check the same encryption "known answers", generated independently with
 Python's cryptography library, so phone, laptop and reference agree byte for byte. The
@@ -394,7 +439,7 @@ One laptop test listens on Nyx's discovery port, so close Nyx before running the
 `dist/release/`: `Nyx-windows-x64.exe` (one self-contained exe, nothing else to
 install) and `Nyx-phone.apk`.
 
-**Automatic.** Publish a release on GitHub (tag like `v1.5.0`) and the *Release* workflow
+**Automatic.** Publish a release on GitHub (tag like `v1.6.0`) and the *Release* workflow
 builds both and attaches them. The *CI* workflow runs all tests on every push.
 
 **Phone signing.** Phones only install signed APKs. Create a release key once (see
@@ -407,7 +452,7 @@ Never commit the keystore or its passwords. Keep a backup: without it you can't 
 updates that install over the old app.
 
 **Update notices.** People are told once a published release (not a draft or pre-release) has a tag
-like `v1.6.0` and both files attached. Raise `<Version>` in `desktop/PhoneBridge.csproj` and
+like `v1.7.0` and both files attached. Raise `<Version>` in `desktop/PhoneBridge.csproj` and
 `versionName` **and** `versionCode` in `android/app/build.gradle.kts` first: an app that doesn't know
 it's the new version would keep offering it.
 

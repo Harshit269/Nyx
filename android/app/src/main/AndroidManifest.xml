@@ -45,6 +45,10 @@
     <!-- "Update" in Nyx: hands a checked newer Nyx to Android, which asks you before installing -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- optional, asked only when you tap "Photos on laptop": previews of your newest pictures -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <!-- lets us read the display name of apps that post notifications -->
@@ -125,6 +129,27 @@
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
 
         <!-- the phone as a second screen for the laptop -->
+        <!-- Android's "move to trash?" question, when the laptop asks to delete pictures -->
+        <activity
+            android:name=".TrashActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- the laptop's screenshots -->
+        <activity
+            android:name=".ShotsActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:theme="@android:style/Theme.Black.NoTitleBar" />
+        <!-- the phone as the laptop's touchpad, keyboard and slide clicker -->
+        <activity
+            android:name=".TouchpadActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize|stateHidden"
+            android:theme="@android:style/Theme.Black.NoTitleBar"
+            tools:ignore="LockedOrientationActivity" />
         <activity
             android:name=".ScreenActivity"
             android:exported="false"

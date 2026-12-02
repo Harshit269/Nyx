@@ -27,7 +27,7 @@ public static class WakeSetup
     public static async Task<bool?> IsOnAsync(string adapter)
     {
         if (!SafeName(adapter)) return null;
-        var r = await Mirror.RunAsync("powershell.exe", TimeSpan.FromSeconds(20), "-NoProfile", "-NonInteractive", "-Command",
+        var r = await Mirror.RunAsync(Sys.PowerShell, TimeSpan.FromSeconds(20), "-NoProfile", "-NonInteractive", "-Command",
             $"(Get-NetAdapterAdvancedProperty -Name '{adapter}' -RegistryKeyword '*WakeOnMagicPacket' -ErrorAction Stop).RegistryValue");
         var v = r.Output.Trim();
         return v == "1" ? true : v == "0" ? false : null;
@@ -45,7 +45,7 @@ public static class WakeSetup
             $"Set-NetAdapterAdvancedProperty -Name '{adapter}' -RegistryKeyword '*WakeOnPattern' -RegistryValue 1 -ErrorAction SilentlyContinue";
         try
         {
-            using var p = Process.Start(new ProcessStartInfo("powershell.exe",
+            using var p = Process.Start(new ProcessStartInfo(Sys.PowerShell,
                 $"-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{cmd}\"")
             { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
             if (p == null) return "Windows didn't start the change.";

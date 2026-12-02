@@ -135,10 +135,11 @@
                             <ColumnDefinition Width="1*"/>
                             <ColumnDefinition Width="1*"/>
                         </Grid.ColumnDefinitions>
+                        <!-- the lists scroll inside their tiles: what arrives never stretches the page -->
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="360"/>
+                            <RowDefinition Height="310"/>
                         </Grid.RowDefinitions>
 
                         <!-- phone + connection -->
@@ -313,10 +314,12 @@
                             <DockPanel>
                                 <DockPanel DockPanel.Dock="Top">
                                     <Button DockPanel.Dock="Right" Style="{StaticResource BtnQuiet}" Content="See all" Height="28" Click="GoNotifs_Click"/>
+                                    <Button x:Name="ClearUnreadBtn" DockPanel.Dock="Right" Style="{StaticResource BtnQuiet}" Content="Clear all" Height="28"
+                                            ToolTip="Clears them on your phone too" Click="ClearUnread_Click" Visibility="Collapsed"/>
                                     <TextBlock Text="Notifications" Style="{StaticResource Cap}" VerticalAlignment="Center"/>
                                 </DockPanel>
                                 <Grid Margin="0,8,0,0">
-                                    <ListBox x:Name="UnreadList" Margin="-8,0" ItemContainerStyle="{StaticResource RowItem}"
+                                    <ListBox x:Name="UnreadList" Margin="-8,0" PreviewMouseWheel="InnerList_Wheel" ItemContainerStyle="{StaticResource RowItem}"
                                              SelectionChanged="UnreadList_SelectionChanged" AutomationProperties.Name="Latest notifications">
                                         <ListBox.ItemTemplate>
                                             <DataTemplate>
@@ -324,18 +327,35 @@
                                                     <Border DockPanel.Dock="Left" Width="38" Height="38" CornerRadius="19" Background="{DynamicResource Tile2}" Margin="0,0,12,0">
                                                         <TextBlock Text="{Binding Initial}" FontWeight="SemiBold" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                     </Border>
-                                                    <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="10,0,0,0">
+                                                    <Grid DockPanel.Dock="Right" Margin="10,0,0,0">
+                                                        <!-- on hover: clear just this one -->
+                                                        <Button x:Name="ClearBtn" Style="{StaticResource BtnQuiet}" Width="30" Height="30" Padding="0" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                            Opacity="0" Click="ClearOne_Click" ToolTip="Clear on the phone too" AutomationProperties.Name="Clear notification">
+                                                        <local:LineIcon Data="{StaticResource IconClose}" Width="12" Height="12"/>
+                                                        </Button>
+                                                    <StackPanel x:Name="When" VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding TimeText}" Style="{StaticResource Meta}" HorizontalAlignment="Right"/>
                                                         <!-- which app it came from -->
                                                         <Border HorizontalAlignment="Right" Margin="0,4,0,0" MinWidth="18" Height="18" CornerRadius="9" Padding="7,0" Background="{DynamicResource Tile2}">
                                                             <TextBlock Text="{Binding Badge}" Foreground="{DynamicResource Ink2}" FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                         </Border>
                                                     </StackPanel>
+                                                    </Grid>
                                                     <StackPanel VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding Display}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                                                         <TextBlock Text="{Binding Last}" FontSize="13" Foreground="{DynamicResource Ink2}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
                                                     </StackPanel>
                                                 </DockPanel>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                                        <Setter TargetName="ClearBtn" Property="Opacity" Value="1"/>
+                                                        <Setter TargetName="When" Property="Visibility" Value="Hidden"/>
+                                                    </DataTrigger>
+                                                    <Trigger SourceName="ClearBtn" Property="IsKeyboardFocused" Value="True">
+                                                        <Setter TargetName="ClearBtn" Property="Opacity" Value="1"/>
+                                                        <Setter TargetName="When" Property="Visibility" Value="Hidden"/>
+                                                    </Trigger>
+                                                </DataTemplate.Triggers>
                                             </DataTemplate>
                                         </ListBox.ItemTemplate>
                                     </ListBox>
@@ -408,7 +428,7 @@
                                     <TextBlock Text="Texts" Style="{StaticResource Cap}" VerticalAlignment="Center"/>
                                 </DockPanel>
                                 <Grid Margin="0,8,0,0">
-                                    <ListBox x:Name="RecentList" Margin="-8,0" ItemContainerStyle="{StaticResource RowItem}"
+                                    <ListBox x:Name="RecentList" Margin="-8,0" PreviewMouseWheel="InnerList_Wheel" ItemContainerStyle="{StaticResource RowItem}"
                                              SelectionChanged="RecentList_SelectionChanged" AutomationProperties.Name="Unread texts">
                                         <ListBox.ItemTemplate>
                                             <DataTemplate>
@@ -472,7 +492,7 @@
                                 <!-- cards, two to a row: the page is wide and a single column reads as a log -->
                                 <ListBox.ItemsPanel>
                                     <ItemsPanelTemplate>
-                                        <UniformGrid Columns="2" VerticalAlignment="Top"/>
+                                        <local:TwoColumns VerticalAlignment="Top"/>
                                     </ItemsPanelTemplate>
                                 </ListBox.ItemsPanel>
                                 <ListBox.ItemContainerStyle>
@@ -493,7 +513,7 @@
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
                                         <Border x:Name="Card" CornerRadius="16" Background="{DynamicResource Tile2}" BorderBrush="{DynamicResource Line}"
-                                                BorderThickness="1" Padding="16,14,10,16">
+                                                BorderThickness="1" Padding="16,14,10,12" MinHeight="166" MouseLeftButtonUp="NotifCard_Click">
                                             <DockPanel>
                                                 <!-- source line: app badge, APP NAME · time, dismiss on hover -->
                                                 <DockPanel DockPanel.Dock="Top">
@@ -517,9 +537,17 @@
                                                         <TextBlock Text="{Binding TimeText}" FontSize="11.5" Foreground="{DynamicResource Ink3}"/>
                                                     </StackPanel>
                                                 </DockPanel>
-                                                <StackPanel Margin="42,8,12,0">
+                                                <!-- long ones open and close here -->
+                                                <Button x:Name="More" DockPanel.Dock="Bottom" Style="{StaticResource BtnQuiet}" HorizontalAlignment="Left" Height="28" Tag="14"
+                                                        Margin="30,4,0,0" Visibility="Collapsed" Click="NotifMore_Click" AutomationProperties.Name="{Binding Text, ElementName=MoreText}">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock x:Name="MoreText" Text="Read more" FontSize="12.5" VerticalAlignment="Center"/>
+                                                        <local:LineIcon x:Name="MoreIcon" Data="M6 9l6 6 6-6" Width="12" Height="12" Margin="6,1,0,0" RenderTransformOrigin="0.5,0.5"/>
+                                                    </StackPanel>
+                                                </Button>
+                                                <StackPanel Margin="42,8,12,0" VerticalAlignment="Top" SizeChanged="NotifText_SizeChanged">
                                                     <TextBlock x:Name="Head" Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock x:Name="Body" Text="{Binding Text}" Style="{StaticResource Sub}" TextWrapping="Wrap" MaxHeight="63"
+                                                    <TextBlock x:Name="Body" Text="{Binding Text}" Style="{StaticResource Sub}" TextWrapping="Wrap" MaxHeight="42"
                                                                TextTrimming="CharacterEllipsis" LineHeight="21" Margin="0,4,0,0"/>
                                                 </StackPanel>
                                             </DockPanel>
@@ -531,6 +559,18 @@
                                             <DataTrigger Binding="{Binding Title}" Value="">
                                                 <Setter TargetName="Head" Property="Visibility" Value="Collapsed"/>
                                                 <Setter TargetName="Body" Property="Margin" Value="0"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Long}" Value="True">
+                                                <Setter TargetName="More" Property="Visibility" Value="Visible"/>
+                                                <Setter TargetName="Card" Property="Cursor" Value="Hand"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Expanded}" Value="True">
+                                                <Setter TargetName="Body" Property="MaxHeight" Value="Infinity"/>
+                                                <Setter TargetName="Head" Property="TextWrapping" Value="Wrap"/>
+                                                <Setter TargetName="MoreText" Property="Text" Value="Show less"/>
+                                                <Setter TargetName="MoreIcon" Property="RenderTransform">
+                                                    <Setter.Value><ScaleTransform ScaleY="-1"/></Setter.Value>
+                                                </Setter>
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding CanRead}" Value="True">
                                                 <Setter TargetName="MarkRead" Property="Visibility" Value="Visible"/>
@@ -873,6 +913,8 @@
                                     <TextBlock Text="Phone as a second screen" Style="{StaticResource H2}"/>
                                     <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap"
                                                Text="Drag windows onto your phone like onto a second monitor. Tap to click, drag to drag, long-press for right-click, two fingers to scroll. Encrypted, over Wi-Fi."/>
+                                    <CheckBox x:Name="ScreenSoundBox" Content="With sound (plays on the phone, quiet here meanwhile)" Margin="0,10,0,0"
+                                              Checked="ScreenSound_Changed" Unchecked="ScreenSound_Changed"/>
                                     <TextBlock x:Name="SecondScreenState" Margin="0,10,0,0" FontSize="13" TextWrapping="Wrap"/>
                                 </StackPanel>
                             </DockPanel>
@@ -953,6 +995,99 @@
                     </Grid>
                 </ScrollViewer>
 
+                <!-- =============================== photos =============================== -->
+                <Border x:Name="PagePhotos" Style="{StaticResource TileBox}" Margin="6" Padding="0" Visibility="Collapsed">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="22,18,16,10">
+                            <Button x:Name="PhotoRefreshBtn" DockPanel.Dock="Right" Style="{StaticResource BtnQuiet}" Content="Refresh" Click="PhotosRefresh_Click"
+                                    ToolTip="Ask your phone for its newest photos again"/>
+                            <Button x:Name="PhotoSelectBtn" DockPanel.Dock="Right" Style="{StaticResource BtnQuiet}" Content="Select" Click="PhotoSelect_Click" Visibility="Collapsed"
+                                    ToolTip="Choose several pictures to delete"/>
+                            <Button x:Name="PhotoDeleteBtn" DockPanel.Dock="Right" Style="{StaticResource BtnRed}" Content="Delete" Margin="0,0,4,0" Click="PhotoDelete_Click" Visibility="Collapsed"
+                                    ToolTip="Your phone asks first, then moves them to its trash"/>
+                            <StackPanel>
+                                <TextBlock Text="From your phone" Style="{StaticResource Cap}"/>
+                                <TextBlock x:Name="PhotoSummary" Style="{StaticResource H2}" Margin="0,4,0,0" Text="Photos"/>
+                                <TextBlock x:Name="PhotoNote" Style="{StaticResource Sub}" Margin="0,4,16,0" TextWrapping="Wrap" Visibility="Collapsed"
+                                           AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <Grid>
+                            <ScrollViewer x:Name="PhotoScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl x:Name="PhotoList" PreviewKeyDown="PhotoList_KeyDown" Margin="16,0,16,16" VerticalAlignment="Top"
+                                              AutomationProperties.Name="Photos from your phone">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <local:SquareGrid/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button x:Name="Tile" Style="{StaticResource BtnQuiet}" Padding="0" Margin="5" Height="Auto" Tag="16" Click="Photo_Click"
+                                                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                                                    ToolTip="{Binding Tip}" AutomationProperties.Name="{Binding Tip}">
+                                                <Button.ContextMenu>
+                                                    <ContextMenu>
+                                                        <MenuItem Header="Open" Click="PhotoOpen_Menu"/>
+                                                        <MenuItem Header="Copy picture" Click="PhotoCopy_Menu"/>
+                                                        <MenuItem Header="Show in folder" Click="PhotoFolder_Menu"/>
+                                                        <Separator/>
+                                                        <MenuItem Header="Delete from phone" Click="PhotoDelete_Menu"/>
+                                                    </ContextMenu>
+                                                </Button.ContextMenu>
+                                                <Grid>
+                                                    <Border CornerRadius="16" Background="{DynamicResource Tile2}"/>
+                                                    <Border CornerRadius="16" RenderOptions.BitmapScalingMode="HighQuality">
+                                                        <Border.Background>
+                                                            <ImageBrush ImageSource="{Binding Thumb}" Stretch="UniformToFill"/>
+                                                        </Border.Background>
+                                                    </Border>
+                                                    <Border Background="{DynamicResource Red}" CornerRadius="9" Padding="8,2,8,3" Margin="8"
+                                                            HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="{Binding ShotBadge}">
+                                                        <TextBlock Text="Screenshot" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource OnRed}"/>
+                                                    </Border>
+                                                    <!-- picked for deleting -->
+                                                    <Border Background="#66000000" BorderBrush="{DynamicResource Red}" BorderThickness="3" CornerRadius="16" Visibility="{Binding SelectedShown}">
+                                                        <Border Width="28" Height="28" CornerRadius="14" Background="{DynamicResource Red}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="7">
+                                                            <local:LineIcon Data="{StaticResource IconCheck}" Width="14" Height="14" TextElement.Foreground="{DynamicResource OnRed}"
+                                                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
+                                                    </Border>
+                                                    <!-- when it was taken, while the pointer or focus is on it -->
+                                                    <Border x:Name="When" Background="#B3000000" CornerRadius="9" Padding="8,2,8,3" Margin="8"
+                                                            HorizontalAlignment="Left" VerticalAlignment="Bottom" Visibility="Collapsed">
+                                                        <TextBlock Text="{Binding When}" FontSize="10.5" FontWeight="SemiBold" Foreground="White"/>
+                                                    </Border>
+                                                    <Border Background="#99000000" CornerRadius="16" Visibility="{Binding BusyShown}">
+                                                        <TextBlock Text="{Binding BusyText}" FontSize="12" FontWeight="SemiBold" Foreground="White" TextAlignment="Center" TextWrapping="Wrap" Margin="12,0"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                </Grid>
+                                            </Button>
+                                            <DataTemplate.Triggers>
+                                                <Trigger SourceName="Tile" Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="When" Property="Visibility" Value="Visible"/>
+                                                </Trigger>
+                                                <Trigger SourceName="Tile" Property="IsKeyboardFocused" Value="True">
+                                                    <Setter TargetName="When" Property="Visibility" Value="Visible"/>
+                                                </Trigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                            <StackPanel x:Name="PhotosEmpty" MaxWidth="380" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24,0,24,48">
+                                <Border Width="72" Height="72" CornerRadius="36" Background="{DynamicResource Tile2}" HorizontalAlignment="Center">
+                                    <local:LineIcon Data="{StaticResource IconImage}" Width="26" Height="26" Opacity="0.7" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                                <TextBlock x:Name="PhotosEmptyTitle" Text="No photos yet" Style="{StaticResource H2}" HorizontalAlignment="Center" Margin="0,18,0,0"/>
+                                <TextBlock x:Name="PhotosEmptySub" Style="{StaticResource Sub}" Margin="0,6,0,0" TextWrapping="Wrap" TextAlignment="Center"
+                                           Text="Connect your phone, then tap Settings, Photos on laptop in Nyx there. Your newest photos and screenshots show here: click one to open it."/>
+                            </StackPanel>
+                        </Grid>
+                    </DockPanel>
+                </Border>
+
                 <!-- ================================ settings ================================ -->
                 <ScrollViewer x:Name="PageSettings" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                     <StackPanel MaxWidth="720" HorizontalAlignment="Left">
@@ -1011,7 +1146,14 @@
                                 <Button x:Name="ClipAutoBtn" Content="Set up automatic clipboard" Click="ClipAuto_Click" Margin="28,10,0,0" HorizontalAlignment="Left"
                                         ToolTip="Once, with the phone plugged in by USB (USB debugging on): lets copies on the phone arrive here by themselves. Android 10+ hides the clipboard from background apps, so this lets Nyx read the phone's system log, where Android notes each copy."/>
                                 <TextBlock x:Name="ClipAutoStatus" Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="28,6,0,0" Visibility="Collapsed"/>
-                                <CheckBox x:Name="MediaControlsBox" Margin="0,16,0,0" Click="MediaControls_Click">
+                                <CheckBox x:Name="PhoneMusicBox" Margin="0,16,0,0" Click="PhoneMusic_Click">
+                                    <StackPanel>
+                                        <TextBlock Text="Control your phone's music here"/>
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Now playing on the Overview shows what plays on your phone, with play/pause and skip. Switched off, the phone doesn't send it."/>
+                                    </StackPanel>
+                                </CheckBox>
+                                <CheckBox x:Name="MediaControlsBox" Margin="28,12,0,0" Click="MediaControls_Click"
+                                          IsEnabled="{Binding IsChecked, ElementName=PhoneMusicBox}">
                                     <StackPanel>
                                         <TextBlock Text="Phone music in Windows' media controls"/>
                                         <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="What's playing on your phone shows in Windows' volume pop-up, and the laptop's play/pause and skip keys control it."/>
@@ -1019,14 +1161,26 @@
                                 </CheckBox>
                                 <CheckBox x:Name="LaptopMediaBox" Margin="0,16,0,0" Click="LaptopMedia_Click">
                                     <StackPanel>
-                                        <TextBlock Text="Show this laptop's music on your phone"/>
+                                        <TextBlock Text="Control this laptop's music from your phone"/>
                                         <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="What plays here (Spotify, a YouTube tab, anything in Windows' media pop-up) shows in Nyx and in the phone's media controls, with play/pause and skip."/>
+                                    </StackPanel>
+                                </CheckBox>
+                                <CheckBox x:Name="ShotPopupsBox" Margin="0,16,0,0" Click="ShotPopups_Click">
+                                    <StackPanel>
+                                        <TextBlock Text="Pop up new screenshots from your phone"/>
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Take a screenshot on the phone and a pop-up here opens it. Needs Photos on laptop switched on in Nyx on the phone."/>
+                                    </StackPanel>
+                                </CheckBox>
+                                <CheckBox x:Name="LaptopShotsBox" Margin="0,16,0,0" Click="LaptopShots_Click">
+                                    <StackPanel>
+                                        <TextBlock Text="Show this laptop's screenshots on your phone"/>
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Open Laptop screenshots in Nyx on the phone to see the newest ones. Nothing is sent until you open it, and only pictures in the Screenshots folder."/>
                                     </StackPanel>
                                 </CheckBox>
                                 <CheckBox x:Name="AwayLockBox" Margin="0,16,0,0" Click="AwayLock_Click">
                                     <StackPanel>
                                         <TextBlock Text="Lock the laptop when your phone leaves"/>
-                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="When the link to your phone has been gone for 30 seconds and nobody has used the keyboard or mouse for 30 seconds, Windows locks. Nyx never unlocks it."/>
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="When the link to your phone has been gone for a minute and the laptop has been left alone for a minute, Nyx warns you and locks Windows 15 seconds later. It waits while a video, music or a full-screen app is on. Nyx never unlocks it."/>
                                     </StackPanel>
                                 </CheckBox>
                                 <CheckBox x:Name="SendToBox" Margin="0,16,0,0" Click="SendTo_Click">
@@ -1109,8 +1263,8 @@
                                 <TextBlock Text="Your phone controls this laptop" Style="{StaticResource H2}"/>
                                 <CheckBox x:Name="AllowControlBox" Margin="0,14,0,0" Click="AllowControl_Click">
                                     <StackPanel>
-                                        <TextBlock Text="Allow lock, sleep, restart and shut down from the phone"/>
-                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Only your paired phone can do this. Restart and shut down wait 15 seconds, and a note here lets you cancel."/>
+                                        <TextBlock Text="Allow control from the phone"/>
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Lock, sleep, restart and shut down, and the phone's Remote (touchpad, keyboard, slides). Only your paired phone can do this. Restart and shut down wait 15 seconds, and a note here lets you cancel."/>
                                     </StackPanel>
                                 </CheckBox>
                                 <TextBlock Text="Wake from the phone" Style="{StaticResource Cap}" Margin="0,18,0,6"/>

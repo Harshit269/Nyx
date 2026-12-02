@@ -93,6 +93,7 @@ public sealed class WifiPairing : IDisposable
         if (line == null) return false;
         var o = JsonNode.Parse(line) as JsonObject;
         if (o?["t"]?.ToString() != "nyx_pair_ok") return false;
+        if (_disposed) return false; // cancelled meanwhile: its secret is wiped, never save that
         PairStore.Add(PhoneId, PhoneName, Convert.ToBase64String(_secret));
         return true;
     }
@@ -103,8 +104,11 @@ public sealed class WifiPairing : IDisposable
         Dispose();
     }
 
+    volatile bool _disposed;
+
     public void Dispose()
     {
+        _disposed = true;
         CryptographicOperations.ZeroMemory(_secret);
         try { _tcp.Dispose(); } catch { }
     }

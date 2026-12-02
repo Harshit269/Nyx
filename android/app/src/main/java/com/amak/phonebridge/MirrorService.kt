@@ -156,7 +156,7 @@ class MirrorService : Service() {
         instance = this
 
         val mpm = getSystemService(MediaProjectionManager::class.java)
-        val mp = mpm.getMediaProjection(code, data) ?: run { finish(tell = false); return START_NOT_STICKY }
+        val mp = try { mpm.getMediaProjection(code, data) } catch (e: Exception) { null } ?: run { finish(tell = false); return START_NOT_STICKY }
         projection = mp
         mp.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() { finish(tell = true) } // stopped from the status bar, or the phone locked
@@ -178,7 +178,13 @@ class MirrorService : Service() {
             wifiLock = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
                 .createWifiLock(mode, "nyx:mirror").also { it.setReferenceCounted(false); it.acquire() }
         } catch (e: Exception) {}
-        startCapture(mp, wantVideo)
+        try {
+            startCapture(mp, wantVideo)
+        } catch (e: Exception) { // sharing was taken back already, or the encoder refused
+            LinkService.instance?.send(JSONObject().put("t", "mirror_stop").put("why", ""))
+            finish(tell = false)
+            return START_NOT_STICKY
+        }
         streaming = true
         Thread { stream(key) }.start()
         // "With sound": the same sharing session also carries what the phone's apps play

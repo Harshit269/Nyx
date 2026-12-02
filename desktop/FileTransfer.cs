@@ -30,7 +30,7 @@ public static class FileTransfer
         var bad = Path.GetInvalidFileNameChars();
         n = new string(n.Where(c => c >= ' ' && !bad.Contains(c)).ToArray()).Trim().TrimEnd('.', ' ');
         if (n.Length == 0 || n == "." || n == "..") n = "file";
-        string stem = Path.GetFileNameWithoutExtension(n);
+        string stem = n.Split('.')[0].TrimEnd(); // Windows reserves "con.tar.gz" as much as "con"
         if (Reserved.Contains(stem)) n = "_" + n;
         if (n.Length > 120)
         {
@@ -41,10 +41,10 @@ public static class FileTransfer
         return n;
     }
 
-    /// <summary>Downloads\Nyx, created when needed.</summary>
     /// <summary>Tests point this at a temporary folder.</summary>
     internal static string? FolderForTests;
 
+    /// <summary>Downloads\Nyx, created when needed.</summary>
     public static string Folder
     {
         get
@@ -113,32 +113,31 @@ public static class FileTransfer
             case "file_part":
             {
                 if (!_incoming.TryGetValue(id, out var f)) return (null, null);
-                if ((int)Num(m, "seq") != f.Next) { Abort(id); return (Done(id, false, "Parts arrived out of order."), new Received(f.Name, null, false, "It didn't arrive in one piece.")); }
+                if ((int)Num(m, "seq") != f.Next) return Fail(id, f, "Parts arrived out of order.", "It didn't arrive in one piece.");
                 byte[] data;
                 try { data = Convert.FromBase64String(m["data"]?.ToString() ?? ""); }
-                catch { Abort(id); return (Done(id, false, "A part was damaged."), new Received(f.Name, null, false, "A part was damaged.")); }
+                catch { return Fail(id, f, "A part was damaged.", "A part was damaged."); }
                 f.Got += data.Length;
                 if (f.Got > MaxSize || (f.Size >= 0 && f.Got > f.Size))
-                {
-                    Abort(id);
-                    return (Done(id, false, "The file was bigger than announced."), new Received(f.Name, null, false, "It was bigger than announced."));
-                }
+                    return Fail(id, f, "The file was bigger than announced.", "It was bigger than announced.");
                 f.Sha.AppendData(data);
-                f.Out!.Write(data);
+                try { f.Out!.Write(data); }
+                catch (Exception ex) { return Fail(id, f, "The laptop couldn't save it. Is its disk full?", ex.Message); }
                 f.Next++;
                 return (null, null);
             }
             case "file_end":
             {
                 if (!_incoming.Remove(id, out var f)) return (null, null);
-                f.Out?.Dispose();
+                bool written = true;
+                try { f.Out?.Dispose(); } catch { written = false; } // the last bytes go to disk here
                 bool sizeOk = f.Got == Num(m, "size") && (f.Size < 0 || f.Got == f.Size);
                 bool shaOk = Convert.ToHexString(f.Sha.GetHashAndReset()).Equals(m["sha256"]?.ToString() ?? "", StringComparison.OrdinalIgnoreCase);
-                if (!sizeOk || !shaOk)
+                if (!written || !sizeOk || !shaOk)
                 {
                     TryDelete(f.Temp);
                     return (Done(id, false, "The file didn't arrive intact, so the laptop threw it away. Try again."),
-                            new Received(f.Name, null, false, "It didn't arrive intact, so it was thrown away."));
+                            new Received(f.Name, null, false, "It didn't arrive intact, so it was thrown away.", f.Req));
                 }
                 try
                 {
@@ -149,12 +148,14 @@ public static class FileTransfer
                 catch (Exception ex)
                 {
                     TryDelete(f.Temp);
-                    return (Done(id, false, "The laptop couldn't save it."), new Received(f.Name, null, false, ex.Message));
+                    return (Done(id, false, "The laptop couldn't save it."), new Received(f.Name, null, false, ex.Message, f.Req));
                 }
             }
             case "file_cancel":
+                // a photo the laptop asked for: say it failed, so it doesn't keep waiting
+                _incoming.TryGetValue(id, out var gone);
                 Abort(id);
-                return (null, null);
+                return (null, gone?.Req != null ? new Received(gone.Name, null, false, "The phone stopped sending it.", gone.Req) : null);
         }
         return (null, null);
     }
@@ -162,10 +163,17 @@ public static class FileTransfer
     /// <summary>Throws away every half-received file (the link ended).</summary>
     public static void AbortAll() { foreach (var id in _incoming.Keys.ToList()) Abort(id); }
 
+    static (JsonObject?, Received?) Fail(string id, Incoming f, string toPhone, string here)
+    {
+        Abort(id);
+        return (Done(id, false, toPhone), new Received(f.Name, null, false, here, f.Req));
+    }
+
     static void Abort(string id)
     {
         if (!_incoming.Remove(id, out var f)) return;
-        f.Out?.Dispose();
+        try { f.Out?.Dispose(); } catch { }
+        f.Sha.Dispose();
         TryDelete(f.Temp);
     }
 

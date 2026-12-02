@@ -10,10 +10,32 @@ public static class AppPrefs
     static readonly string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Nyx", "prefs.json");
 
+    static readonly object Gate = new();
+
     static JsonObject Load()
     {
-        try { return JsonNode.Parse(File.ReadAllText(FilePath)) as JsonObject ?? new JsonObject(); }
-        catch { return new JsonObject(); }
+        lock (Gate)
+            try { return JsonNode.Parse(File.ReadAllText(FilePath)) as JsonObject ?? new JsonObject(); }
+            catch { return new JsonObject(); }
+    }
+
+    /// <summary>Changes one setting and keeps the rest. A file that can't be read right now isn't replaced.</summary>
+    static void Change(string key, JsonNode value)
+    {
+        lock (Gate)
+            try
+            {
+                var o = new JsonObject();
+                if (File.Exists(FilePath))
+                {
+                    var text = File.ReadAllText(FilePath);
+                    try { o = JsonNode.Parse(text) as JsonObject ?? o; }
+                    catch (System.Text.Json.JsonException) { File.Copy(FilePath, FilePath + ".bad", overwrite: true); }
+                }
+                o[key] = value;
+                Sys.WriteWhole(FilePath, o.ToJsonString());
+            }
+            catch (Exception ex) { Diag.Log("settings: couldn't save (" + ex.GetType().Name + ")"); }
     }
 
     public static bool Get(string key, bool fallback)
@@ -26,29 +48,9 @@ public static class AppPrefs
         try { return Load()[key]?.GetValue<string>() ?? fallback; } catch { return fallback; }
     }
 
-    public static void SetText(string key, string value)
-    {
-        try
-        {
-            var o = Load();
-            o[key] = value;
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, o.ToJsonString());
-        }
-        catch { }
-    }
+    public static void SetText(string key, string value) => Change(key, value);
 
-    public static void Set(string key, bool value)
-    {
-        try
-        {
-            var o = Load();
-            o[key] = value;
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            File.WriteAllText(FilePath, o.ToJsonString());
-        }
-        catch { }
-    }
+    public static void Set(string key, bool value) => Change(key, value);
 
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string TaskId = "NyxStartup";

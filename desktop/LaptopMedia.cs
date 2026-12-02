@@ -53,7 +53,11 @@ public sealed class LaptopMedia : IDisposable
         s.SourceAppUserModelId.Contains("Nyx", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Windows' current session, unless it's Nyx's own; then any other one, playing first.</summary>
-    void Pick()
+    readonly object _picking = new();
+
+    void Pick() { lock (_picking) try { PickNow(); } catch (Exception ex) { Diag.Log("laptop media: " + ex.Message); } }
+
+    void PickNow()
     {
         if (_mgr == null) return;
         GlobalSystemMediaTransportControlsSession? next = _mgr.GetCurrentSession();
@@ -63,7 +67,7 @@ public sealed class LaptopMedia : IDisposable
             next = others.FirstOrDefault(s => s.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
                    ?? others.FirstOrDefault();
         }
-        if (next != null && _session != null && next.SourceAppUserModelId == _session.SourceAppUserModelId) return; // same app
+        if (ReferenceEquals(next, _session)) return; // (the same app can have a new session: a closed one reports nothing)
         if (_session != null)
         {
             _session.MediaPropertiesChanged -= OnProps;
@@ -122,6 +126,7 @@ public sealed class LaptopMedia : IDisposable
                 var art = await ArtAsync(p.Thumbnail);
                 if (art != null) o["art"] = art;
             }
+            if (!Enabled) return; // switched off meanwhile
             _lastSent = key;
             _artFor = artKey;
             Changed?.Invoke(o);
@@ -178,7 +183,7 @@ public sealed class LaptopMedia : IDisposable
     public async Task CommandAsync(string cmd)
     {
         var s = _session;
-        if (s == null) return;
+        if (s == null || !Enabled) return;
         try
         {
             switch (cmd)

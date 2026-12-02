@@ -62,6 +62,45 @@ public class PairStoreTests : IDisposable
     }
 
     [Fact]
+    public void A_damaged_file_is_set_aside_not_lost()
+    {
+        File.WriteAllText(FilePath, "{ half a fi");
+        PairStore.UseFileForTests(FilePath);
+        Assert.Empty(PairStore.Phones);
+        Assert.Equal("{ half a fi", File.ReadAllText(FilePath + ".bad"));
+    }
+
+    [Fact]
+    public void A_file_that_cannot_be_opened_is_never_written_over()
+    {
+        PairStore.Pair("p1", "Phone A");
+        string before = File.ReadAllText(FilePath);
+        using (new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            PairStore.UseFileForTests(FilePath);
+            Assert.Empty(PairStore.Phones);
+        }
+        PairStore.Pair("p2", "Phone B");
+        Assert.Equal(before, File.ReadAllText(FilePath));
+    }
+
+    [Fact]
+    public void One_bad_entry_does_not_cost_the_other_phones()
+    {
+        var a = PairStore.Pair("p1", "Phone A");
+        File.WriteAllText(FilePath, File.ReadAllText(FilePath).Replace("\"phones\": [", "\"phones\": [ {\"name\":\"no id\"},"));
+        PairStore.UseFileForTests(FilePath);
+        Assert.Equal(a.Secret, PairStore.Find("p1")!.Secret);
+    }
+
+    [Fact]
+    public void Windows_tools_are_real_full_paths()
+    {
+        foreach (var p in new[] { Sys.Explorer, Sys.PowerShell, Sys.Tool("shutdown.exe") })
+            Assert.True(Path.IsPathFullyQualified(p) && File.Exists(p), p);
+    }
+
+    [Fact]
     public void An_old_plain_text_file_is_sealed_on_first_load()
     {
         string secret = Convert.ToBase64String(new byte[32].Select((_, i) => (byte)i).ToArray());

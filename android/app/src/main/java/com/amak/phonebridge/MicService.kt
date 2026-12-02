@@ -39,6 +39,9 @@ class MicService : Service() {
         const val ACTION_START = "com.amak.phonebridge.MIC_START"
 
         @Volatile private var pendingKey: ByteArray? = null
+        @Volatile private var offeredAt = 0L
+        /** The laptop asked for the microphone within the last minute or so. */
+        val offered get() = pendingKey != null && android.os.SystemClock.elapsedRealtime() - offeredAt < 90_000
         @Volatile var instance: MicService? = null
             private set
         val running get() = instance != null
@@ -55,6 +58,7 @@ class MicService : Service() {
         /** The laptop sent a key: start streaming, or ask (by notification) to be started. */
         fun offer(c: Context, key: ByteArray) {
             pendingKey = key
+            offeredAt = android.os.SystemClock.elapsedRealtime()
             val svc = instance
             if (svc != null) { svc.begin(); return }
             val app = c.applicationContext
@@ -110,12 +114,18 @@ class MicService : Service() {
     }
 
     /** Stream with the key the laptop sent, or ask the laptop for one. */
+    @Synchronized
     fun begin() {
         if (streaming) return
         val svc = LinkService.instance
         if (svc == null || !LinkService.onNetwork) { stopSelfNow(tell = false); return }
         val key = pendingKey
-        if (key == null) { svc.send(JSONObject().put("t", "mic_request")); return }
+        if (key == null) {
+            svc.send(JSONObject().put("t", "mic_request"))
+            // no answer: don't sit there saying the microphone is in use
+            android.os.Handler(mainLooper).postDelayed({ if (!streaming && instance === this) stopSelfNow(tell = false) }, 10_000)
+            return
+        }
         pendingKey = null
         streaming = true
         Thread { stream(key) }.start()

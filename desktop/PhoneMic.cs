@@ -174,8 +174,14 @@ public sealed class PhoneMic : IDisposable
             var h = new WAVEHDR { lpData = _data[slot], dwBufferLength = (uint)pcm.Length };
             _hdr[slot] = Marshal.AllocHGlobal(Marshal.SizeOf<WAVEHDR>());
             Marshal.StructureToPtr(h, _hdr[slot], false);
-            waveOutPrepareHeader(_out, _hdr[slot], Marshal.SizeOf<WAVEHDR>());
-            waveOutWrite(_out, _hdr[slot], Marshal.SizeOf<WAVEHDR>());
+            int r = waveOutPrepareHeader(_out, _hdr[slot], Marshal.SizeOf<WAVEHDR>());
+            if (r == 0) r = waveOutWrite(_out, _hdr[slot], Marshal.SizeOf<WAVEHDR>());
+            if (r != 0)
+            {
+                // the device went away (unplugged): end it, instead of going silent for good
+                Release(slot);
+                throw new IOException("The sound device stopped (" + r + ").");
+            }
             _next = (slot + 1) % Slots;
         }
 

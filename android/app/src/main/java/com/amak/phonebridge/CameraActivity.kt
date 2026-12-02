@@ -99,7 +99,7 @@ class CameraActivity : Activity() {
     private lateinit var note: TextView
     private lateinit var controls: View
     private var cameraThread: HandlerThread? = null
-    private var cameraHandler: Handler? = null
+    @Volatile private var cameraHandler: Handler? = null
     private var camera: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
@@ -359,14 +359,15 @@ class CameraActivity : Activity() {
         try {
             cm.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(cam: CameraDevice) {
+                    if (cameraHandler !== h) { cam.close(); return } // closed (or flipped) while it was opening
                     camera = cam
                     val st = texture.surfaceTexture ?: return
                     st.setDefaultBufferSize(size.width, size.height)
                     val preview = Surface(st)
-                    cam.createCaptureSession(listOf(preview, r.surface), object : CameraCaptureSession.StateCallback() {
+                    try { cam.createCaptureSession(listOf(preview, r.surface), object : CameraCaptureSession.StateCallback() {
                         override fun onConfigured(s: CameraCaptureSession) {
                             session = s
-                            val req = cam.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                            val req = (try { cam.createCaptureRequest(CameraDevice.TEMPLATE_RECORD) } catch (e: Exception) { return }).apply {
                                 addTarget(preview); addTarget(r.surface)
                                 set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
                                 // video stabilisation crops in; a webcam sits still, so keep the full view
@@ -378,7 +379,7 @@ class CameraActivity : Activity() {
                             else try { s.setRepeatingRequest(req.build(), null, h) } catch (e: Exception) {}
                         }
                         override fun onConfigureFailed(s: CameraCaptureSession) { main.post { say("The camera couldn't start.") } }
-                    }, h)
+                    }, h) } catch (e: Exception) { main.post { say("The camera couldn't start.") } }
                 }
                 override fun onDisconnected(cam: CameraDevice) { cam.close(); camera = null }
                 override fun onError(cam: CameraDevice, error: Int) {
@@ -386,7 +387,11 @@ class CameraActivity : Activity() {
                     main.post { say("The camera is busy (another app may be using it).") }
                 }
             }, h)
-        } catch (e: SecurityException) { say("Nyx needs the camera permission to be a webcam.") }
+        } catch (e: SecurityException) { say("Nyx needs the camera permission to be a webcam.")
+        } catch (e: Exception) { // in use, switched off in Android's settings, or gone
+            closeCamera()
+            say("The camera couldn't start. Another app may be using it.")
+        }
     }
 
     private fun closeCamera() {

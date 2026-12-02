@@ -38,6 +38,7 @@ object Pairing {
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /** This phone's stable Nyx id, made on first use. */
+    @Synchronized
     fun phoneId(c: Context): String {
         val p = prefs(c)
         p.getString("phone_id", null)?.let { return it }
@@ -67,6 +68,7 @@ object Pairing {
 
     fun setCurrent(c: Context, id: String) = prefs(c).edit().putString("last_laptop", id).apply()
 
+    @Synchronized
     fun pair(c: Context, id: String, name: String, secret: String) {
         val o = all(c)
         val entry = o.optJSONObject(id) ?: JSONObject()
@@ -80,6 +82,7 @@ object Pairing {
     fun isApprovedBt(c: Context, address: String): Boolean =
         address.isNotEmpty() && (prefs(c).getStringSet("bt_ok", emptySet()) ?: emptySet()).contains(address)
 
+    @Synchronized
     fun approveBt(c: Context, address: String) {
         val set = HashSet(prefs(c).getStringSet("bt_ok", emptySet()) ?: emptySet())
         set.add(address)
@@ -87,11 +90,13 @@ object Pairing {
     }
 
     /** Forget a laptop entirely: its Wi-Fi secret and every Bluetooth approval. */
+    @Synchronized
     fun forgetAll(c: Context) {
         prefs(c).edit().remove("laptops").remove("bt_ok").remove("last_laptop").apply()
     }
 
     /** Merge extra fields (wake info, cached power log, last seen) into a laptop's entry. */
+    @Synchronized
     fun update(c: Context, id: String, fields: JSONObject) {
         val o = all(c)
         val entry = o.optJSONObject(id) ?: return
@@ -275,6 +280,6 @@ object PairCrypto {
         val h = sha256("nyx code v1".toByteArray(), z, pubPhone, pubLaptop)
         val n = ((h[0].toLong() and 0xFF) shl 24) or ((h[1].toLong() and 0xFF) shl 16) or
                 ((h[2].toLong() and 0xFF) shl 8) or (h[3].toLong() and 0xFF)
-        return String.format("%06d", n % 1_000_000)
+        return (n % 1_000_000).toString().padStart(6, '0') // plain digits whatever the phone's language
     }
 }

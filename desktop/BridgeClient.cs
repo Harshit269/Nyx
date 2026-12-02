@@ -33,7 +33,8 @@ public sealed class BridgeClient
         public required string Kind;
     }
 
-    volatile Link? _link;
+    Link? _linkField;
+    Link? _link => Volatile.Read(ref _linkField);
     readonly SemaphoreSlim _sendLock = new(1, 1);
 
     public bool IsConnected => _link != null;
@@ -141,6 +142,7 @@ public sealed class BridgeClient
                 if (hello["t"]?.ToString() != "nyx_hello" || hello["phone"]?.ToString() != pair.Id)
                     throw new InvalidDataException("This is not the paired phone.");
                 var nPhone = Convert.FromBase64String(hello["n"]!.ToString());
+                if (nPhone.Length != 16) throw new InvalidDataException("bad hello");
 
                 // 2. laptop: its nonce and proof
                 var nLaptop = RandomNumberGenerator.GetBytes(16);
@@ -188,8 +190,7 @@ public sealed class BridgeClient
 
     void Start(Link link)
     {
-        var old = _link;
-        _link = link;
+        var old = Interlocked.Exchange(ref _linkField, link);
         // the old link's read loop ends quietly: it is no longer the current link
         if (old != null && !ReferenceEquals(old, link)) try { old.Owner.Dispose(); } catch { }
         _ = Task.Run(() => ReadLoopAsync(link));
@@ -214,11 +215,10 @@ public sealed class BridgeClient
             // socket dropped, or a forged frame
         }
 
-        if (ReferenceEquals(_link, link))
-        {
-            Close();
-            Disconnected?.Invoke();
-        }
+        // only if this is still the live link: a newer one that just took over stays up
+        bool mine = ReferenceEquals(Interlocked.CompareExchange(ref _linkField, null, link), link);
+        try { link.Owner.Dispose(); } catch { }
+        if (mine) Disconnected?.Invoke();
     }
 
     void Dispatch(string text)
@@ -277,8 +277,7 @@ public sealed class BridgeClient
 
     public void Close()
     {
-        var l = _link;
-        _link = null;
+        var l = Interlocked.Exchange(ref _linkField, null);
         try { l?.Owner.Dispose(); } catch { }
     }
 

@@ -29,6 +29,14 @@ object MediaWatch {
     private var lastSent = ""
     private var lastArtKey = ""
 
+    /** The laptop's own switch: it doesn't want this phone's music. */
+    @Volatile private var laptopWants = true
+
+    private fun off(c: Context) = !laptopWants || !Music.phoneThere(c)
+
+    /** The laptop just linked, or its switch changed. */
+    fun wanted(on: Boolean) { laptopWants = on; resend() }
+
     private val callback = object : MediaController.Callback() {
         override fun onPlaybackStateChanged(state: PlaybackState?) { pick(); later() } // another app may have started playing
         override fun onMetadataChanged(metadata: MediaMetadata?) = later()
@@ -97,7 +105,9 @@ object MediaWatch {
         val md = c?.metadata
         val title = md?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
         val o = JSONObject().put("t", "media")
-        if (c == null || title.isEmpty()) {
+        if (off(svc)) {
+            o.put("none", true).put("off", true)
+        } else if (c == null || title.isEmpty()) {
             o.put("none", true)
         } else {
             val st = c.playbackState
@@ -115,7 +125,7 @@ object MediaWatch {
         val artKey = c?.packageName + "|" + title + "|" + o.optString("artist")
         // (many players add it a moment after the title: it goes as soon as it's there)
         var cover: String? = null
-        if (c != null && title.isNotEmpty() && artKey != lastArtKey) cover = art(md)
+        if (c != null && title.isNotEmpty() && !off(svc) && artKey != lastArtKey) cover = art(md)
         if (key == lastSent && cover == null) return
         lastSent = key
         if (cover != null) {
@@ -149,6 +159,7 @@ object MediaWatch {
     /** play_pause, play, pause, next, prev from the laptop. */
     fun command(cmd: String) {
         main.post {
+            if (LinkService.instance?.let { off(it) } != false) return@post
             val t = current?.transportControls ?: return@post
             when (cmd) {
                 "play_pause" -> if (current?.playbackState?.state == PlaybackState.STATE_PLAYING) t.pause() else t.play()
