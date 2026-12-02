@@ -418,6 +418,7 @@ class LinkService : Service() {
         main.postDelayed(deadline, 15_000)
         try {
             s.tcpNoDelay = true
+            s.sendBufferSize = 128 * 1024 // a file being sent never puts much between the mousepad and the laptop
             s.soTimeout = 8000
             val input = LineIn(BufferedInputStream(s.getInputStream()))
             input.maxLen = 16 * 1024 // nothing unverified gets to use much memory
@@ -590,6 +591,7 @@ class LinkService : Service() {
         val text = o.toString()
         return try {
             io.submit<Boolean> {
+                padNow()
                 val l = link ?: return@submit false
                 try {
                     val line = l.cipher?.seal(text) ?: text
@@ -622,11 +624,37 @@ class LinkService : Service() {
         }.apply { name = "nyx-send-files" }.start()
     }
 
+    private val padOut = PadOut()
+
+    /** From the mousepad: goes ahead of anything else waiting (a file's pieces), in its own order. */
+    fun sendPad(o: JSONObject) {
+        if (!padOut.add(o)) return
+        try { io.execute { padNow() } } catch (e: Exception) {}
+    }
+
+    /** On the io thread only. */
+    private fun padNow() {
+        val all = padOut.take()
+        val l = link ?: return
+        if (all.isEmpty()) return
+        try {
+            for (o in all) {
+                val text = o.toString()
+                l.output.write(((l.cipher?.seal(text) ?: text) + "\n").toByteArray(Charsets.UTF_8))
+            }
+            l.output.flush()
+        } catch (e: Exception) {
+            // close only the link this write failed on, never a newer one
+            try { l.close() } catch (e2: Exception) {}
+        }
+    }
+
     /** Queue one JSON message for the laptop. Safe to call from any thread. */
     fun send(o: JSONObject) {
         val text = o.toString()
         try {
             io.execute {
+                padNow()
                 val l = link ?: return@execute
                 try {
                     val line = l.cipher?.seal(text) ?: text

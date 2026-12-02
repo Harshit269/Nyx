@@ -44,6 +44,7 @@ public class RemoteInputTests
         // no modifier keys at all, so the phone can't press Ctrl+anything or Alt+F4
         foreach (var vk in RemoteInput.Keys.Values)
             Assert.DoesNotContain(vk, new ushort[] { 0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x2E });
+        Assert.Equal(new[] { "app_next", "app_prev", "task_view" }, RemoteInput.Gestures.Keys.Order()); // and only these combinations
     }
 }
 

@@ -41,7 +41,7 @@ import android.widget.Toast
 class MainActivity : Activity() {
 
     /** Design tokens, the same values as desktop/Colors.Dark.xaml and Colors.Light.xaml. */
-    private class Palette(dark: Boolean) {
+    internal class Palette(dark: Boolean) {
         val canvas = if (dark) Color.parseColor("#000000") else Color.parseColor("#F2F2F2")
         val tile = if (dark) Color.parseColor("#111111") else Color.parseColor("#FFFFFF")
         val tile2 = if (dark) Color.parseColor("#1C1C1C") else Color.parseColor("#F0F0F0")
@@ -479,9 +479,9 @@ class MainActivity : Activity() {
 
         val btns = LinearLayout(this)
         btns.orientation = LinearLayout.HORIZONTAL
-        musicPrev = mediaButton(android.R.drawable.ic_media_previous, primary = false, "Previous") { LaptopMedia.command("prev") }
-        musicPlay = mediaButton(android.R.drawable.ic_media_play, primary = true, "Play or pause") { LaptopMedia.command("play_pause") }
-        musicNext = mediaButton(android.R.drawable.ic_media_next, primary = false, "Next") { LaptopMedia.command("next") }
+        musicPrev = mediaButton(R.drawable.ic_prev, primary = false, "Previous") { LaptopMedia.command("prev") }
+        musicPlay = mediaButton(R.drawable.ic_play, primary = true, "Play or pause") { LaptopMedia.command("play_pause") }
+        musicNext = mediaButton(R.drawable.ic_next, primary = false, "Next") { LaptopMedia.command("next") }
         for ((i, b) in listOf(musicPrev, musicPlay, musicNext).withIndex())
             btns.addView(b, LinearLayout.LayoutParams(0, dp(48), 1f).also { if (i > 0) it.marginStart = dp(8) })
         t.addView(btns, margins(top = 14))
@@ -511,7 +511,7 @@ class MainActivity : Activity() {
         musicArtist.text = listOf(s.artist, s.app).filter { it.isNotEmpty() }.joinToString(" · ")
         if (s.art != null) musicArt.setImageBitmap(s.art) else { musicArt.setImageResource(R.drawable.ic_speaker); musicArt.scaleType = ImageView.ScaleType.CENTER }
         if (s.art != null) musicArt.scaleType = ImageView.ScaleType.CENTER_CROP
-        musicPlay.setImageResource(if (s.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+        musicPlay.setImageResource(if (s.playing) R.drawable.ic_pause else R.drawable.ic_play)
         musicPrev.alpha = if (s.canPrev) 1f else 0.35f; musicPrev.isEnabled = s.canPrev
         musicNext.alpha = if (s.canNext) 1f else 0.35f; musicNext.isEnabled = s.canNext
     }
@@ -756,7 +756,7 @@ class MainActivity : Activity() {
     private val allShortcuts by lazy { listOf(
         Shortcut("files", "Send files", R.drawable.ic_send) { pickFiles() },
         Shortcut("clip", "Clipboard", R.drawable.ic_clip) { sendClipboard() },
-        Shortcut("remote", "Remote", R.drawable.ic_touchpad) { startActivity(Intent(this, TouchpadActivity::class.java)) },
+        Shortcut("remote", "Mousepad", R.drawable.ic_touchpad) { startActivity(Intent(this, TouchpadActivity::class.java)) },
         Shortcut("shots", "Screenshots", R.drawable.ic_image) { startActivity(Intent(this, ShotsActivity::class.java)) }, // the laptop's
         Shortcut("show", "Show screen", R.drawable.ic_phone) { startActivity(Intent(this, MirrorStartActivity::class.java)) },
         Shortcut("screen", "Second screen", R.drawable.ic_monitor) { startActivity(Intent(this, ScreenActivity::class.java)) },
@@ -929,7 +929,7 @@ class MainActivity : Activity() {
     private fun shareTools(): View = group("Send and control", listOf(
         row(R.drawable.ic_send, "Send files", "To Downloads/Nyx on the laptop") { pickFiles() },
         row(R.drawable.ic_clip, "Send clipboard", "What you copied last") { sendClipboard() },
-        row(R.drawable.ic_touchpad, "Remote", "Touchpad, keyboard and slides", chevron = true) { startActivity(Intent(this, TouchpadActivity::class.java)) },
+        row(R.drawable.ic_touchpad, "Mousepad", "Pointer, keys, media and slides", chevron = true) { startActivity(Intent(this, TouchpadActivity::class.java)) },
         row(R.drawable.ic_image, "Laptop screenshots", "See the newest ones here", chevron = true) { startActivity(Intent(this, ShotsActivity::class.java)) },
     ))
 

@@ -4,13 +4,13 @@ using System.Text.Json.Nodes;
 namespace PhoneBridge;
 
 /// <summary>
-/// The phone's Remote screen driving this laptop: pointer moves, clicks, drags, scrolling,
-/// typed text and a short list of keys (no shortcuts beyond these). Only from the paired
+/// The phone's Mousepad driving this laptop: pointer moves, clicks, drags, scrolling, zooming,
+/// typed text, a short list of keys and three window gestures (no shortcuts beyond these). Only from the paired
 /// phone, and only while "Allow phone control" is on.
 /// </summary>
 public static class RemoteInput
 {
-    public const int MaxMove = 400, MaxScroll = 600, MaxText = 500;
+    public const int MaxMove = 3000, MaxScroll = 1500, MaxZoom = 600, MaxText = 500;
 
     /// <summary>The keys the phone may press, by name.</summary>
     internal static readonly Dictionary<string, ushort> Keys = new()
@@ -22,13 +22,41 @@ public static class RemoteInput
         ["next_track"] = 0xB0, ["prev_track"] = 0xB1,
     };
 
+    /// <summary>What three fingers do: all windows, the next and the previous one. Exactly these.</summary>
+    internal static readonly Dictionary<string, ushort[]> Gestures = new()
+    {
+        ["task_view"] = new ushort[] { 0x5B, 0x09 },        // Win+Tab
+        ["app_next"] = new ushort[] { 0x12, 0x09 },         // Alt+Tab
+        ["app_prev"] = new ushort[] { 0x12, 0x10, 0x09 },   // Alt+Shift+Tab
+    };
+
+    static void Chord(ushort[] keys)
+    {
+        var l = new List<INPUT>();
+        foreach (var k in keys) l.Add(KeyIn(k, 0, Extended(k) ? KEYEVENTF_EXTENDEDKEY : 0));
+        foreach (var k in keys.Reverse()) l.Add(KeyIn(k, 0, (Extended(k) ? KEYEVENTF_EXTENDEDKEY : 0) | KEYEVENTF_KEYUP));
+        Send(l.ToArray());
+    }
+
+    /// <summary>Whether this is a message for the phone's Mousepad.</summary>
+    public static bool Is(string? t) => t is "mouse" or "click" or "btn" or "scroll" or "zoom" or "gesture" or "key" or "type";
+
     /// <summary>Carries out one message. Returns false for something it doesn't do.</summary>
     public static bool Handle(JsonObject m)
     {
         switch (m["t"]?.ToString())
         {
             case "mouse":
-                Move(Clamp(Int(m, "dx"), MaxMove), Clamp(Int(m, "dy"), MaxMove));
+                Move(Amount(m, "dx", MaxMove), Amount(m, "dy", MaxMove));
+                return true;
+            case "zoom":
+                // Ctrl and the wheel in one go, so Ctrl is never left down
+                int z = Amount(m, "d", MaxZoom);
+                if (z != 0) Send(KeyIn(0x11, 0, 0), MouseIn(MOUSEEVENTF_WHEEL, data: z), KeyIn(0x11, 0, KEYEVENTF_KEYUP));
+                return true;
+            case "gesture":
+                if (!Gestures.TryGetValue(m["g"]?.ToString() ?? "", out var chord)) return false;
+                Chord(chord);
                 return true;
             case "click":
                 if (Button(m["b"]?.ToString()) is not { } click) return false;
@@ -71,6 +99,7 @@ public static class RemoteInput
     }
 
     static int Int(JsonObject m, string k) { try { return m[k]?.GetValue<int>() ?? 0; } catch { return 0; } }
+    internal static int Amount(JsonObject m, string k, int max) => Clamp(Int(m, k), max);
     internal static int Clamp(int v, int max) => Math.Clamp(v, -max, max);
 
     static (uint Down, uint Up)? Button(string? b) => b switch
@@ -106,7 +135,7 @@ public static class RemoteInput
     static INPUT MouseIn(uint flags, int dx = 0, int dy = 0, int data = 0) =>
         new() { type = INPUT_MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, mouseData = unchecked((uint)data), dwFlags = flags } } };
 
-    static void Move(int dx, int dy) { if (dx != 0 || dy != 0) Send(MouseIn(MOUSEEVENTF_MOVE, dx, dy)); }
+    internal static void Move(int dx, int dy) { if (dx != 0 || dy != 0) Send(MouseIn(MOUSEEVENTF_MOVE, dx, dy)); }
     static void Mouse(uint flags) => Send(MouseIn(flags));
     static void Wheel(uint flags, int amount) => Send(MouseIn(flags, data: amount));
 

@@ -74,7 +74,11 @@ public partial class MainWindow : Window
         ThreadList.ItemsSource = _thread;
         ContactList.ItemsSource = _contactView;
 
-        _client.MessageReceived += msg => Dispatcher.InvokeAsync(() => OnMessage(msg));
+        _client.MessageReceived += msg =>
+        {
+            if (RemoteInput.Is(msg["t"]?.ToString())) RemoteFromPhone(msg);
+            else Dispatcher.InvokeAsync(() => OnMessage(msg));
+        };
         _client.Disconnected += () => Dispatcher.InvokeAsync(() => OnDisconnected());
 
         ThemeManager.Changed += SyncThemeControls;
@@ -97,6 +101,7 @@ public partial class MainWindow : Window
 
         _lan.PhoneSeen += (id, ep, name) => Dispatcher.InvokeAsync(() => OnPhoneSeen(id, ep, name));
         AllowControlBox.IsChecked = AppPrefs.Get("allowControl", true);
+        AllowControlChanged();
         StartWithWindowsBox.IsChecked = AppPrefs.StartWithWindows;
         PopupsInGamesBox.IsChecked = AppPrefs.Get("popupsInGames", false);
         ClipSyncBox.IsChecked = AppPrefs.Get("clipSync", true);
@@ -960,7 +965,7 @@ public partial class MainWindow : Window
         _themeReady.Stop();
         _lan.Dispose();
         _client.Close();
-        RemoteGone();
+        _pump.Dispose();
         CloseCallWindow();
     }
 
@@ -1908,8 +1913,11 @@ public partial class MainWindow : Window
         RefreshPaired();
     }
 
-    void AllowControl_Click(object sender, RoutedEventArgs e) =>
+    void AllowControl_Click(object sender, RoutedEventArgs e)
+    {
+        AllowControlChanged();
         AppPrefs.Set("allowControl", AllowControlBox.IsChecked == true);
+    }
 
     void TodayWholeDay_Click(object sender, RoutedEventArgs e)
     {

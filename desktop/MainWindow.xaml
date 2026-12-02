@@ -1264,7 +1264,7 @@
                                 <CheckBox x:Name="AllowControlBox" Margin="0,14,0,0" Click="AllowControl_Click">
                                     <StackPanel>
                                         <TextBlock Text="Allow control from the phone"/>
-                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Lock, sleep, restart and shut down, and the phone's Remote (touchpad, keyboard, slides). Only your paired phone can do this. Restart and shut down wait 15 seconds, and a note here lets you cancel."/>
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Lock, sleep, restart and shut down, and the phone's Mousepad (pointer, keys, media, slides). Only your paired phone can do this. Restart and shut down wait 15 seconds, and a note here lets you cancel."/>
                                     </StackPanel>
                                 </CheckBox>
                                 <TextBlock Text="Wake from the phone" Style="{StaticResource Cap}" Margin="0,18,0,6"/>

@@ -4,7 +4,7 @@ Your Android phone and your Windows laptop, linked. Nyx is named after Pluto's s
 moon: the laptop is the planet, the phone is its moon.
 
 No account, no cloud. The phone and the laptop talk to each other directly, over your
-own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.6.1**.
+own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.7.0**.
 
 | On the laptop | On the phone |
 |---|---|
@@ -19,7 +19,7 @@ own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.6.1**.
 | Send files to the phone: drag onto the window, Send file, or right-click > **Send to > Nyx (phone)**, or **Share > Nyx** | Pick **Wi-Fi or the USB cable** from the link pill |
 | **Shared clipboard** both ways | Share a web link to Nyx and it **opens in the laptop's browser** |
 | **Right-click any link: Open link on phone** (Chrome, Vivaldi, Edge, Brave extension), or Share > Nyx | |
-| **Lock when you walk away** with your phone (optional) | **Remote**: touchpad, keyboard and slide clicker for the laptop |
+| **Lock when you walk away** with your phone (optional) | **Mousepad**: pointer, keyboard, media keys and slide clicker for the laptop |
 | **Now playing**: the phone's music, play/pause and skip, also in Windows' media controls and media keys | **Playing on your laptop**: the laptop's music, with play/pause and skip, also in Android's media controls |
 | **Photos from your phone**: newest photos and screenshots, click to open or copy (optional) | |
 | Pick **Wi-Fi or the USB cable** from the link pill (green dot when linked) | |
@@ -198,20 +198,22 @@ several. Your phone always asks first, and nothing happens until you tap Allow t
 to the phone's trash, where you can restore them for about 30 days. Needs Android 11 or newer.
 A copy already opened on the laptop stays in `Downloads\Nyx`.
 
-## Remote: touchpad, keyboard and slides
+## Mousepad: pointer, keys, media and slides
 
-On the phone, tap **Remote**:
+On the phone, tap **Mousepad**:
 
-- **Touchpad:** one finger moves the pointer, tap to click, two fingers scroll, tap with two
-  fingers to right-click, press and hold to drag. Buttons for left and right click, Esc, Tab,
-  the Windows key, volume, mute and play/pause.
-- **Keyboard:** tap Keyboard and type; the text appears wherever the laptop's cursor is (any
-  language, emoji too).
+- **Pad:** one finger moves the pointer, tap to click, tap then drag (or press and hold) to drag.
+  Two fingers scroll, pinch to zoom, or tap for right click. Three fingers up shows all windows,
+  sideways switches between them, and a tap is the middle button. The sliders button sets the
+  pointer and scrolling speed.
+- **Keys:** type on the phone and the text appears wherever the laptop's cursor is (any language,
+  emoji too), with Esc, Tab, the Windows key and arrows. Tap the line at the top to hide what you type.
+- **Media:** play/pause, skip, volume and mute for whatever plays on the laptop.
 - **Slides:** big Previous and Next buttons for PowerPoint, Google Slides or a PDF, Start show,
   Black screen and End show. The phone's volume buttons flip slides too.
 
 It works only while **Allow control from the phone** is on in the laptop's Settings, only from
-your paired phone, and only with a fixed list of keys (no Ctrl or Alt shortcuts). Windows doesn't
+your paired phone, and only with a fixed list of keys (no other shortcuts than zoom and the window gestures above). Windows doesn't
 let any app type into the sign-in screen or into apps running as administrator.
 
 ## Laptop screenshots on your phone
@@ -439,7 +441,7 @@ One laptop test listens on Nyx's discovery port, so close Nyx before running the
 `dist/release/`: `Nyx-windows-x64.exe` (one self-contained exe, nothing else to
 install) and `Nyx-phone.apk`.
 
-**Automatic.** Publish a release on GitHub (tag like `v1.6.1`) and the *Release* workflow
+**Automatic.** Publish a release on GitHub (tag like `v1.7.0`) and the *Release* workflow
 builds both and attaches them. The *CI* workflow runs all tests on every push.
 
 **Phone signing.** Phones only install signed APKs. Create a release key once (see

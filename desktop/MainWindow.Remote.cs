@@ -1,40 +1,37 @@
-using System.Collections.ObjectModel;
-using System.Diagnostics;
-using System.IO;
 using System.Text.Json.Nodes;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media.Imaging;
 
 namespace PhoneBridge;
 
-/// <summary>The phone's Remote screen: touchpad, keyboard and slides.</summary>
+/// <summary>The phone's Mousepad: pointer, keyboard, media keys and slides.</summary>
 public partial class MainWindow
 {
     DateTime _remoteRefusedAt;
+    /// <summary>"Allow control from the phone", readable from the link's thread.</summary>
+    bool _allowControl;
+    readonly object _controlGate = new();
 
-    partial void RemoteMessage(string t, JsonObject m, ref bool handled)
+    readonly PointerPump _pump = new(RemoteInput.Move, m => RemoteInput.Handle(m), RemoteInput.ReleaseAll);
+
+    partial void RemoteGone() => _pump.Release();
+
+    void AllowControlChanged()
     {
-        if (t is "mouse" or "click" or "btn" or "scroll" or "key" or "type") { RemoteFromPhone(m); handled = true; }
+        bool on = AllowControlBox.IsChecked == true;
+        lock (_controlGate) // nothing slips in after the letting go
+        {
+            _allowControl = on;
+            if (!on) _pump.Release(); // at once, mid-drag too
+        }
     }
 
-    partial void RemoteGone() => RemoteInput.ReleaseAll();
-
-    // ------------------------------------------------------------------ remote
-
-    /// <summary>The phone's Remote screen: pointer, clicks, scrolling and typing.</summary>
+    /// <summary>On the link's own thread, not the window's: the pointer doesn't wait for anything Nyx is drawing.</summary>
     void RemoteFromPhone(JsonObject m)
     {
         bool trusted = _client.IsVerified || (_client.Kind == "Bluetooth" && PairStore.Find(_phoneId) != null);
-        if (!trusted || AllowControlBox.IsChecked != true)
-        {
-            if (DateTime.UtcNow - _remoteRefusedAt > TimeSpan.FromSeconds(5))
-            {
-                _remoteRefusedAt = DateTime.UtcNow;
-                _ = _client.TrySendAsync(new JsonObject { ["t"] = "remote_off" });
-            }
-            return;
-        }
-        RemoteInput.Handle(m);
+        lock (_controlGate) if (trusted && _allowControl) { _pump.Add(m); return; }
+        if (DateTime.UtcNow - _remoteRefusedAt <= TimeSpan.FromSeconds(5)) return;
+        _remoteRefusedAt = DateTime.UtcNow;
+        _ = _client.TrySendAsync(new JsonObject { ["t"] = "remote_off" });
     }
 }

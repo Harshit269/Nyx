@@ -58,7 +58,6 @@ public partial class MainWindow
         }
         bool handled = false;
         PhotoMessage(t, m, ref handled);
-        RemoteMessage(t, m, ref handled);
         ShotMessage(t, m, ref handled);
         return handled;
     }
@@ -83,7 +82,6 @@ public partial class MainWindow
     partial void PhotosGone();
     partial void PhotoMessage(string t, JsonObject m, ref bool handled);
     partial void PhotoArrived(FileTransfer.Received f, ref bool handled);
-    partial void RemoteMessage(string t, JsonObject m, ref bool handled);
     partial void RemoteGone();
     partial void InitShots();
     partial void ShotMessage(string t, JsonObject m, ref bool handled);
