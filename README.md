@@ -4,7 +4,7 @@ Your Android phone and your Windows laptop, linked. Nyx is named after Pluto's s
 moon: the laptop is the planet, the phone is its moon.
 
 No account, no cloud. The phone and the laptop talk to each other directly, over your
-own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.6.0**.
+own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.6.1**.
 
 | On the laptop | On the phone |
 |---|---|
@@ -439,7 +439,7 @@ One laptop test listens on Nyx's discovery port, so close Nyx before running the
 `dist/release/`: `Nyx-windows-x64.exe` (one self-contained exe, nothing else to
 install) and `Nyx-phone.apk`.
 
-**Automatic.** Publish a release on GitHub (tag like `v1.6.0`) and the *Release* workflow
+**Automatic.** Publish a release on GitHub (tag like `v1.6.1`) and the *Release* workflow
 builds both and attaches them. The *CI* workflow runs all tests on every push.
 
 **Phone signing.** Phones only install signed APKs. Create a release key once (see

@@ -8,38 +8,47 @@ using System.Windows.Media.Imaging;
 namespace PhoneBridge;
 
 /// <summary>
-/// The light/dark switch: the new theme spreads out of the theme button as a gooey, dotted
-/// blob, and the page is never blank. A picture of the window in its NEW look is laid over
-/// the (still old) window and revealed through a mask with two parts:
-///  1. dotted goo: a growing circle plus 18 short wriggling tendrils, melted together like
-///     SVG's goo filter (blur, then alpha × 22 − 9), seen through a 9 px dot grid whose dots
-///     swell from 1.6 to 6.4 until they merge;
-///  2. a solid core 90 px inside the blob's edge with a soft rim, so the new page reads
-///     crisply inside and only the outer rim and tendrils are dotted.
-/// At the end the theme swaps under the picture and the picture goes: both look the same at
-/// that moment, so nothing flashes. The pressed button stays sharp on top and glides to its
-/// new colours.
+/// The light/dark switch, with the website's own numbers (docs/index.html, "theme switch"): the new
+/// theme oozes out of the theme button as a gooey, dotted blob, and the page is never blank. A
+/// picture of the window in its NEW look is laid over the (still old) window and revealed through a
+/// mask with two parts:
+///  1. dotted goo: a growing circle plus 18 wriggling tendrils, melted together like SVG's goo
+///     filter (blur, then alpha × 22 − 9), seen through a 9 px dot grid whose dots swell from 1.6
+///     to 6.4 until they merge;
+///  2. a solid core 90 px inside the blob's edge with a soft rim.
+/// The circle follows one ease-in-out from start to end, so it never slows halfway. At the end the
+/// theme swaps under the picture, which stays until the page beneath has been drawn: both look the
+/// same at that moment, so nothing flashes and nothing waits.
 ///
-/// The masks run on the graphics card; only the goo's small grid (one value per 6 px) is
-/// worked out each frame on the processor.
+/// The masks run on the graphics card; only the goo's small grid is worked out on the processor.
 /// </summary>
 public static class GooTransition
 {
-    const double FieldCell = 6;              // the goo is worked out on a 6 px grid
+    const double FieldCell = 4;              // the goo is worked out on a 4 px grid
     const double Pitch = 9;                  // the dots' grid
-    const double DotTo = 6.4; // 6.4 > 9·√2 / 2, so by the end the dots have merged
-    const double SpreadMs = 1300;
+    const double DotFrom = 1.6, DotTo = 6.4; // 6.4 > 9·√2 / 2, so by the end the dots have merged
+    public const double SpreadMs = 1500;
     const double CoreInset = 90, CoreSoft = 18;
+
+    /// <summary>Time run ahead at the start: the website's curve, but it winds up sooner.</summary>
+    static double Sooner(double t) => Math.Pow(t, 0.65);
+
+    /// <summary>How far the circle has spread: quick to get going, soft at the edges.</summary>
+    public static double Spread(double t)
+    {
+        double u = Sooner(t);
+        return u < 0.5 ? 4 * u * u * u : 1 - Math.Pow(-2 * u + 2, 3) / 2;
+    }
+
+    /// <summary>The share of a normal distribution below z: a blurred edge's profile.</summary>
+    static double Below(double z) => 1 / (1 + Math.Exp(-1.702 * z));
 
     /// <param name="newLook">The window as it will look in the new theme (a device-pixel picture).</param>
     /// <param name="swap">Switches the theme underneath; called once at the end (or when cut short).</param>
+    /// <param name="face">The theme button, to draw on top while it plays. Null: none was pressed.</param>
     /// <returns>Jumps straight to the end. Null if the overlay couldn't be set up (swap then yourself).</returns>
-    public static Action? Run(Window window, Point origin, Control? sharp, BitmapSource newLook, Action swap, ButtonGlide? glide, bool toLight = false)
+    public static Action? Run(Window window, Point origin, BitmapSource newLook, Action swap, Action ended, SwitchFace? face)
     {
-        // Going to light uses the website's start: fine 1.6 px dots, thick tapering tendrils that
-        // all shoot out at once, and the solid middle held back so the first part stays dotted.
-        // (Light dots on dark read well when small; going to dark keeps the bolder 2.4 px start.)
-        double dotFrom = toLight ? 1.6 : 2.4;
         if (window.Content is not FrameworkElement root || root.ActualWidth < 1) return null;
         var layer = AdornerLayer.GetAdornerLayer(root);
         if (layer == null) return null;
@@ -49,19 +58,17 @@ public static class GooTransition
         // as far as the farthest corner, and a bit, so even its rim clears the window
         double maxR = new[] { new Point(0, 0), new Point(w, 0), new Point(0, h), new Point(w, h) }.Max(p => (p - origin).Length) + 80;
 
-        // The picture of the new look is shown through masks the graphics card applies: the goo
-        // (a small grid, one value per 6 px, the only thing uploaded each frame), a tiled dot,
-        // and a soft-edged solid core. Nothing on screen is recoloured while it plays.
-        ImageBrush Picture() => new(newLook) { Stretch = Stretch.Fill, ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(0, 0, w, h) };
+        // pixel for pixel: the picture is whole pixels, which can be a hair more than the window
+        ImageBrush Picture() => new(newLook) { Stretch = Stretch.Fill, ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(0, 0, newLook.Width, newLook.Height) };
         var field = new WriteableBitmap(cols, rows, 96, 96, PixelFormats.Pbgra32, null);
         var cells = new byte[cols * rows * 4];
         var gooMask = new ImageBrush(field)
         {
             Stretch = Stretch.Fill, ViewportUnits = BrushMappingMode.Absolute,
-            Viewport = new Rect(0, 0, cols * FieldCell, rows * FieldCell) // cell i covers [6i, 6i+6]
+            Viewport = new Rect(0, 0, cols * FieldCell, rows * FieldCell)
         };
         RenderOptions.SetBitmapScalingMode(gooMask, BitmapScalingMode.Linear);
-        var dot = new EllipseGeometry(new Point(Pitch / 2, Pitch / 2), dotFrom, dotFrom);
+        var dot = new EllipseGeometry(new Point(Pitch / 2, Pitch / 2), DotFrom, DotFrom);
         var dotMask = new DrawingBrush(new GeometryDrawing(Brushes.Black, null, dot))
         {
             TileMode = TileMode.Tile, Stretch = Stretch.None,
@@ -70,78 +77,84 @@ public static class GooTransition
         };
         var dotted = new Border { OpacityMask = dotMask, Child = new System.Windows.Shapes.Rectangle { Fill = Picture(), OpacityMask = gooMask } };
 
-        // the solid core: a soft-edged circle (a radial fade standing in for an 18 px blur)
+        // the solid core: a circle with an 18 px blur, its rim drawn as a fade of nine steps
         var coreFade = new RadialGradientBrush { MappingMode = BrushMappingMode.Absolute, Center = origin, GradientOrigin = origin, RadiusX = 1, RadiusY = 1 };
-        var stopIn = new GradientStop(Colors.Black, 0);
-        var stopMid = new GradientStop(Color.FromArgb(128, 0, 0, 0), 0.5);
-        coreFade.GradientStops.Add(new GradientStop(Colors.Black, 0));
-        coreFade.GradientStops.Add(stopIn);
-        coreFade.GradientStops.Add(stopMid);
-        coreFade.GradientStops.Add(new GradientStop(Colors.Transparent, 1));
+        var rim = new List<(GradientStop Stop, double Z)>();
+        for (int i = -4; i <= 4; i++)
+        {
+            double z = i * 0.65;
+            var stop = new GradientStop(Color.FromArgb(i == -4 ? (byte)255 : i == 4 ? (byte)0 : (byte)(255 * Below(-z)), 0, 0, 0), 0);
+            rim.Add((stop, z));
+            coreFade.GradientStops.Add(stop);
+        }
         var core = new System.Windows.Shapes.Rectangle { Fill = Picture(), OpacityMask = coreFade, Opacity = 0 };
 
         var host = new Grid { IsHitTestVisible = false };
         host.Children.Add(dotted);
         host.Children.Add(core);
-        if (sharp != null && sharp.IsVisible)
-        {
-            // the real button stays on top: cut its circle out of the overlay
-            var c = sharp.TranslatePoint(new Point(sharp.ActualWidth / 2, sharp.ActualHeight / 2), root);
-            double r = Math.Min(sharp.ActualWidth, sharp.ActualHeight) / 2;
-            host.Clip = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0, 0, w, h)),
-                new EllipseGeometry(c, r, r));
-        }
+        if (face != null) host.Children.Add(face);
         var veil = new Host(root, host);
         layer.Add(veil);
 
-        var glider = glide != null && sharp != null ? new Glider(sharp, glide) : null;
-
-        // 18 short tendrils, evenly spread with a little jitter
+        // 18 tendrils, evenly spread with a little jitter
         var rnd = new Random();
         var tendrils = Enumerable.Range(0, 18).Select(i => new Tendril(
-            i / 18.0 * Math.PI * 2 + (rnd.NextDouble() - 0.5) * (toLight ? 0.35 : 0.3), maxR * (0.25 + rnd.NextDouble() * 0.25),
-            rnd.NextDouble() * 6,
-            toLight ? 16 : 8 + rnd.NextDouble() * 22,        // website: a steady 16 px wriggle
-            toLight ? 39 : 14 + rnd.NextDouble() * 16,       // website: 39 px at the root, ~6 px at the tip
-            toLight ? 0 : rnd.NextDouble() * 0.08)).ToArray();
+            i / 18.0 * Math.PI * 2 + (rnd.NextDouble() - 0.5) * 0.35, maxR * (0.25 + rnd.NextDouble() * 0.25),
+            rnd.NextDouble() * Math.PI * 2)).ToArray();
         var goo = new float[cols * rows];
         var tmp = new float[cols * rows];
 
-        var clock = Stopwatch.StartNew();
+        var clock = new Stopwatch();
         bool done = false;
-        double worst = 0, last = 0, work = 0, workMax = 0, first = -1;
+        int after = 0;
+        double worst = 0, last = 0, work = 0, workMax = 0, settle = 0;
         int frames = 0;
         EventHandler? tick = null;
 
+        void Remove()
+        {
+            CompositionTarget.Rendering -= tick;
+            root.SizeChanged -= Resized;
+            try { layer.Remove(veil); } catch { }
+            Diag.Log($"theme goo: {frames} frames, longest gap {worst:0} ms, work {work / Math.Max(1, frames):0.0} ms avg / {workMax:0.0} max, new page drawn in {settle:0} ms");
+            ended();
+        }
+
+        // cut short: straight to the end
         void Finish()
         {
             if (done) return;
             done = true;
-            CompositionTarget.Rendering -= tick;
-            var sw = Stopwatch.StartNew();
-            try { glider?.End(); } catch { }
+            Swap();
+            Remove();
+        }
+
+        // the picture only fits the size it was taken at
+        void Resized(object s, SizeChangedEventArgs e) { if (done) Remove(); else Finish(); }
+
+        void Swap()
+        {
             try { swap(); } catch (Exception ex) { Diag.Log("theme swap: " + ex.Message); }
-            Diag.Log($"theme goo: {frames} frames in {clock.ElapsedMilliseconds} ms, longest gap {worst:0} ms, " +
-                     $"work {work / Math.Max(1, frames):0.0} ms avg / {workMax:0.0} max, end swap {sw.ElapsedMilliseconds} ms, first frame +{first:0} ms");
-            try { layer.Remove(veil); } catch { }
         }
 
         tick = (_, _) =>
         {
-            if (done) return;
             try
             {
+                if (done)
+                {
+                    // swapped; the picture goes once the page beneath has been drawn in its new colours
+                    if (after++ == 0) return;
+                    if (after < 4) { settle = clock.Elapsed.TotalMilliseconds - last; return; }
+                    Remove();
+                    return;
+                }
+                clock.Start(); // at the first frame, so none of it is missed
                 double ms = clock.Elapsed.TotalMilliseconds;
-                frames++;
-                if (first < 0) first = ms;
-                if (frames > 1) worst = Math.Max(worst, ms - last);
+                if (frames++ > 0) worst = Math.Max(worst, ms - last);
                 last = ms;
                 double t = Math.Clamp(ms / SpreadMs, 0, 1);
-                // t^2.6 alone barely moves for the first ~0.4 s, so a fast ease-out "pop" leads
-                // (bursting out at once, up to 22% of the way) and the curve takes over from it at
-                // about t = 0.55; it starts 40 px wide so the very first frame already shows it
-                double pop = 0.22 * (1 - Math.Pow(1 - Math.Min(1, t / 0.55), 3));
-                double mainR = Math.Max(40 * Math.Min(1, t * 20), maxR * Math.Max(Math.Pow(t, 2.6), pop));
+                double mainR = maxR * Spread(t);
                 var fw = Stopwatch.StartNew();
                 Field(goo, tmp, cols, rows, origin, mainR, tendrils, t);
                 for (int i = 0; i < goo.Length; i++)
@@ -151,66 +164,68 @@ public static class GooTransition
                     cells[j] = cells[j + 1] = cells[j + 2] = cells[j + 3] = al; // white, premultiplied
                 }
                 field.WritePixels(new Int32Rect(0, 0, cols, rows), cells, cols * 4, 0);
-                dot.RadiusX = dot.RadiusY = dotFrom + (DotTo - dotFrom) * t * t * t;
-                // to light: the solid middle starts further in and catches up by the end, so the
-                // opening stays a dotted blob like the website's rather than filling in at once
-                double coreR = Math.Max(0, mainR - CoreInset - (toLight ? 170 * (1 - t) : 0));
+                dot.RadiusX = dot.RadiusY = DotFrom + (DotTo - DotFrom) * t * t * t;
+                double coreR = mainR - CoreInset;
                 if (coreR < 1) core.Opacity = 0;
                 else
                 {
-                    // solid to coreR − 2σ, half at coreR, gone by coreR + 2σ
-                    double outer = coreR + 2 * CoreSoft;
+                    double outer = coreR + 2.6 * CoreSoft;
                     coreFade.RadiusX = coreFade.RadiusY = outer;
-                    stopIn.Offset = Math.Max(0, coreR - 2 * CoreSoft) / outer;
-                    stopMid.Offset = coreR / outer;
-                    core.Opacity = 1;
+                    foreach (var (stop, z) in rim) stop.Offset = Math.Max(0, coreR + z * CoreSoft) / outer;
+                    // a circle smaller than its blur is faint all over
+                    core.Opacity = 1 - Math.Exp(-coreR * coreR / (2 * CoreSoft * CoreSoft));
                 }
+                face?.At(ms);
                 double fms = fw.Elapsed.TotalMilliseconds; work += fms; workMax = Math.Max(workMax, fms);
-                if (t >= 1) Finish();
+                if (t >= 1) { done = true; Swap(); }
             }
             catch (Exception ex)
             {
                 // never leave the window half-covered: finish the switch instead
                 Diag.Log("theme goo stopped: " + ex.Message);
-                Finish();
+                if (!done) Finish(); else Remove();
             }
         };
         CompositionTarget.Rendering += tick;
-        return Finish;
+        root.SizeChanged += Resized;
+        return () => { if (done) Remove(); else Finish(); };
     }
 
-    sealed record Tendril(double Angle, double Length, double Phase, double Wiggle, double Width, double Delay);
+    sealed record Tendril(double Angle, double Length, double Phase);
 
-    /// <summary>One frame of the goo on its 6 px grid: rasterise, blur ~12 px, sharpen to 0..1.</summary>
-    static void Field(float[] a, float[] tmp, int cols, int rows, Point o, double coreR, Tendril[] tendrils, double t)
+    /// <summary>One frame of the goo on its grid: rasterise, blur 12 px, sharpen to 0..1.</summary>
+    static void Field(float[] a, float[] tmp, int cols, int rows, Point o, double mainR, Tendril[] tendrils, double t)
     {
         Array.Clear(a);
+        // the circle, its edge softened over one cell so it grows smoothly rather than cell by cell
         for (int y = 0; y < rows; y++)
         {
-            double dy = y * FieldCell + FieldCell / 2 - o.Y;
-            if (Math.Abs(dy) >= coreR) continue;
-            double half = Math.Sqrt(coreR * coreR - dy * dy);
-            int x0 = Math.Max(0, (int)Math.Ceiling((o.X - half - FieldCell / 2) / FieldCell));
-            int x1 = Math.Min(cols - 1, (int)Math.Floor((o.X + half - FieldCell / 2) / FieldCell));
-            for (int x = x0; x <= x1; x++) a[y * cols + x] = 1;
-        }
-        // 12 round-ended segments per tendril, tapering to the tip, wriggling, growing with ease-out
-        foreach (var k in tendrils)
-        {
-            double u = Math.Clamp((t - k.Delay) / (1 - k.Delay), 0, 1);
-            double len = k.Length * (1 - Math.Pow(1 - u, 3));
-            if (len < 1) continue;
-            double ca = Math.Cos(k.Angle), sa = Math.Sin(k.Angle), px0 = o.X, py0 = o.Y;
-            for (int s = 0; s < 12; s++)
+            double dy = y * FieldCell + FieldCell / 2 - o.Y, reach = mainR + FieldCell;
+            if (Math.Abs(dy) >= reach) continue;
+            double half = Math.Sqrt(reach * reach - dy * dy);
+            int x0 = Math.Max(0, (int)Math.Floor((o.X - half) / FieldCell)), x1 = Math.Min(cols - 1, (int)Math.Ceiling((o.X + half) / FieldCell));
+            for (int x = x0; x <= x1; x++)
             {
-                double q = (s + 1) / 12.0, along = len * q, off = Math.Sin(s * 0.8 + t * 10 + k.Phase) * k.Wiggle * q;
-                double x = o.X + ca * along - sa * off, y = o.Y + sa * along + ca * off;
-                Segment(a, cols, rows, px0, py0, x, y, Math.Max(1, k.Width * (1 - q * 0.85)) / 2);
-                px0 = x; py0 = y;
+                double dx = x * FieldCell + FieldCell / 2 - o.X;
+                a[y * cols + x] = (float)Math.Clamp((mainR - Math.Sqrt(dx * dx + dy * dy)) / FieldCell + 0.5, 0, 1);
             }
         }
-        BoxBlur(a, tmp, cols, rows, 2); // two box passes of 2 cells ≈ a 12 px gaussian
-        BoxBlur(a, tmp, cols, rows, 2);
+        // 12 round-ended pieces per tendril, tapering and wriggling more toward the tip; all shoot out fast, then ease
+        double ext = 1 - Math.Pow(1 - Sooner(t), 3);
+        foreach (var k in tendrils)
+        {
+            double len = k.Length * ext, ca = Math.Cos(k.Angle), sa = Math.Sin(k.Angle), px = o.X, py = o.Y;
+            for (int s = 0; s < 12; s++)
+            {
+                double f = (s + 1) / 12.0, off = Math.Sin(f * Math.PI * 2.2 + k.Phase + t * 7) * 16 * f, d = len * f;
+                double x = o.X + ca * d - sa * off, y = o.Y + sa * d + ca * off;
+                Segment(a, cols, rows, px, py, x, y, (34 * (1 - s / 12.0) + 5) / 2);
+                px = x; py = y;
+            }
+        }
+        // two box passes of 3 cells ≈ a 12 px gaussian (3 cells)
+        BoxBlur(a, tmp, cols, rows, 3);
+        BoxBlur(a, tmp, cols, rows, 3);
         for (int i = 0; i < a.Length; i++) a[i] = Math.Clamp(a[i] * 22 - 9, 0, 1); // the goo filter's sharpening
     }
 
@@ -258,71 +273,6 @@ public static class GooTransition
         }
     }
 
-    // ------------------------------------------------------------ the button's own change
-
-    public sealed record ButtonGlide(Color TileFrom, Color TileTo, Color LineFrom, Color LineTo,
-        Color InkFrom, Color InkTo, Color OffFrom, Color OffTo, Color RedFrom, Color RedTo);
-
-    /// <summary>
-    /// Glides the button (face, edge, and its dot icon) from its old colours to its new ones
-    /// over the first half second, ahead of the page. WPF animates the colours itself, on
-    /// brushes that belong to this button alone. (Swapping brushes in the button's resources
-    /// and recolouring them every frame instead made WPF's renderer crash.)
-    /// </summary>
-    sealed class Glider
-    {
-        static readonly Duration Time = TimeSpan.FromMilliseconds(480);
-        readonly Control _c;
-        readonly List<DotIcon> _icons = new();
-
-        public Glider(Control c, ButtonGlide g)
-        {
-            _c = c;
-            c.Background = Animated(g.TileFrom, g.TileTo);
-            c.BorderBrush = Animated(g.LineFrom, g.LineTo);
-            Collect(c);
-            foreach (var icon in _icons)
-            {
-                icon.InkBrush = Animated(g.InkFrom, g.InkTo);
-                icon.OffBrush = Animated(g.OffFrom, g.OffTo);
-                icon.RedBrush = Animated(g.RedFrom, g.RedTo);
-                icon.InvalidateVisual();
-            }
-        }
-
-        static SolidColorBrush Animated(Color from, Color to)
-        {
-            var b = new SolidColorBrush(from);
-            b.BeginAnimation(SolidColorBrush.ColorProperty, new System.Windows.Media.Animation.ColorAnimation(to, Time)
-            {
-                EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
-            });
-            return b;
-        }
-
-        void Collect(DependencyObject d)
-        {
-            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++)
-            {
-                var ch = VisualTreeHelper.GetChild(d, i);
-                if (ch is DotIcon icon) _icons.Add(icon);
-                Collect(ch);
-            }
-        }
-
-        /// <summary>Back to the shared palette (which by now has the same colours).</summary>
-        public void End()
-        {
-            _c.SetResourceReference(Control.BackgroundProperty, "Tile");
-            _c.ClearValue(Control.BorderBrushProperty);
-            foreach (var icon in _icons)
-            {
-                icon.InkBrush = icon.OffBrush = icon.RedBrush = null;
-                icon.InvalidateVisual();
-            }
-        }
-    }
-
     /// <summary>Lays one element over the whole window.</summary>
     sealed class Host : Adorner
     {
@@ -337,5 +287,67 @@ public static class GooTransition
         protected override Visual GetVisualChild(int index) => _child;
         protected override Size MeasureOverride(Size constraint) { _child.Measure(AdornedElement.RenderSize); return AdornedElement.RenderSize; }
         protected override Size ArrangeOverride(Size finalSize) { _child.Arrange(new Rect(AdornedElement.RenderSize)); return finalSize; }
+    }
+}
+
+/// <summary>
+/// The theme button while the switch plays, in its new colours on a solid disc above the goo:
+/// it pops, a ring opens around it, and the ring is gone again by the time the theme lands.
+/// </summary>
+public sealed class SwitchFace : FrameworkElement
+{
+    public sealed record Look(Color Back, Color Tile, Color Line, Color RingLine, Color Ink, Color Red);
+
+    readonly Point _c;
+    readonly double _r, _ring0, _icon;
+    readonly bool _dark;
+    readonly Look _look;
+    double _ms;
+
+    /// <param name="ring">How open the button's ring already is (it's being pointed at).</param>
+    public SwitchFace(Point centre, double radius, double icon, double ring, bool dark, Look look)
+    {
+        (_c, _r, _icon, _ring0, _dark, _look) = (centre, radius, icon, ring, dark, look);
+        IsHitTestVisible = false;
+    }
+
+    public void At(double ms) { _ms = ms; InvalidateVisual(); }
+
+    const double SettleAt = 0.48 * GooTransition.SpreadMs;
+
+    static double Ring(double ms, double start)
+    {
+        double open = start + (1 - start) * Curve.RingOpen(ms / 600);
+        return ms < SettleAt ? open : 1 - Curve.RingOpen((ms - SettleAt) / 700);
+    }
+
+    static double Pop(double ms)
+    {
+        double p = Math.Clamp(ms / 600, 0, 1);
+        return p < 0.35 ? 1 + 0.18 * Curve.Spring(p / 0.35) : 1.18 - 0.18 * Curve.Spring((p - 0.35) / 0.65);
+    }
+
+    static Brush Fill(Color c)
+    {
+        var b = new SolidColorBrush(c);
+        b.Freeze();
+        return b;
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        double ring = Ring(_ms, _ring0), edge = _ms < SettleAt ? Curve.Ease(_ms / 400) : 1 - Curve.Ease((_ms - SettleAt) / 700);
+        Color Mix(Color a, Color b, double k) => Color.FromRgb((byte)(a.R + (b.R - a.R) * k), (byte)(a.G + (b.G - a.G) * k), (byte)(a.B + (b.B - a.B) * k));
+        double pop = Pop(_ms);
+        dc.PushTransform(new ScaleTransform(pop, pop, _c.X, _c.Y));
+        if (ring > 0.001) dc.DrawEllipse(Fill(_look.RingLine), null, _c, _r + 9 * ring, _r + 9 * ring);
+        dc.DrawEllipse(Fill(_look.Back), null, _c, _r + 8 * ring, _r + 8 * ring);
+        var pen = new Pen(Fill(Mix(_look.Line, _look.Ink, edge)), 1);
+        pen.Freeze();
+        dc.DrawEllipse(Fill(_look.Tile), pen, _c, _r - 0.5, _r - 0.5);
+        dc.PushTransform(new TranslateTransform(_c.X - _icon / 2, _c.Y - _icon / 2));
+        DotIcon.Draw(dc, _icon, !_dark, _dark, _ms, -1, _look.Ink, _look.Red);
+        dc.Pop();
+        dc.Pop();
     }
 }

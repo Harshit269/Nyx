@@ -155,30 +155,31 @@ Z 11111 00001 00010 00100 01000 10000 11111
 }
 
 /// <summary>
-/// The theme button's face: a 7x7 dot sun that redraws itself into a moon (and back)
-/// in a diagonal sweep, the sun's centre dot in red. Lit dots use Ink, the rest DotOff.
+/// The theme button's face, as on the website: a 7x7 dot moon or sun with one red dot each, whose
+/// dots ripple out from the middle when it changes. While pointed at, a thin ring opens around the
+/// button and the dots breathe in a wave.
 /// </summary>
 public class DotIcon : FrameworkElement
 {
-    static readonly string[] Sun = { "1001001", "0100010", "0011100", "1111111", "0011100", "0100010", "1001001" };
-    static readonly string[] Moon = { "0011100", "0110000", "1100000", "1100000", "1100000", "0110000", "0011100" };
+    static readonly string[] Moon = { "..mmm..", ".mmm...", "mmm....", "mmm....", "mmm...r", ".mmm.mm", "..mmmm." };
+    static readonly string[] Sun = { "...s...", ".s...s.", "..sss..", "s.srs.s", "..sss..", ".s...s.", "...s..." };
+    /// <summary>The whole change, in ms: the outermost dots start last (0.19 s in) and take 0.45 s.</summary>
+    const double MorphMs = 650;
+
+    static DependencyProperty Value(string name, double start) => DependencyProperty.Register(name, typeof(double), typeof(DotIcon),
+        new FrameworkPropertyMetadata(start, FrameworkPropertyMetadataOptions.AffectsRender));
 
     public static readonly DependencyProperty IsMoonProperty = DependencyProperty.Register(
         nameof(IsMoon), typeof(bool), typeof(DotIcon),
         new FrameworkPropertyMetadata(false, (d, e) => ((DotIcon)d).Morph((bool)e.OldValue)));
-
-    public static readonly DependencyProperty ProgressProperty = DependencyProperty.Register(
-        nameof(Progress), typeof(double), typeof(DotIcon),
-        new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty ProgressProperty = Value(nameof(Progress), MorphMs);
+    public static readonly DependencyProperty RingProperty = Value(nameof(Ring), 0);
+    public static readonly DependencyProperty WaveProperty = Value("Wave", -1);
 
     public bool IsMoon { get => (bool)GetValue(IsMoonProperty); set => SetValue(IsMoonProperty, value); }
     public double Progress { get => (double)GetValue(ProgressProperty); set => SetValue(ProgressProperty, value); }
-
-    /// <summary>
-    /// Colours for just this icon (lit dots, dim dots, the sun's red centre), used while the
-    /// theme changes so the icon can glide ahead of the page. Null: the theme's own colours.
-    /// </summary>
-    public Brush? InkBrush, OffBrush, RedBrush;
+    /// <summary>How far open the ring around the button is, 0 to 1.</summary>
+    public double Ring { get => (double)GetValue(RingProperty); set => SetValue(RingProperty, value); }
 
     bool _from;
 
@@ -194,49 +195,107 @@ public class DotIcon : FrameworkElement
     // only redraw while on screen; drawing happens on the next frame anyway
     void IconChanged() { if (IsVisible && PresentationSource.FromVisual(this) != null) InvalidateVisual(); }
 
-    /// <summary>
-    /// A fixed (frozen) copy of a brush's colour. The icon draws with these rather than the
-    /// shared live palette brushes: redrawing with the live ones while the theme was
-    /// recolouring them crashed WPF's renderer.
-    /// </summary>
-    static Brush Fixed(Brush? b, Color fallback)
+    /// <summary>The icon as it is, with nothing moving: for a picture, or after one.</summary>
+    public void Pose(bool moon)
     {
-        var c = b is SolidColorBrush s ? s.Color : fallback;
-        var f = new SolidColorBrush(c);
-        f.Freeze();
-        return f;
+        IsMoon = moon;
+        _from = moon;
+        BeginAnimation(ProgressProperty, null);
+        Progress = MorphMs;
+        BeginAnimation(RingProperty, null);
+        Ring = 0;
+    }
+
+    /// <summary>The pointer came onto the button, or left it.</summary>
+    public void Hover(bool on)
+    {
+        if (!Theme.Motion)
+        {
+            BeginAnimation(RingProperty, null);
+            Ring = on ? 1 : 0;
+            return;
+        }
+        BeginAnimation(RingProperty, new DoubleAnimation(on ? 1 : 0, TimeSpan.FromMilliseconds(600)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseInOut } });
+        BeginAnimation(WaveProperty, on ? new DoubleAnimation(0, 1.1, TimeSpan.FromMilliseconds(1100)) { RepeatBehavior = RepeatBehavior.Forever } : null);
     }
 
     void Morph(bool from)
     {
         _from = from;
-        if (!IsLoaded || !Theme.Motion) { Progress = 1; return; }
-        BeginAnimation(ProgressProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(560))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        });
+        if (!IsLoaded || !Theme.Motion) { Progress = MorphMs; return; }
+        BeginAnimation(ProgressProperty, new DoubleAnimation(0, MorphMs, TimeSpan.FromMilliseconds(MorphMs)));
     }
+
+    static Color Of(object? b, Color fallback) => b is SolidColorBrush s ? s.Color : fallback;
 
     protected override void OnRender(DrawingContext dc)
     {
-        // the glide's own animated brushes are used as they are; the palette's are copied
-        var ink = InkBrush ?? Fixed(TryFindResource("Ink") as Brush, Colors.Black);
-        var off = OffBrush ?? Fixed(TryFindResource("DotOff") as Brush, Colors.Gray);
-        var red = RedBrush ?? Fixed(TryFindResource("Red") as Brush, Colors.Red);
-        double pitch = Math.Min(ActualWidth, ActualHeight) / 7, rOn = pitch * 0.38, rOff = pitch * 0.2;
-        string[] a = _from ? Moon : Sun, b = IsMoon ? Moon : Sun;
+        double ring = Ring, size = Math.Min(ActualWidth, ActualHeight);
+        if (ring > 0.01)
+        {
+            var pen = new Pen(new SolidColorBrush(Of(TryFindResource("LineStrong"), Colors.Gray)), ring);
+            pen.Freeze();
+            dc.DrawEllipse(null, pen, new Point(size / 2, size / 2), size + 8.5 * ring, size + 8.5 * ring);
+        }
+        Draw(dc, size, _from, IsMoon, Progress, (double)GetValue(WaveProperty),
+            Of(TryFindResource("Ink"), Colors.Black), Of(TryFindResource("Red"), Colors.Red));
+    }
+
+    /// <param name="ms">How long ago it began changing from one to the other.</param>
+    /// <param name="wave">Seconds into the breathing wave; below zero is none.</param>
+    public static void Draw(DrawingContext dc, double size, bool from, bool to, double ms, double wave, Color ink, Color red)
+    {
+        double pitch = size / 7, r = pitch * 1.15 / 3;
+        string[] a = from ? Moon : Sun, b = to ? Moon : Sun;
+        void Dot(double x, double y, double radius, Color c, double opacity)
+        {
+            if (opacity <= 0.004 || radius <= 0) return;
+            var f = new SolidColorBrush(Color.FromArgb((byte)(Math.Min(1, opacity) * 255), c.R, c.G, c.B));
+            f.Freeze(); // never a live palette brush: redrawing with those crashed WPF's renderer
+            dc.DrawEllipse(f, null, new Point((x + 0.5) * pitch, (y + 0.5) * pitch), radius, radius);
+        }
         for (int y = 0; y < 7; y++)
             for (int x = 0; x < 7; x++)
             {
-                // each dot flips a little after the one up-left of it
-                double t = Math.Clamp((Progress * 1.7 - (x + y) / 12.0 * 0.7) / 0.9, 0, 1);
-                bool was = a[y][x] == '1', now = b[y][x] == '1';
-                double on = was == now ? (now ? 1 : 0) : (now ? t : 1 - t);
-                double r = rOff + (rOn - rOff) * on;
-                bool centre = x == 3 && y == 3 && !IsMoon;
-                var fill = on > 0.5 ? (centre ? red : ink) : off;
-                dc.DrawEllipse(fill, null, new Point(x * pitch + pitch / 2, y * pitch + pitch / 2), r, r);
+                double dist = Math.Sqrt((x - 3) * (x - 3) + (y - 3) * (y - 3)), late = dist * 0.045;
+                double screen = dist <= 3.2 ? 0.12 : 0; // the faint unlit dots, round rather than square
+                bool was = a[y][x] != '.', now = b[y][x] != '.';
+                double since = ms / 1000 - late;
+                double fade = Math.Clamp(since / 0.35, 0, 1), grow = Math.Clamp(since / 0.45, 0, 1);
+                fade = Curve.Ease(fade);
+                grow = Curve.Spring(grow);
+                double lit = was == now ? (now ? 1 : 0) : now ? fade : 1 - fade;
+                double scale = was == now ? (now ? 1 : 0.55) : now ? 0.55 + 0.45 * grow : 1 - 0.45 * grow;
+                if (wave >= 0)
+                {
+                    double at = ((wave - late) / 1.1 % 1 + 1) % 1;
+                    scale *= 1 - 0.2 * Curve.Ease(at < 0.5 ? at * 2 : 2 - at * 2);
+                }
+                bool redNow = (now ? b : a)[y][x] == 'r';
+                Dot(x, y, r * scale, redNow ? red : ink, screen + (1 - screen) * lit);
             }
+    }
+}
+
+/// <summary>The website's easing curves (CSS cubic-bezier).</summary>
+public static class Curve
+{
+    public static double Ease(double t) => Bezier(t, .25, .1, .25, 1);
+    public static double Spring(double t) => Bezier(t, .34, 1.56, .64, 1);
+    public static double RingOpen(double t) => Bezier(t, .45, 0, .25, 1);
+
+    public static double Bezier(double t, double x1, double y1, double x2, double y2)
+    {
+        if (t <= 0) return 0;
+        if (t >= 1) return 1;
+        static double At(double u, double p, double q) => 3 * u * (1 - u) * (1 - u) * p + 3 * u * u * (1 - u) * q + u * u * u;
+        double lo = 0, hi = 1;
+        for (int i = 0; i < 24; i++)
+        {
+            double mid = (lo + hi) / 2;
+            if (At(mid, x1, x2) < t) lo = mid; else hi = mid;
+        }
+        return At((lo + hi) / 2, y1, y2);
     }
 }
 

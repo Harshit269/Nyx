@@ -100,9 +100,9 @@
 
                     <!-- the theme toggle: a dot-matrix sun that redraws itself into a moon -->
                     <Button x:Name="ThemeBtn" Style="{StaticResource Btn}" Background="{DynamicResource Tile}" Width="40" Height="40"
-                            Tag="20" Padding="0" Margin="8,0,0,0"
+                            Tag="20" Padding="0" Margin="18,0,4,0"
                             Click="ThemeBtn_Click" ToolTip="Switch light or dark" AutomationProperties.Name="Switch light or dark">
-                        <local:DotIcon x:Name="ThemeIcon" Width="18" Height="18"/>
+                        <local:DotIcon x:Name="ThemeIcon" Width="20" Height="20"/>
                     </Button>
                 </StackPanel>
             </DockPanel>

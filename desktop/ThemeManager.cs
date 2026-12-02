@@ -30,10 +30,13 @@ public static class ThemeManager
     public static event Action? Changed;
 
     /// <summary>
-    /// Raised the moment an animated switch starts (true = going dark), before the palette
-    /// changes at the end of it: the theme button's icon morphs right away.
+    /// Raised around taking a picture of the other theme (true = dark): the theme button's icon
+    /// holds still as it will be, and again with the current theme right after.
     /// </summary>
-    public static event Action<bool>? Switching;
+    public static event Action<bool>? Posing;
+
+    /// <summary>The new theme is spreading over the window right now.</summary>
+    public static bool Spreading { get; private set; }
 
     /// <summary>Call once from App startup, before any window is shown.</summary>
     public static void Initialize()
@@ -52,14 +55,14 @@ public static class ThemeManager
     }
 
     /// <param name="origin">Where the new theme should spread from, in window coordinates.</param>
-    /// <param name="sharp">The button that was pressed: it stays sharp and on top, and glides to its new colours.</param>
-    public static void SetMode(ThemeMode mode, Window? animateFrom, Point? origin = null, System.Windows.Controls.Control? sharp = null)
+    /// <param name="icon">The theme button's icon, if that was pressed: it stays sharp, on top of the spread.</param>
+    public static void SetMode(ThemeMode mode, Window? animateFrom, Point? origin = null, DotIcon? icon = null)
     {
         if (mode == Mode) return;
         Diag.Log("theme: " + mode); // a breadcrumb, so a crash right after says what ran last
         Mode = mode;
         SaveMode(mode);
-        Apply(animateFrom, origin, sharp);
+        Apply(animateFrom, origin, icon);
     }
 
     static bool WindowsPrefersDark()
@@ -130,6 +133,7 @@ public static class ThemeManager
         {
             if (done) return;
             done = true;
+            _finishCurrent = null;
             veil.BeginAnimation(UIElement.OpacityProperty, null);
             try { layer.Remove(veil); } catch { }
         }
@@ -153,7 +157,7 @@ public static class ThemeManager
 
     static System.Windows.Threading.DispatcherTimer? _titleFlip;
 
-    static void Apply(Window? animateFrom, Point? origin = null, System.Windows.Controls.Control? sharp = null)
+    static void Apply(Window? animateFrom, Point? origin = null, DotIcon? icon = null)
     {
         bool dark = Mode switch
         {
@@ -161,6 +165,7 @@ public static class ThemeManager
             ThemeMode.Light => false,
             _ => WindowsPrefersDark()
         };
+        if (Spreading) FinishCurrent(); // a newer choice: the one still spreading lands first
         if (_palette != null && dark == IsDark) { Changed?.Invoke(); return; }
 
         var target = dark ? DarkSource : LightSource;
@@ -182,36 +187,30 @@ public static class ThemeManager
                 // the goo: the new look spreads out of the button over the old one, then the
                 // theme swaps underneath at the end. A switch already running finishes first.
                 FinishCurrent();
-                var old = IsDark ? DarkSource : LightSource;
-                IsDark = dark;
-                Switching?.Invoke(dark);
                 void Swap()
                 {
+                    IsDark = dark;
                     Recolour(target);
                     foreach (Window w in Application.Current.Windows) ApplyTitleBar(w);
                     Changed?.Invoke();
                 }
                 try
                 {
-                    Color Now(string k) => _palette?[k] is SolidColorBrush b ? b.Color : Colors.Gray;
                     Color To(string k) => target[k] is SolidColorBrush b ? b.Color : Colors.Gray;
-                    var glide = sharp == null ? null : new GooTransition.ButtonGlide(
-                        Now("Tile"), To("Tile"), Now("Line"), To("Line"), Now("Ink"), To("Ink"),
-                        Now("DotOff"), To("DotOff"), Now("Red"), To("Red"));
-                    // a picture of the window in its new colours, taken between two frames: switch,
-                    // capture, switch back (the screen only ever shows the old colours meanwhile)
+                    double ring = icon?.Ring ?? 0;
                     // prepared when the mouse came onto the button, if it's still fresh; else now
-                    var newLook = TakePrepared(animateFrom!, dark);
-                    if (newLook == null)
+                    var newLook = TakePrepared(animateFrom!, dark) ?? Picture(animateFrom!, dark);
+                    SwitchFace? face = null;
+                    if (icon != null && newLook != null)
                     {
-                        Recolour(target);
-                        newLook = CaptureLook(animateFrom!);
-                        Recolour(old);
+                        face = new SwitchFace(origin.Value, icon.ActualWidth, icon.ActualWidth, ring, dark,
+                            new SwitchFace.Look(To("Canvas"), To("Tile"), To("Line"), To("LineStrong"), To("Ink"), To("Red")));
+                        icon.Pose(IsDark); // the real one waits beneath, its ring shut
                     }
                     var finish = newLook == null ? null
-                        : GooTransition.Run(animateFrom!, origin.Value, sharp, newLook, Swap, glide, toLight: !dark);
+                        : GooTransition.Run(animateFrom!, origin.Value, newLook, Swap, () => { Spreading = false; _finishCurrent = null; }, face);
                     if (finish == null) Swap();
-                    else _finishCurrent = finish;
+                    else { _finishCurrent = finish; Spreading = true; }
                 }
                 catch (Exception ex)
                 {
@@ -260,11 +259,8 @@ public static class ThemeManager
             if (_palette == null || !Theme.Motion || _finishCurrent != null) return;
             if (window.Content is not FrameworkElement root || root.ActualWidth < 1) return;
             bool dark = !IsDark;
-            if (_prepared != null && _preparedDark == dark && Environment.TickCount64 - _preparedAt < 1500) return;
-            var now = IsDark ? DarkSource : LightSource;
-            Recolour(dark ? DarkSource : LightSource);
-            var look = CaptureLook(window);
-            Recolour(now);
+            if (_prepared != null && _preparedDark == dark && Environment.TickCount64 - _preparedAt < 1500 && root.RenderSize == _preparedSize) return;
+            var look = Picture(window, dark);
             if (look == null) return;
             _prepared = look;
             _preparedDark = dark;
@@ -274,12 +270,36 @@ public static class ThemeManager
         catch (Exception ex) { Diag.Log("theme prepare: " + ex.Message); }
     }
 
+    /// <summary>The prepared picture no longer shows what's on screen (another page), or isn't needed.</summary>
+    public static void Forget() => _prepared = null;
+
+    /// <summary>
+    /// A picture of the window in the other theme, taken between two frames: switch, capture,
+    /// switch back (the screen only ever shows the current colours meanwhile).
+    /// </summary>
+    static System.Windows.Media.Imaging.BitmapSource? Picture(Window window, bool dark)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            Recolour(dark ? DarkSource : LightSource);
+            Posing?.Invoke(dark);
+            return CaptureLook(window);
+        }
+        finally
+        {
+            Recolour(IsDark ? DarkSource : LightSource);
+            Posing?.Invoke(IsDark);
+            if (clock.ElapsedMilliseconds > 80) Diag.Log($"theme picture: {clock.ElapsedMilliseconds} ms");
+        }
+    }
+
     /// <summary>The prepared picture, if it's of this theme, this window size, and recent (else null).</summary>
     static System.Windows.Media.Imaging.BitmapSource? TakePrepared(Window window, bool dark)
     {
         var p = _prepared;
         _prepared = null;
-        if (p == null || _preparedDark != dark || Environment.TickCount64 - _preparedAt > 2500) return null;
+        if (p == null || _preparedDark != dark || Environment.TickCount64 - _preparedAt > 4000) return null;
         return window.Content is FrameworkElement root && root.RenderSize == _preparedSize ? p : null;
     }
 

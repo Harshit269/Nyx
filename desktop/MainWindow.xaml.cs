@@ -78,9 +78,21 @@ public partial class MainWindow : Window
         _client.Disconnected += () => Dispatcher.InvokeAsync(() => OnDisconnected());
 
         ThemeManager.Changed += SyncThemeControls;
-        ThemeManager.Switching += OnThemeSwitching;
+        ThemeManager.Posing += OnThemePosing;
         // the picture of the other theme is taken as the pointer arrives, so the click starts at once
-        ThemeBtn.MouseEnter += (_, _) => ThemeManager.Prepare(this);
+        // the picture of the other theme is kept fresh while the pointer is on the button
+        _themeReady.Tick += (_, _) =>
+        {
+            if (IsVisible && ThemeBtn.IsMouseOver) ThemeManager.Prepare(this);
+            else _themeReady.Stop();
+        };
+        ThemeBtn.MouseEnter += (_, _) =>
+        {
+            ThemeManager.Prepare(this);
+            if (!ThemeManager.Spreading) ThemeIcon.Hover(true);
+            _themeReady.Start();
+        };
+        ThemeBtn.MouseLeave += (_, _) => { _themeReady.Stop(); ThemeManager.Forget(); ThemeIcon.Hover(false); };
         SyncThemeControls();
 
         _lan.PhoneSeen += (id, ep, name) => Dispatcher.InvokeAsync(() => OnPhoneSeen(id, ep, name));
@@ -154,6 +166,7 @@ public partial class MainWindow : Window
 
     void NavList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        ThemeManager.Forget();
         if (_pages.Length == 0 || NavList.SelectedIndex < 0) return;        int page = NavList.SelectedIndex;
         for (int i = 0; i < _pages.Length; i++)
             _pages[i].Visibility = i == page ? Visibility.Visible : Visibility.Collapsed;
@@ -476,22 +489,32 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------ theme
 
-    // the sun/moon morphs the moment the switch starts, while the goo spreads
-    void OnThemeSwitching(bool dark) => ThemeIcon.IsMoon = dark;
+    readonly System.Windows.Threading.DispatcherTimer _themeReady = new() { Interval = TimeSpan.FromSeconds(1.7) };
+
+    double _ringBefore;
+
+    void OnThemePosing(bool dark)
+    {
+        bool back = dark == ThemeManager.IsDark;
+        if (!back) _ringBefore = ThemeIcon.Ring;
+        ThemeIcon.Pose(dark);
+        if (back) ThemeIcon.Ring = _ringBefore;
+    }
 
     void SyncThemeControls()
     {
-        ThemeIcon.IsMoon = ThemeManager.IsDark;
+        ThemeIcon.Pose(ThemeManager.IsDark); // it has changed already, on top of the spread
         _syncingMode = true;
         (ThemeManager.Mode switch { ThemeMode.Light => ModeLight, ThemeMode.Dark => ModeDark, _ => ModeAuto }).IsChecked = true;
         _syncingMode = false;
         MoveSegThumb();
     }
 
+    static double SegAt(ThemeMode m) => 76 * (m switch { ThemeMode.Light => 0, ThemeMode.Dark => 1, _ => 2 });
+
     void MoveSegThumb()
     {
-        int idx = ThemeManager.Mode switch { ThemeMode.Light => 0, ThemeMode.Dark => 1, _ => 2 };
-        double x = idx * 76;
+        double x = SegAt(ThemeManager.Mode);
         if (!Theme.Motion || !IsLoaded) { SegThumbX.BeginAnimation(TranslateTransform.XProperty, null); SegThumbX.X = x; return; }
         SegThumbX.BeginAnimation(TranslateTransform.XProperty,
             new DoubleAnimation(x, TimeSpan.FromMilliseconds(420)) { EasingFunction = new BackEase { Amplitude = 0.3, EasingMode = EasingMode.EaseOut } });
@@ -500,15 +523,20 @@ public partial class MainWindow : Window
     Point CentreOf(FrameworkElement el) =>
         el.TranslatePoint(new Point(el.ActualWidth / 2, el.ActualHeight / 2), (UIElement)Content);
 
-    void ThemeBtn_Click(object sender, RoutedEventArgs e) =>
-        ThemeManager.SetMode(ThemeManager.IsDark ? ThemeMode.Light : ThemeMode.Dark, this, CentreOf(ThemeBtn), ThemeBtn);
+    void ThemeBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (ThemeManager.Spreading) return; // one at a time, as on the website
+        ThemeManager.SetMode(ThemeManager.IsDark ? ThemeMode.Light : ThemeMode.Dark, this, CentreOf(ThemeBtn), ThemeIcon);
+    }
 
     void Mode_Checked(object sender, RoutedEventArgs e)
     {
         if (_syncingMode || sender is not RadioButton rb) return;
         var mode = rb == ModeLight ? ThemeMode.Light : rb == ModeDark ? ThemeMode.Dark : ThemeMode.Auto;
+        // the choice sits where it will be before the new look's picture is taken
+        SegThumbX.BeginAnimation(TranslateTransform.XProperty, null);
+        SegThumbX.X = SegAt(mode);
         ThemeManager.SetMode(mode, this, CentreOf(rb));
-        MoveSegThumb();
     }
 
     // ------------------------------------------------------------ live dots
@@ -928,7 +956,8 @@ public partial class MainWindow : Window
         _iphone.Dispose();
         _userDisconnected = true;
         ThemeManager.Changed -= SyncThemeControls;
-        ThemeManager.Switching -= OnThemeSwitching;
+        ThemeManager.Posing -= OnThemePosing;
+        _themeReady.Stop();
         _lan.Dispose();
         _client.Close();
         RemoteGone();
