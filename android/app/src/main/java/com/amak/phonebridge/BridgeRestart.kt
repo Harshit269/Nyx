@@ -21,6 +21,8 @@ class BridgeRestart : BroadcastReceiver() {
 
     override fun onReceive(c: Context, i: Intent) {
         if (i.action != Intent.ACTION_BOOT_COMPLETED && i.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        Updates.schedule(c)
+        if (i.action == Intent.ACTION_MY_PACKAGE_REPLACED) Updates.clearNotice(c)
         if (!wanted(c) || LinkService.instance != null) return
         try { c.startForegroundService(Intent(c, LinkService::class.java)) } catch (e: Exception) {}
     }

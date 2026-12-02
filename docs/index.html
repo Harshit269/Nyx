@@ -419,7 +419,7 @@
   <div class="hero">
     <canvas id="field" aria-hidden="true"></canvas>
     <div class="wrap">
-      <a class="kicker mono" href="#features"><span class="pulse"></span>New in 1.5 — Shared clipboard and links, both ways <span class="arr">→</span></a>
+      <a class="kicker mono" href="#features"><span class="pulse"></span>New in 1.5 — Music both ways, shared clipboard and links <span class="arr">→</span></a>
       <h1 id="headline" aria-label="Your phone, on your laptop">Your phone,<br>on your laptop</h1>
       <p class="lead fade-up" style="--d:.9s">Notifications, texts, calls, your phone's screen, camera and sound: your <b>Android phone</b>, right on your <b>Windows laptop</b>. Direct over your own Wi-Fi or a USB cable, encrypted. No account, no cloud.</p>
       <div class="ctas fade-up" style="--d:1.05s">
@@ -479,6 +479,7 @@
         <div class="card rise tilt" style="--d:.12s"><span class="mono tagline" style="color:var(--red-text)">Beta</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3c-1 .1-2.2.7-2.9 1.6-.6.7-1.1 1.8-1 2.9 1.1.1 2.2-.6 2.9-1.4.7-.9 1.1-2 1-3.1z M12 8c-1 0-2-.7-3.2-.7C6.6 7.3 4.5 9.2 4.5 12.6c0 3.6 2.5 8.4 4.6 8.4 1 0 1.6-.7 2.9-.7s1.8.7 2.9.7c2 0 3.6-3.4 4.3-5.3-2-.9-2.8-2.6-2.8-4.4 0-1.6.8-3 2-3.8-.9-1.3-2.3-2-3.7-2-1.4 0-2.5.8-3.2.8z"/></svg></div><h3>iPhone, too</h3><p>iPhone notifications on the laptop over Bluetooth, no iPhone app needed.</p></div>
         <div class="card wide rise tilt" style="--d:.04s"><span class="mono tagline">New</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7 M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div><h3>Open links on the other device</h3><p>Right-click any link in Chrome, Vivaldi, Edge or Brave and pick Open link on phone. On the phone, share a page to Nyx and it opens in the laptop's browser.</p></div>
         <div class="card wide rise tilt" style="--d:.08s"><span class="mono tagline">Glance</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h15a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z M22 11v2 M6 10v4 M10 10v4"/></svg></div><h3>Your phone at a glance</h3><p>Battery, charging, signal and your wallpaper on the laptop, plus a Today count of notifications. The laptop can also lock itself when you walk away with your phone.</p></div>
+        <div class="card rise tilt" style="grid-column: 1 / -1"><span class="mono tagline">Media</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg></div><h3>Music, both ways</h3><p>Control your phone's music from the laptop, and the laptop's from your phone, with covers, play/pause and skip.</p></div>
       </div>
     </div>
   </section>
@@ -574,6 +575,7 @@
         <details class="rise" style="--d:.2s"><summary><span class="mono">06</span>Do I need developer options on my phone?</summary><div class="ans"><div><p>No. Everything works without them. USB mirroring with scrcpy and "USB quality over Wi-Fi" need USB debugging, which Nyx explains when you choose them.</p></div></div></details>
         <details class="rise" style="--d:.24s"><summary><span class="mono">07</span>Why do phone copies need a setup step?</summary><div class="ans"><div><p>Since Android 10, apps can't read the clipboard in the background, so text you copy on the laptop reaches the phone by itself, but the other way needs one of two things. Tap Send clipboard (quick settings, or long-press the Nyx icon), or turn on Auto clipboard: a one-time setup with the USB cable (Nyx &gt; Settings &gt; Set up automatic clipboard) after which phone copies arrive by themselves. Auto clipboard lets Nyx read the phone's system log, where Android notes each copy; Nyx looks only for that note, and you can switch it off any time.</p></div></div></details>
         <details class="rise" style="--d:.28s"><summary><span class="mono">08</span>How do I open a link from my laptop on my phone?</summary><div class="ans"><div><p>Add Nyx's small browser extension once: in Nyx, Settings &gt; Add Open on phone to your browser. A folder opens; in Chrome go to chrome://extensions (Vivaldi: vivaldi://extensions), switch on Developer mode, click Load unpacked and pick that folder. Then right-click any link and pick Open link on phone. With the phone unlocked the page opens right away; when it's locked, a notification appears and a tap opens it. The extension talks only to Nyx on your laptop, never to the internet, and only web links are sent.</p></div></div></details>
+        <details class="rise" style="--d:.36s"><summary><span class="mono">09</span>How do I get new versions?</summary><div class="ans"><div><p>From 1.5 on, Nyx tells you. Both apps ask GitHub about once a day whether there's a newer version, and show a notification and a notice in the app. Press Update: the laptop swaps itself for the new version and restarts, and on the phone Android asks you to confirm. Every download is checked before it's used, and your pairing and settings stay. The check sends nothing about you or your devices, and you can switch it off. On an older version, download both apps here once.</p></div></div></details>
       </div>
     </div>
   </section>
@@ -619,14 +621,13 @@
         </div>
         <div>
           <ol class="steps" style="margin-top:0">
-            <li><span>Download the Windows zip (<b>scrcpy-win64</b>) and unzip it anywhere.</span></li>
-            <li><span>In Nyx, open <b>Mirror</b> and press <b>Browse</b> to point at scrcpy.exe (Nyx finds it by itself if you installed it with winget).</span></li>
+            <li><span>In Nyx on the laptop, open <b>Mirror</b> and press <b>Download scrcpy</b>. Nyx gets the official release, checks it and sets it up.</span></li>
             <li><span>On the phone, turn on <b>USB debugging</b> in Developer options.</span></li>
           </ol>
           <a class="btn magnetic" href="https://github.com/Genymobile/scrcpy/releases/latest" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 19h16"/></svg>
-            Get scrcpy <small>GitHub</small></a>
-          <p class="req">Or in a terminal: <code>winget install Genymobile.scrcpy</code></p>
+            About scrcpy <small>GitHub</small></a>
+          <p class="req">Already have scrcpy? Nyx finds it by itself, or use <b>Browse</b>.</p>
         </div>
       </div>
     </div>

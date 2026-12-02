@@ -40,6 +40,7 @@ public static class Mirror
                 }
         }
         catch { }
+        if (ScrcpyDownload.Installed is { } own) return own; // the copy the Mirror page's Download button got
         foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"C:\scrcpy" })
         {
             var p = Path.Combine(root, "scrcpy", "scrcpy.exe");

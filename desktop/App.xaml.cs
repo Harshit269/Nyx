@@ -15,6 +15,9 @@ public partial class App : Application
     static RegisteredWaitHandle? _showWait;
     const string SingleName = @"Local\Nyx.SingleInstance";
     const string ShowName = @"Local\Nyx.ShowWindow";
+    const string QuitName = @"Local\Nyx.Quit";
+    static EventWaitHandle? _quitSignal;
+    static RegisteredWaitHandle? _quitWait;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -26,6 +29,8 @@ public partial class App : Application
             return;
         }
 
+        await Updates.AfterUpdateAsync(e.Args); // the version this one replaces is still closing
+
         // started from Windows' Share window: pick up what was shared first
         var shared = await ShareIn.ReadAsync();
         // "Nyx.exe --send-link https://...": open a page on the phone (the browser extension uses it)
@@ -36,6 +41,14 @@ public partial class App : Application
         if (shared != null) files.AddRange(FilesIn(shared.Files.ToArray()).Where(f => !files.Contains(f)));
 
         _single = new Mutex(true, SingleName, out bool first);
+        // a newer download opened over an older Nyx in the tray: the newer one takes over
+        if (!first && await Updates.CloseOlderAsync(() => { try { EventWaitHandle.OpenExisting(QuitName).Set(); } catch { } }))
+            for (int i = 0; i < 40 && !first; i++)
+            {
+                _single.Dispose();
+                _single = new Mutex(true, SingleName, out first);
+                if (!first) await Task.Delay(100);
+            }
         if (!first)
         {
             // already running: hand over anything to send, and bring that window forward
@@ -53,6 +66,10 @@ public partial class App : Application
         _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowName);
         // keep the registration alive: if it were garbage-collected, the signal would go unheard
         _showWait = ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Dispatcher.BeginInvoke(BringToFront), null, -1, false);
+
+        _quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, QuitName);
+        _quitWait = ThreadPool.RegisterWaitForSingleObject(_quitSignal, (_, _) => Dispatcher.BeginInvoke(() => (MainWindow as MainWindow)?.QuitFromTray()), null, -1, false);
+        AppPrefs.FixStartPath();
 
         // anything that would otherwise kill the app silently is written down first
         AppDomain.CurrentDomain.UnhandledException += (_, a) => Log("unhandled", a.ExceptionObject as Exception);

@@ -138,6 +138,7 @@ class LinkService : Service() {
 
         running = true
         ClipShare.listen(this)
+        MediaWatch.start(this)
         ClipAuto.start(this, inFront = false)
         Pairing.phoneId(this)
         thread(name = "bridge-accept") { acceptLoop() }
@@ -156,6 +157,8 @@ class LinkService : Service() {
     override fun onDestroy() {
         running = false
         ClipShare.stopListening(this)
+        MediaWatch.stop()
+        LaptopMedia.clear(this)
         ClipAuto.stop()
         try { unregisterReceiver(receiver) } catch (e: Exception) {}
         try { btServer?.close() } catch (e: Exception) {}
@@ -527,6 +530,7 @@ class LinkService : Service() {
             if (link === l) {
                 link = null
                 linkKind = ""
+                LaptopMedia.clear(this) // its controls would have nothing to control
                 status = "waiting for laptop"
                 if (linkLaptop.isNotEmpty())
                     Pairing.update(this, linkLaptop, JSONObject().put("last_seen", System.currentTimeMillis()))
@@ -701,6 +705,10 @@ class LinkService : Service() {
             "clip_on" -> ClipShare.laptopWants = c.optBoolean("on", true)
             // a web link shared on the laptop opens here
             "open_url" -> OpenLink.fromLaptop(this, c.optString("url"))
+            // music: what's playing, and play/pause/skip from the laptop
+            "media_cmd" -> MediaWatch.command(c.optString("cmd"))
+            "pc_media" -> LaptopMedia.update(this, c) // what plays on the laptop, for the card and Android's media controls
+            "get_media" -> MediaWatch.resend()
             "get_status" -> { sendStatus(force = true); sendWallpaper() }
             "file_start", "file_part", "file_end", "file_cancel" -> FileShare.onMessage(this, c)?.let { send(it) }
             "file_done" -> {

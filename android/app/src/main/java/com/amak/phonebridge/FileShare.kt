@@ -72,7 +72,7 @@ object FileShare {
      * Streams one file to the laptop. Blocks (run it on its own thread). [send] must write
      * synchronously so a big file never piles up in memory.
      */
-    fun send(c: Context, f: Outgoing, laptopName: String, send: (JSONObject) -> Boolean): String? {
+    fun send(c: Context, f: Outgoing, laptopName: String, quiet: Boolean = false, send: (JSONObject) -> Boolean): String? {
         val id = java.util.UUID.randomUUID().toString().take(12)
         val nm = c.getSystemService(NotificationManager::class.java)
         val notifId = id.hashCode()
@@ -96,7 +96,7 @@ object FileShare {
                     sent += n
                     if (sent > MAX_SIZE) { send(JSONObject().put("t", "file_cancel").put("id", id)); return "That file is bigger than 4 GB." }
                     val now = System.currentTimeMillis()
-                    if (now - lastShown > 400) { lastShown = now; progress(c, nm, notifId, f.name, laptopName, sent, f.size) }
+                    if (!quiet && now - lastShown > 400) { lastShown = now; progress(c, nm, notifId, f.name, laptopName, sent, f.size) }
                 }
             }
             send(JSONObject().put("t", "file_end").put("id", id).put("size", sent).put("sha256", hex(sha.digest())))

@@ -36,7 +36,7 @@ class NotifListener : NotificationListenerService() {
         // what's already in the shade counts too (after an update or a restart, nothing's lost)
         try { activeNotifications?.forEach { count(it) } } catch (e: Exception) {}
         // a laptop already linked gets what's in the shade right away
-        LinkService.instance?.let { svc -> sendActive(svc) }
+        LinkService.instance?.let { svc -> sendActive(svc); MediaWatch.start(svc) } // media sessions need this access too
     }
 
     override fun onListenerDisconnected() {

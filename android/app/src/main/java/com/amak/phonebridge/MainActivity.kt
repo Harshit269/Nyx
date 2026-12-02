@@ -117,14 +117,17 @@ class MainActivity : Activity() {
         root.setPadding(dp(16), dp(20), dp(16), dp(32))
 
         root.addView(header(), margins(bottom = 18))
+        root.addView(update(), margins(bottom = 10))
         root.addView(hero())
         root.addView(approval(), margins(top = 10))
         root.addView(setup(), margins(top = 10))
         root.addView(requests(), margins(top = 10))
         root.addView(controls(), margins(top = 10))
+        root.addView(laptopMusic(), margins(top = 10))
         root.addView(uses(), margins(top = 10))
         root.addView(picture(), margins(top = 10))
         root.addView(log(), margins(top = 10))
+        root.addView(updateSettings(), margins(top = 10))
         root.addView(text("Nyx " + versionName() + "  ·  No account, no cloud. Everything stays between your phone and laptop.", 12f, P.text2).also {
             it.gravity = Gravity.CENTER
         }, margins(top = 20))
@@ -212,6 +215,13 @@ class MainActivity : Activity() {
         else if (BridgeRestart.wanted(this)) toggleBridge()
         handler.post(tick)
         LinkService.onLaptopEvent = { onLaptopEvent(it) }
+        Updates.onChange = { renderUpdate() }
+        Updates.schedule(this)
+        Updates.checkIfDue(this)
+        renderUpdate()
+        resumeUpdate()
+        LaptopMedia.onChange = { renderLaptopMusic() }
+        renderLaptopMusic()
         renderLaptop()
         renderApproval()
         loadThumb()
@@ -235,9 +245,182 @@ class MainActivity : Activity() {
         super.onPause()
         handler.removeCallbacks(tick)
         LinkService.onLaptopEvent = null
+        LaptopMedia.onChange = null
+        Updates.onChange = null
     }
 
     // ---------------------------------------------------------------- sections
+
+    private lateinit var updateTile: LinearLayout
+    private lateinit var updateTitle: TextView
+    private lateinit var updateText: TextView
+    private lateinit var updateGo: TextView
+    private lateinit var updateState: TextView
+    private lateinit var updateAuto: TextView
+    private var updateAfterAllow = false
+
+    /** "Nyx 1.6.0 is available": on top until it's installed. */
+    private fun update(): View {
+        val t = tile()
+        updateTile = t
+        t.addView(caption("Update", P.red))
+        updateTitle = text("", 17f, P.ink, bold = true)
+        t.addView(updateTitle, margins(top = 8))
+        updateText = text("", 13f, P.text2)
+        t.addView(updateText, margins(top = 6))
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        val news = button("What's new", primary = false)
+        news.setOnClickListener {
+            Updates.available(this)?.let {
+                try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(it.page))) } catch (e: Exception) { toast("No browser to open it with.") }
+            }
+        }
+        updateGo = button("Update", primary = true)
+        updateGo.setOnClickListener { startUpdate() }
+        row.addView(news, LinearLayout.LayoutParams(0, dp(48), 1f).also { it.marginEnd = dp(8) })
+        row.addView(updateGo, LinearLayout.LayoutParams(0, dp(48), 1f))
+        t.addView(row, margins(top = 14))
+        t.visibility = View.GONE
+        return t
+    }
+
+    private fun updateSettings(): View {
+        val t = tile()
+        t.addView(caption("Updates"))
+        updateState = text("", 13f, P.text2)
+        t.addView(updateState, margins(top = 8))
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        updateAuto = button("", primary = false, small = true)
+        updateAuto.setOnClickListener { Updates.setAuto(this, !Updates.auto(this)); renderUpdate() }
+        val now = button("Check now", primary = false, small = true)
+        now.setOnClickListener { Updates.check(this, byHand = true) }
+        row.addView(updateAuto, LinearLayout.LayoutParams(0, dp(40), 1f).also { it.marginEnd = dp(8) })
+        row.addView(now, LinearLayout.LayoutParams(0, dp(40), 1f))
+        t.addView(row, margins(top = 12))
+        return t
+    }
+
+    private fun renderUpdate() {
+        if (!::updateTile.isInitialized) return
+        val r = Updates.available(this)
+        updateTile.visibility = if (r == null) View.GONE else View.VISIBLE
+        if (r != null) {
+            updateTitle.text = "Nyx ${r.version} is available"
+            updateText.text = Updates.status.ifEmpty { "You have ${versionName()}. Your pairing and settings stay as they are." }
+            updateGo.isEnabled = !Updates.busy
+            updateGo.alpha = if (Updates.busy) 0.4f else 1f
+        }
+        updateAuto.text = if (Updates.auto(this)) "Daily check: on" else "Daily check: off"
+        val at = Updates.lastChecked(this)
+        updateState.text = when {
+            r != null -> "Nyx ${r.version} is available. You have ${versionName()}."
+            Updates.status.isNotEmpty() -> Updates.status
+            at > 0 -> "Nyx ${versionName()} is up to date. Last checked " +
+                java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(at)) + "."
+            else -> "You have Nyx ${versionName()}. The check asks GitHub for the newest version and nothing else."
+        }
+    }
+
+    private fun startUpdate() {
+        val r = Updates.available(this) ?: return
+        if (!packageManager.canRequestPackageInstalls()) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Let Nyx install its update")
+                .setMessage("Android asks once: on the next screen, allow Nyx to install apps. Nyx uses it only to update itself, and Android still asks you each time.")
+                .setPositiveButton("Open settings") { _, _ ->
+                    updateAfterAllow = true
+                    try {
+                        startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.fromParts("package", packageName, null)))
+                    } catch (e: Exception) { updateAfterAllow = false; toast("Open Android's settings and allow Nyx to install unknown apps.") }
+                }
+                .setNegativeButton("Not now", null)
+                .show()
+            return
+        }
+        Updates.clearNotice(this)
+        Updates.install(this, r)
+    }
+
+    /** Back from Android's "install unknown apps" switch: carry on. */
+    private fun resumeUpdate() {
+        if (!updateAfterAllow) return
+        updateAfterAllow = false
+        if (packageManager.canRequestPackageInstalls()) startUpdate()
+    }
+
+    private lateinit var musicTile: LinearLayout
+    private lateinit var musicArt: ImageView
+    private lateinit var musicTitle: TextView
+    private lateinit var musicArtist: TextView
+    private lateinit var musicPrev: ImageView
+    private lateinit var musicPlay: ImageView
+    private lateinit var musicNext: ImageView
+
+    /** What's playing on the laptop, with play/pause and skip. Only shown while something is. */
+    private fun laptopMusic(): View {
+        val t = tile()
+        musicTile = t
+        t.addView(caption("Playing on your laptop"))
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        musicArt = ImageView(this)
+        musicArt.scaleType = ImageView.ScaleType.CENTER_CROP
+        musicArt.background = rounded(P.tile2, 0, 14)
+        musicArt.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, dpf(14f))
+        }
+        musicArt.clipToOutline = true
+        row.addView(musicArt, LinearLayout.LayoutParams(dp(60), dp(60)))
+        val texts = LinearLayout(this)
+        texts.orientation = LinearLayout.VERTICAL
+        musicTitle = text("", 16f, P.ink, bold = true).also { it.maxLines = 1; it.ellipsize = android.text.TextUtils.TruncateAt.END }
+        musicArtist = text("", 13f, P.text2).also { it.maxLines = 1; it.ellipsize = android.text.TextUtils.TruncateAt.END }
+        texts.addView(musicTitle)
+        texts.addView(musicArtist, margins(top = 2))
+        row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).also { it.marginStart = dp(14) })
+        t.addView(row, margins(top = 12))
+
+        val btns = LinearLayout(this)
+        btns.orientation = LinearLayout.HORIZONTAL
+        musicPrev = mediaButton(android.R.drawable.ic_media_previous, primary = false, "Previous") { LaptopMedia.command("prev") }
+        musicPlay = mediaButton(android.R.drawable.ic_media_play, primary = true, "Play or pause") { LaptopMedia.command("play_pause") }
+        musicNext = mediaButton(android.R.drawable.ic_media_next, primary = false, "Next") { LaptopMedia.command("next") }
+        for ((i, b) in listOf(musicPrev, musicPlay, musicNext).withIndex())
+            btns.addView(b, LinearLayout.LayoutParams(0, dp(48), 1f).also { if (i > 0) it.marginStart = dp(8) })
+        t.addView(btns, margins(top = 14))
+        t.visibility = View.GONE
+        return t
+    }
+
+    private fun mediaButton(icon: Int, primary: Boolean, label: String, onClick: () -> Unit): ImageView {
+        val b = ImageView(this)
+        b.setImageResource(icon)
+        b.scaleType = ImageView.ScaleType.CENTER
+        b.imageTintList = ColorStateList.valueOf(if (primary) P.onInk else P.ink)
+        b.background = RippleDrawable(ColorStateList.valueOf(P.line), rounded(if (primary) P.ink else P.tile2, 0, 24), null)
+        b.contentDescription = label
+        b.isClickable = true
+        b.setOnClickListener { onClick() }
+        pressable(b)
+        return b
+    }
+
+    private fun renderLaptopMusic() {
+        if (!::musicTile.isInitialized) return
+        val s = LaptopMedia.state
+        musicTile.visibility = if (s == null) View.GONE else View.VISIBLE
+        if (s == null) return
+        musicTitle.text = s.title
+        musicArtist.text = listOf(s.artist, s.app).filter { it.isNotEmpty() }.joinToString(" · ")
+        if (s.art != null) musicArt.setImageBitmap(s.art) else { musicArt.setImageResource(R.drawable.ic_speaker); musicArt.scaleType = ImageView.ScaleType.CENTER }
+        if (s.art != null) musicArt.scaleType = ImageView.ScaleType.CENTER_CROP
+        musicPlay.setImageResource(if (s.playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+        musicPrev.alpha = if (s.canPrev) 1f else 0.35f; musicPrev.isEnabled = s.canPrev
+        musicNext.alpha = if (s.canNext) 1f else 0.35f; musicNext.isEnabled = s.canNext
+    }
 
     private fun header(): View {
         val row = LinearLayout(this)

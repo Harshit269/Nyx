@@ -20,6 +20,7 @@ own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.5.0**.
 | **Shared clipboard** both ways | Share a web link to Nyx and it **opens in the laptop's browser** |
 | **Right-click any link: Open link on phone** (Chrome, Vivaldi, Edge, Brave extension), or Share > Nyx | |
 | **Lock when you walk away** with your phone (optional) | |
+| **Now playing**: the phone's music, play/pause and skip, also in Windows' media controls and media keys | **Playing on your laptop**: the laptop's music, with play/pause and skip, also in Android's media controls |
 | Pick **Wi-Fi or the USB cable** from the link pill (green dot when linked) | |
 | Starts with Windows, lives in the tray (double-click to open) | |
 | iPhone notifications too (beta, no iPhone app needed) | |
@@ -116,7 +117,25 @@ One free extra adds more, only if you want it:
 
 | Extra | What it's for | Where | Get it |
 |---|---|---|---|
-| **scrcpy** | Mirror over USB, "USB quality over Wi-Fi", and the one-time "Keep payment apps working" fix | Laptop | [GitHub releases](https://github.com/Genymobile/scrcpy/releases/latest) or `winget install Genymobile.scrcpy` |
+| **scrcpy** | Mirror over USB, "USB quality over Wi-Fi", and the one-time "Keep payment apps working" fix | Laptop | **Download scrcpy** on Nyx's Mirror page (or `winget install Genymobile.scrcpy`) |
+
+## Updates
+
+About once a day both apps ask GitHub for the newest Nyx release. When there is one you get a
+notification, and a notice in the app until you update.
+
+- **Laptop:** press **Update**. Nyx downloads the new exe, checks its size and SHA-256 against
+  GitHub's list, puts it in place of the one you're running and restarts. No old copy is left. (A
+  copy built with `register-package.ps1` can't replace itself: the button opens the release page.)
+- **Phone:** press **Update**. Nyx downloads the new app, checks its size, SHA-256 and signing key,
+  and Android asks you to confirm. The first time, Android asks to let Nyx install apps.
+
+Pairing and settings stay. The check sends nothing about you or your devices, though GitHub sees
+your internet address, as any website does. Switch it off in Settings > Check for updates once a
+day (laptop) or Daily check (phone).
+
+Opening a newer exe you downloaded yourself closes an older Nyx that's still in the tray, and Start
+with Windows follows the exe you last opened.
 
 ## Sending files
 
@@ -148,6 +167,20 @@ never opens it by itself.
 
 Only plain `http`/`https` addresses are opened on either side, never files, apps or other
 kinds of link.
+
+## Now playing
+
+What's playing on the phone (Spotify, YouTube, podcasts...) shows on Overview with its cover,
+and play/pause, previous and next control it. It also appears in Windows' own media controls
+(the volume pop-up), so the laptop's media keys work on the phone too; switch that off in
+Settings > Phone music in Windows' media controls. Nothing to allow: Android shares this with
+apps that have notification access, which Nyx already has.
+
+It works the other way too: whatever plays on the laptop (Spotify, a YouTube tab in any browser,
+anything that shows in Windows' media pop-up) shows on the phone, in a **Playing on your laptop**
+card in Nyx and in Android's own media controls (notification shade and lock screen), with
+play/pause and skip. Nothing plays on the phone; it's only the remote. Switch it off in the
+laptop's Settings > Show this laptop's music on your phone.
 
 ## Lock when you walk away
 
@@ -217,7 +250,9 @@ connection requests from a paired phone at all.
 ## Screen mirroring
 
 The Mirror page uses [scrcpy](https://github.com/Genymobile/scrcpy). If it isn't
-installed, **Install scrcpy** sets it up with winget. Then:
+installed, **Download scrcpy** gets the official Windows release from GitHub (11 MB), checks its
+size and SHA-256 and unpacks it to `%LOCALAPPDATA%\Nyx\scrcpy`. No admin rights, and nothing is
+downloaded unless you press it. A scrcpy you already have is used instead. Then:
 
 - **USB:** turn on USB debugging on the phone, plug in, press Mirror over USB.
 - **Wi-Fi, no cable (Android 11+):** turn on Developer options > Wireless debugging. The
@@ -370,6 +405,11 @@ builds both and attaches them. The *CI* workflow runs all tests on every push.
 
 Never commit the keystore or its passwords. Keep a backup: without it you can't ship
 updates that install over the old app.
+
+**Update notices.** People are told once a published release (not a draft or pre-release) has a tag
+like `v1.6.0` and both files attached. Raise `<Version>` in `desktop/PhoneBridge.csproj` and
+`versionName` **and** `versionCode` in `android/app/build.gradle.kts` first: an app that doesn't know
+it's the new version would keep offering it.
 
 **Website.** `docs/` is a one-page site for GitHub Pages: Settings > Pages > Deploy from a
 branch > `main`, folder `/docs`. Its download buttons always point at the latest release.

@@ -39,6 +39,9 @@ object OpenLink {
         }
     }
 
+    /** Opens a screen straight away when Android lets Nyx (see above); false = use a notification. Main thread. */
+    fun launch(ctx: Context, i: Intent): Boolean = canOpenNow(ctx) && openNow(ctx, i)
+
     private fun canOpenNow(ctx: Context): Boolean {
         val pm = ctx.getSystemService(PowerManager::class.java)
         val kg = ctx.getSystemService(KeyguardManager::class.java)

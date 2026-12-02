@@ -98,6 +98,22 @@ public static class AppPrefs
         }
     }
 
+    /// <summary>
+    /// "Start with Windows" follows the exe: after a new download is opened from somewhere else,
+    /// Windows would otherwise keep starting the old file, or nothing once it's deleted.
+    /// </summary>
+    public static void FixStartPath()
+    {
+        if (!Updates.IsReleaseExe) return;
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(RunKey, true);
+            var want = "\"" + Environment.ProcessPath + "\" --minimized";
+            if (k?.GetValue("Nyx") is string now && now != want) k.SetValue("Nyx", want);
+        }
+        catch { }
+    }
+
     /// <summary>True when Windows started Nyx at sign-in: open to the tray, not on screen.</summary>
     public static bool StartedAtSignIn
     {

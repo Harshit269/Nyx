@@ -1,0 +1,206 @@
+using System.IO;
+using System.Text.Json.Nodes;
+using System.Windows.Media.Imaging;
+using Windows.Media.Control;
+
+namespace PhoneBridge;
+
+/// <summary>
+/// What's playing on this laptop (Spotify, a YouTube tab, any app in Windows' media pop-up),
+/// for the phone's "Playing on your laptop" card and Android's media controls, and
+/// play/pause and skip from the phone. Nyx's own entry (the phone's music, shown here) is
+/// skipped, so the two never echo each other.
+/// </summary>
+public sealed class LaptopMedia : IDisposable
+{
+    GlobalSystemMediaTransportControlsSessionManager? _mgr;
+    GlobalSystemMediaTransportControlsSession? _session;
+    string _lastSent = "", _artFor = "";
+    readonly SemaphoreSlim _gate = new(1, 1);
+    CancellationTokenSource? _debounce;
+
+    /// <summary>A message for the phone (raised on a background thread).</summary>
+    public event Action<JsonObject>? Changed;
+
+    public bool Enabled { get; private set; }
+
+    public async Task StartAsync()
+    {
+        Enabled = true;
+        if (_mgr != null) { await SendAsync(force: true); return; }
+        try
+        {
+            _mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            _mgr.CurrentSessionChanged += (_, _) => Later();
+            _mgr.SessionsChanged += (_, _) => Later();
+            Pick();
+            await SendAsync(force: true);
+        }
+        catch (Exception ex) { Diag.Log("laptop media: " + ex.Message); }
+    }
+
+    public void Stop()
+    {
+        Enabled = false;
+        Changed?.Invoke(new JsonObject { ["t"] = "pc_media", ["none"] = true });
+        _lastSent = "";
+    }
+
+    /// <summary>The phone just linked: tell it again.</summary>
+    public void Resend() { _lastSent = ""; _artFor = ""; Later(); }
+
+    static bool IsNyx(GlobalSystemMediaTransportControlsSession s) =>
+        s.SourceAppUserModelId.Contains("Nyx", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Windows' current session, unless it's Nyx's own; then any other one, playing first.</summary>
+    void Pick()
+    {
+        if (_mgr == null) return;
+        GlobalSystemMediaTransportControlsSession? next = _mgr.GetCurrentSession();
+        if (next == null || IsNyx(next))
+        {
+            var others = _mgr.GetSessions().Where(s => !IsNyx(s)).ToList();
+            next = others.FirstOrDefault(s => s.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                   ?? others.FirstOrDefault();
+        }
+        if (next != null && _session != null && next.SourceAppUserModelId == _session.SourceAppUserModelId) return; // same app
+        if (_session != null)
+        {
+            _session.MediaPropertiesChanged -= OnProps;
+            _session.PlaybackInfoChanged -= OnPlayback;
+        }
+        _session = next;
+        if (_session != null)
+        {
+            _session.MediaPropertiesChanged += OnProps;
+            _session.PlaybackInfoChanged += OnPlayback;
+        }
+    }
+
+    void OnProps(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs e) => Later();
+    void OnPlayback(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs e) => Later();
+
+    // a skip changes several things at once: send them together
+    void Later()
+    {
+        _debounce?.Cancel();
+        var cts = _debounce = new CancellationTokenSource();
+        _ = Task.Delay(250, cts.Token).ContinueWith(t => { if (!t.IsCanceled) { Pick(); _ = SendAsync(force: false); } }, TaskScheduler.Default);
+    }
+
+    async Task SendAsync(bool force)
+    {
+        if (!Enabled) return;
+        await _gate.WaitAsync();
+        try
+        {
+            var o = new JsonObject { ["t"] = "pc_media" };
+            var s = _session;
+            GlobalSystemMediaTransportControlsSessionMediaProperties? p = null;
+            try { if (s != null) p = await s.TryGetMediaPropertiesAsync(); } catch { p = null; }
+            if (s == null || p == null || string.IsNullOrWhiteSpace(p.Title))
+            {
+                o["none"] = true;
+            }
+            else
+            {
+                var info = s.GetPlaybackInfo();
+                var c = info?.Controls;
+                o["title"] = Cut(p.Title);
+                o["artist"] = Cut(string.IsNullOrWhiteSpace(p.Artist) ? p.AlbumArtist : p.Artist);
+                o["album"] = Cut(p.AlbumTitle);
+                o["app"] = AppName(s.SourceAppUserModelId);
+                o["playing"] = info?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                o["canNext"] = c?.IsNextEnabled == true;
+                o["canPrev"] = c?.IsPreviousEnabled == true;
+            }
+            string key = o.ToJsonString();
+            string artKey = o["none"] == null ? (o["app"] + "|" + o["title"] + "|" + o["artist"]) : "";
+            if (!force && key == _lastSent && artKey == _artFor) return;
+            if (artKey.Length > 0 && artKey != _artFor && p?.Thumbnail != null)
+            {
+                var art = await ArtAsync(p.Thumbnail);
+                if (art != null) o["art"] = art;
+            }
+            _lastSent = key;
+            _artFor = artKey;
+            Changed?.Invoke(o);
+        }
+        catch (Exception ex) { Diag.Log("laptop media: " + ex.Message); }
+        finally { _gate.Release(); }
+    }
+
+    static string Cut(string? s) => string.IsNullOrEmpty(s) ? "" : s.Length > 200 ? s[..200] : s;
+
+    /// <summary>"Spotify", "Chrome"... from Windows' app id ("Spotify.exe", "...!App").</summary>
+    internal static string AppName(string aumid)
+    {
+        if (string.IsNullOrEmpty(aumid)) return "";
+        var s = aumid;
+        int bang = s.LastIndexOf('!');
+        if (bang > 0) s = s[..bang];
+        s = Path.GetFileNameWithoutExtension(s.Split('\\', '/').Last());
+        int us = s.IndexOf('_');
+        if (us > 0) s = s[..us];               // Microsoft.ZuneMusic_8wekyb3d8bbwe -> Microsoft.ZuneMusic
+        if (s.Contains('.')) s = s.Split('.').Last(); // SpotifyAB.SpotifyMusic -> SpotifyMusic
+        return s.ToLowerInvariant() switch
+        {
+            "chrome" => "Chrome", "msedge" => "Edge", "firefox" => "Firefox", "vivaldi" => "Vivaldi", "brave" => "Brave",
+            "spotify" or "spotifymusic" => "Spotify", "zunemusic" => "Media Player", "vlc" => "VLC",
+            _ => s.Length > 0 ? char.ToUpperInvariant(s[0]) + s[1..] : s,
+        };
+    }
+
+    /// <summary>The cover, as a small JPEG for the phone.</summary>
+    static async Task<string?> ArtAsync(Windows.Storage.Streams.IRandomAccessStreamReference thumb)
+    {
+        try
+        {
+            using var ws = await thumb.OpenReadAsync();
+            using var src = ws.AsStreamForRead();
+            var ms = new MemoryStream();
+            await src.CopyToAsync(ms);
+            if (ms.Length == 0 || ms.Length > 8_000_000) return null;
+            ms.Position = 0;
+            var frame = BitmapDecoder.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+            double scale = Math.Min(1, 240.0 / Math.Max(frame.PixelWidth, frame.PixelHeight));
+            BitmapSource small = scale < 1 ? new TransformedBitmap(frame, new System.Windows.Media.ScaleTransform(scale, scale)) : frame;
+            var enc = new JpegBitmapEncoder { QualityLevel = 82 };
+            enc.Frames.Add(BitmapFrame.Create(small));
+            var outMs = new MemoryStream();
+            enc.Save(outMs);
+            return Convert.ToBase64String(outMs.ToArray());
+        }
+        catch { return null; }
+    }
+
+    /// <summary>play_pause, next or prev from the phone.</summary>
+    public async Task CommandAsync(string cmd)
+    {
+        var s = _session;
+        if (s == null) return;
+        try
+        {
+            switch (cmd)
+            {
+                case "play_pause": await s.TryTogglePlayPauseAsync(); break;
+                case "play": await s.TryPlayAsync(); break;
+                case "pause": await s.TryPauseAsync(); break;
+                case "next": await s.TrySkipNextAsync(); break;
+                case "prev": await s.TrySkipPreviousAsync(); break;
+            }
+        }
+        catch (Exception ex) { Diag.Log("laptop media: " + ex.Message); }
+    }
+
+    public void Dispose()
+    {
+        if (_session != null)
+        {
+            _session.MediaPropertiesChanged -= OnProps;
+            _session.PlaybackInfoChanged -= OnPlayback;
+        }
+        _session = null;
+        _mgr = null;
+    }
+}

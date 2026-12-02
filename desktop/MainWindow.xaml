@@ -55,6 +55,7 @@
         <Grid Grid.Column="1">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
@@ -99,15 +100,32 @@
 
                     <!-- the theme toggle: a dot-matrix sun that redraws itself into a moon -->
                     <Button x:Name="ThemeBtn" Style="{StaticResource Btn}" Background="{DynamicResource Tile}" Width="40" Height="40"
-                            Tag="20" Padding="0" Margin="0"
+                            Tag="20" Padding="0" Margin="8,0,0,0"
                             Click="ThemeBtn_Click" ToolTip="Switch light or dark" AutomationProperties.Name="Switch light or dark">
                         <local:DotIcon x:Name="ThemeIcon" Width="18" Height="18"/>
                     </Button>
                 </StackPanel>
             </DockPanel>
 
+            <!-- a newer Nyx is out: on every page until it's updated or put off -->
+            <Border x:Name="UpdateNotice" Grid.Row="1" Margin="28,0,28,12" Padding="20,12,12,12" CornerRadius="20" Visibility="Collapsed"
+                    Background="{DynamicResource Tile}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                        <Button Style="{StaticResource BtnQuiet}" Content="What's new" Click="UpdateNews_Click"/>
+                        <Button x:Name="UpdateLaterBtn" Style="{StaticResource BtnQuiet}" Content="Later" Click="UpdateLater_Click"/>
+                        <Button x:Name="UpdateBtn" Style="{StaticResource BtnInk}" Content="Update" Margin="8,0,0,0" Click="Update_Click"/>
+                    </StackPanel>
+                    <Ellipse Width="9" Height="9" Fill="{DynamicResource Red}" VerticalAlignment="Center" Margin="0,0,16,0"/>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="UpdateTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="UpdateSub" Style="{StaticResource Sub}" Margin="0,1,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
             <!-- pages: one is visible at a time, and each slides up into place when opened -->
-            <Grid x:Name="Pages" Grid.Row="1" Margin="22,0,22,22">
+            <Grid x:Name="Pages" Grid.Row="2" Margin="22,0,22,22">
 
                 <!-- ============================== overview ============================== -->
                 <ScrollViewer x:Name="PageOverview" VerticalScrollBarVisibility="Auto">
@@ -118,6 +136,7 @@
                             <ColumnDefinition Width="1*"/>
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
@@ -250,56 +269,43 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- today: one big number and a dot chart of the last twelve hours -->
-                        <Border Grid.Row="0" Grid.Column="1" Style="{StaticResource TileBox}" Margin="6">
+                        <!-- what's playing on the phone, with play/pause and skip -->
+                        <Border Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource TileBox}" Margin="6">
                             <DockPanel>
-                                <TextBlock x:Name="TodayCap" DockPanel.Dock="Top" Text="Today" Style="{StaticResource Cap}"/>
-                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,16,0,0">
-                                    <local:DotText x:Name="TodayCount" Text="0" Dot="7" ShowOff="False"/>
-                                    <TextBlock x:Name="TodayUnit" Text="notifications" Style="{StaticResource Sub}" VerticalAlignment="Bottom" Margin="12,0,0,2"/>
-                                </StackPanel>
-                                <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
-                                    <TextBlock DockPanel.Dock="Right" Text="now" Style="{StaticResource Meta}"/>
-                                    <TextBlock Text="12 h ago" Style="{StaticResource Meta}"/>
+                                <DockPanel DockPanel.Dock="Top" LastChildFill="False">
+                                    <TextBlock Text="Now playing" Style="{StaticResource Cap}"/>
+                                    <TextBlock x:Name="MediaApp" DockPanel.Dock="Right" Style="{StaticResource Meta}" MaxWidth="180" TextTrimming="CharacterEllipsis"/>
                                 </DockPanel>
-                                <local:DotBars x:Name="ActivityBars" Rows="9" Height="96" Margin="0,22,0,0" VerticalAlignment="Bottom"
-                                               ToolTip="Notifications per hour, last 12 hours"/>
+                                <DockPanel VerticalAlignment="Center" Margin="0,14,0,0">
+                                    <!-- the cover: a dark square with a note until there is one -->
+                                    <Grid DockPanel.Dock="Left" Width="196" Height="196">
+                                        <Border CornerRadius="20" Background="{DynamicResource Tile2}" BorderBrush="{DynamicResource Line}" BorderThickness="1"/>
+                                        <local:LineIcon x:Name="MediaNoArt" Data="M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"
+                                                        Width="44" Height="44" Opacity="0.45" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <Border x:Name="MediaCover" CornerRadius="20" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    </Grid>
+                                    <StackPanel Margin="28,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="MediaTitle" Text="Nothing playing" FontFamily="{StaticResource DisplayFont}" FontWeight="SemiBold" FontSize="28"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock x:Name="MediaArtist" Style="{StaticResource Sub}" FontSize="14" TextTrimming="CharacterEllipsis" Margin="0,5,0,0"
+                                                   Text="Music and videos playing on your phone show here."/>
+                                        <StackPanel x:Name="MediaButtons" Orientation="Horizontal" Margin="0,22,0,0" IsEnabled="False">
+                                            <Button x:Name="MediaPrevBtn" Style="{StaticResource Btn}" Width="46" Height="46" Tag="23" Padding="0" Click="MediaCmd_Click" CommandParameter="prev"
+                                                    ToolTip="Previous" AutomationProperties.Name="Previous">
+                                                <local:LineIcon Data="M19 20 9 12l10-8v16z M5 19V5" Width="16" Height="16"/>
+                                            </Button>
+                                            <Button x:Name="MediaPlayBtn" Style="{StaticResource BtnInk}" Width="58" Height="58" Tag="29" Padding="0" Margin="12,0" Click="MediaCmd_Click" CommandParameter="play_pause"
+                                                    ToolTip="Play" AutomationProperties.Name="Play">
+                                                <local:LineIcon x:Name="MediaPlayIcon" Data="M6 4l14 8-14 8z" Width="20" Height="20"/>
+                                            </Button>
+                                            <Button x:Name="MediaNextBtn" Style="{StaticResource Btn}" Width="46" Height="46" Tag="23" Padding="0" Click="MediaCmd_Click" CommandParameter="next"
+                                                    ToolTip="Next" AutomationProperties.Name="Next">
+                                                <local:LineIcon Data="M5 4l10 8-10 8V4z M19 5v14" Width="16" Height="16"/>
+                                            </Button>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DockPanel>
                             </DockPanel>
-                        </Border>
-
-                        <!-- quick actions -->
-                        <Border Grid.Row="0" Grid.Column="2" Style="{StaticResource TileBox}" Margin="6">
-                            <StackPanel>
-                                <TextBlock Text="Quick actions" Style="{StaticResource Cap}"/>
-                                <UniformGrid Columns="2" Margin="-4,12,-4,0">
-                                    <Button Style="{StaticResource Btn}" Height="78" Tag="16" Margin="4" Click="QuickText_Click">
-                                        <StackPanel>
-                                            <local:LineIcon Data="{StaticResource IconMessage}" Width="18" Height="18"/>
-                                            <TextBlock Text="New text" Margin="0,8,0,0"/>
-                                        </StackPanel>
-                                    </Button>
-                                    <Button Style="{StaticResource Btn}" Height="78" Tag="16" Margin="4" Click="QuickCall_Click">
-                                        <StackPanel>
-                                            <local:LineIcon Data="{StaticResource IconPhone}" Width="18" Height="18"/>
-                                            <TextBlock Text="Call" Margin="0,8,0,0"/>
-                                        </StackPanel>
-                                    </Button>
-                                    <Button Style="{StaticResource Btn}" Height="78" Tag="16" Margin="4" Click="SendFile_Click"
-                                            ToolTip="Send files to your phone (or drop them anywhere on this window)">
-                                        <StackPanel>
-                                            <local:LineIcon Data="{StaticResource IconUpload}" Width="18" Height="18"/>
-                                            <TextBlock Text="Send file" Margin="0,8,0,0"/>
-                                        </StackPanel>
-                                    </Button>
-                                    <Button Style="{StaticResource Btn}" Height="78" Tag="16" Margin="4" Click="FindPhone_Click"
-                                            ToolTip="Rings your phone loudly, even on silent">
-                                        <StackPanel>
-                                            <local:LineIcon Data="{StaticResource IconBell}" Width="18" Height="18"/>
-                                            <TextBlock x:Name="FindPhoneText" Text="Find phone" Margin="0,8,0,0"/>
-                                        </StackPanel>
-                                    </Button>
-                                </UniformGrid>
-                            </StackPanel>
                         </Border>
 
                         <!-- the phone's notifications (chat apps and everything else) -->
@@ -341,8 +347,60 @@
                             </DockPanel>
                         </Border>
 
-                        <!-- unread texts -->
+                        <!-- quick actions -->
                         <Border Grid.Row="1" Grid.Column="2" Style="{StaticResource TileBox}" Margin="6">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Text="Quick actions" Style="{StaticResource Cap}" Margin="0,6,0,0"/>
+                                <UniformGrid Columns="2" Rows="2" Margin="-4,12,-4,-4">
+                                    <Button Style="{StaticResource Btn}" Height="Auto" MinHeight="78" Tag="16" Margin="4" Click="QuickText_Click">
+                                        <StackPanel>
+                                            <local:LineIcon Data="{StaticResource IconMessage}" Width="18" Height="18"/>
+                                            <TextBlock Text="New text" Margin="0,8,0,0"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource Btn}" Height="Auto" MinHeight="78" Tag="16" Margin="4" Click="QuickCall_Click">
+                                        <StackPanel>
+                                            <local:LineIcon Data="{StaticResource IconPhone}" Width="18" Height="18"/>
+                                            <TextBlock Text="Call" Margin="0,8,0,0"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource Btn}" Height="Auto" MinHeight="78" Tag="16" Margin="4" Click="SendFile_Click"
+                                            ToolTip="Send files to your phone (or drop them anywhere on this window)">
+                                        <StackPanel>
+                                            <local:LineIcon Data="{StaticResource IconUpload}" Width="18" Height="18"/>
+                                            <TextBlock Text="Send file" Margin="0,8,0,0"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource Btn}" Height="Auto" MinHeight="78" Tag="16" Margin="4" Click="FindPhone_Click"
+                                            ToolTip="Rings your phone loudly, even on silent">
+                                        <StackPanel>
+                                            <local:LineIcon Data="{StaticResource IconBell}" Width="18" Height="18"/>
+                                            <TextBlock x:Name="FindPhoneText" Text="Find phone" Margin="0,8,0,0"/>
+                                        </StackPanel>
+                                    </Button>
+                                </UniformGrid>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- today: one big number and a dot chart of the last twelve hours -->
+                        <Border Grid.Row="2" Grid.Column="0" Style="{StaticResource TileBox}" Margin="6">
+                            <DockPanel>
+                                <TextBlock x:Name="TodayCap" DockPanel.Dock="Top" Text="Today" Style="{StaticResource Cap}" Margin="0,6,0,0"/>
+                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,16,0,0">
+                                    <local:DotText x:Name="TodayCount" Text="0" Dot="7" ShowOff="False"/>
+                                    <TextBlock x:Name="TodayUnit" Text="notifications" Style="{StaticResource Sub}" VerticalAlignment="Bottom" Margin="12,0,0,2"/>
+                                </StackPanel>
+                                <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                                    <TextBlock DockPanel.Dock="Right" Text="now" Style="{StaticResource Meta}"/>
+                                    <TextBlock Text="12 h ago" Style="{StaticResource Meta}"/>
+                                </DockPanel>
+                                <local:DotBars x:Name="ActivityBars" Rows="9" Height="96" Margin="0,22,0,0" VerticalAlignment="Bottom"
+                                               ToolTip="Notifications per hour, last 12 hours"/>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- unread texts -->
+                        <Border Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource TileBox}" Margin="6">
                             <DockPanel>
                                 <DockPanel DockPanel.Dock="Top">
                                     <Button DockPanel.Dock="Right" Style="{StaticResource BtnQuiet}" Content="All texts" Height="28" Click="GoMessages_Click"/>
@@ -827,7 +885,7 @@
                                            Text="See and control your phone in a window. Video is too heavy for Bluetooth, so mirroring runs through scrcpy over USB or Wi-Fi."/>
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" Content="Browse" Margin="8,0,0,0" Click="BrowseScrcpy_Click"/>
-                                    <Button x:Name="InstallScrcpyBtn" DockPanel.Dock="Right" Content="Install scrcpy" Style="{StaticResource BtnInk}" Margin="8,0,0,0" Click="InstallScrcpy_Click" Visibility="Collapsed"/>
+                                    <Button x:Name="InstallScrcpyBtn" DockPanel.Dock="Right" Content="Download scrcpy" Style="{StaticResource BtnInk}" Margin="8,0,0,0" Click="InstallScrcpy_Click" Visibility="Collapsed"/>
                                     <TextBox x:Name="ScrcpyPath" Text="scrcpy" AutomationProperties.Name="Path to scrcpy" LostFocus="ScrcpyPath_LostFocus"/>
                                 </DockPanel>
                                 <TextBlock x:Name="ScrcpyState" Style="{StaticResource Sub}" Margin="0,10,0,0"/>
@@ -953,6 +1011,18 @@
                                 <Button x:Name="ClipAutoBtn" Content="Set up automatic clipboard" Click="ClipAuto_Click" Margin="28,10,0,0" HorizontalAlignment="Left"
                                         ToolTip="Once, with the phone plugged in by USB (USB debugging on): lets copies on the phone arrive here by themselves. Android 10+ hides the clipboard from background apps, so this lets Nyx read the phone's system log, where Android notes each copy."/>
                                 <TextBlock x:Name="ClipAutoStatus" Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="28,6,0,0" Visibility="Collapsed"/>
+                                <CheckBox x:Name="MediaControlsBox" Margin="0,16,0,0" Click="MediaControls_Click">
+                                    <StackPanel>
+                                        <TextBlock Text="Phone music in Windows' media controls"/>
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="What's playing on your phone shows in Windows' volume pop-up, and the laptop's play/pause and skip keys control it."/>
+                                    </StackPanel>
+                                </CheckBox>
+                                <CheckBox x:Name="LaptopMediaBox" Margin="0,16,0,0" Click="LaptopMedia_Click">
+                                    <StackPanel>
+                                        <TextBlock Text="Show this laptop's music on your phone"/>
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="What plays here (Spotify, a YouTube tab, anything in Windows' media pop-up) shows in Nyx and in the phone's media controls, with play/pause and skip."/>
+                                    </StackPanel>
+                                </CheckBox>
                                 <CheckBox x:Name="AwayLockBox" Margin="0,16,0,0" Click="AwayLock_Click">
                                     <StackPanel>
                                         <TextBlock Text="Lock the laptop when your phone leaves"/>
@@ -1040,7 +1110,7 @@
                                 <CheckBox x:Name="AllowControlBox" Margin="0,14,0,0" Click="AllowControl_Click">
                                     <StackPanel>
                                         <TextBlock Text="Allow lock, sleep, restart and shut down from the phone"/>
-                                        <TextBlock Style="{StaticResource Sub}" Text="Only your paired phone can do this. Restart and shut down wait 15 seconds, and a note here lets you cancel."/>
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Only your paired phone can do this. Restart and shut down wait 15 seconds, and a note here lets you cancel."/>
                                     </StackPanel>
                                 </CheckBox>
                                 <TextBlock Text="Wake from the phone" Style="{StaticResource Cap}" Margin="0,18,0,6"/>
@@ -1064,6 +1134,24 @@
                                 </ItemsControl>
                                 <TextBlock x:Name="PairedEmpty" Style="{StaticResource Sub}"
                                            Text="None yet. Connect once over Bluetooth and the phone pairs itself; after that it joins over Wi-Fi automatically."/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource TileBox}" Margin="6">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Button x:Name="UpdateCheckBtn" DockPanel.Dock="Right" Content="Check now" VerticalAlignment="Center" Margin="16,0,0,0" Click="UpdateCheck_Click"/>
+                                    <StackPanel>
+                                        <TextBlock Text="Updates" Style="{StaticResource H2}"/>
+                                        <TextBlock x:Name="UpdateState" Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <CheckBox x:Name="UpdatesBox" Margin="0,16,0,0" Click="Updates_Click">
+                                    <StackPanel>
+                                        <TextBlock Text="Check for updates once a day"/>
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Asks GitHub for the newest Nyx version and nothing else. Nothing is installed until you press Update."/>
+                                    </StackPanel>
+                                </CheckBox>
                             </StackPanel>
                         </Border>
 

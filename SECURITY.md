@@ -21,6 +21,9 @@ a week.
 - **Backups:** the phone app's data is excluded from cloud backup and device transfer.
 - **Streams** (mirroring, second screen, webcam, microphone, phone sound) each use a fresh
   32-byte key sent inside the encrypted link, AES-256-GCM per frame, with replays dropped.
+- **Updates** are only taken from this repository's releases over HTTPS, and only when the size and
+  SHA-256 match GitHub's list; the phone also requires the same signing key. The laptop exe isn't
+  code-signed yet, so its trust rests on GitHub and on this repository's account staying safe.
 - **The USB link** listens on the phone's internal address (127.0.0.1) only, reached through
   adb's port forwarding over the cable; it uses the same pairing proof and encryption as Wi-Fi.
 

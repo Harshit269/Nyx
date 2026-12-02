@@ -17,8 +17,9 @@ dashboard (Haulix): an icon rail, a top bar with live status, then rounded tiles
   live, then the theme button: a 7x7 dot sun that redraws itself into a moon in
   a diagonal sweep (`DotIcon`), with the sun's centre dot in red.
 - **Pages** are tiles with a 20 px radius on the canvas. The Overview grid holds
-  Phone (connection and link facts), Today (dot-matrix count and a 12-hour dot
-  chart), Quick actions, Unread texts and Latest notifications.
+  Phone (connection and link facts) beside Now playing (two columns); Latest
+  notifications (two columns) beside Quick actions; then Today (dot-matrix count and
+  a 12-hour dot chart) beside Unread texts (two columns).
 - Lists are rows inside tiles, never cards inside cards.
 
 ## Tokens

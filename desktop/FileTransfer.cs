@@ -69,6 +69,7 @@ public static class FileTransfer
     sealed class Incoming
     {
         public string Name = "", Final = "", Temp = "";
+        public string? Req; // a photo the laptop asked for (Photos page)
         public long Size, Got;
         public int Next;
         public FileStream? Out;
@@ -78,7 +79,7 @@ public static class FileTransfer
     static readonly Dictionary<string, Incoming> _incoming = new();
 
     /// <summary>A file the phone has finished sending (or failed to).</summary>
-    public record Received(string Name, string? Path, bool Ok, string Message);
+    public record Received(string Name, string? Path, bool Ok, string Message, string? Req = null);
 
     /// <summary>Handles file_start/part/end/cancel. Returns the reply to send (if any) and a finished file (if any).</summary>
     public static (JsonObject? Reply, Received? Done) OnMessage(JsonObject m)
@@ -100,7 +101,8 @@ public static class FileTransfer
                     var dir = Folder;
                     if (size > 0 && new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace < size + 50_000_000)
                         return (Done(id, false, "The laptop is out of disk space."), null);
-                    var f = new Incoming { Name = name, Size = size, Final = UniquePath(dir, name) };
+                    var req = m["req"]?.ToString();
+                    var f = new Incoming { Name = name, Size = size, Final = UniquePath(dir, name), Req = string.IsNullOrEmpty(req) || req.Length > 40 ? null : req };
                     f.Temp = f.Final + ".part";
                     f.Out = new FileStream(f.Temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 256 * 1024);
                     _incoming[id] = f;
@@ -142,7 +144,7 @@ public static class FileTransfer
                 {
                     string final = File.Exists(f.Final) ? UniquePath(Path.GetDirectoryName(f.Final)!, f.Name) : f.Final;
                     File.Move(f.Temp, final);
-                    return (Done(id, true, "Saved on the laptop in Downloads\\Nyx."), new Received(Path.GetFileName(final), final, true, "Saved in Downloads\\Nyx."));
+                    return (Done(id, true, "Saved on the laptop in Downloads\\Nyx."), new Received(Path.GetFileName(final), final, true, "Saved in Downloads\\Nyx.", f.Req));
                 }
                 catch (Exception ex)
                 {

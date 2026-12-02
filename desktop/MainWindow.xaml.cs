@@ -99,8 +99,8 @@ public partial class MainWindow : Window
         if (SendToBox.IsChecked == true) SendToMenu.Add(); else SendToMenu.Remove();
         if (AppPrefs.Get("browserExt", false)) NativeHost.Register(); // keeps the path right after updates
         TodayWholeDayBox.IsChecked = AppPrefs.Get("todayWholeDay", true);
-        // a mirror left open from before Nyx (re)started gets its sound controls too
-        if (Process.GetProcessesByName("scrcpy").Length > 0) ScrcpyMute.Attach();
+        InitPhoneExtras();
+        InitUpdates();
         MirrorSoundBox.IsChecked = AppPrefs.Get("mirrorSound", true);
         WifiAdbBox.IsChecked = AppPrefs.Get("wifiAdb", true);
         var v = typeof(MainWindow).Assembly.GetName().Version;
@@ -265,7 +265,7 @@ public partial class MainWindow : Window
         if (_client.IsConnected && _client.Kind == "USB") return null;
         var scrcpy = Mirror.FindScrcpy(ScrcpyPath.Text);
         var adb = scrcpy == null ? null : Mirror.FindAdb(scrcpy);
-        if (adb == null) return "The USB link uses adb, which comes with scrcpy. Install scrcpy on the Mirror page first.";
+        if (adb == null) return "The USB link uses adb, which comes with scrcpy. Download scrcpy on the Mirror page first.";
         var pair = PairStore.Find(_phoneId) ?? PairStore.Phones.FirstOrDefault();
         if (pair == null) return "Pair the phone first.";
         _connecting = true;
@@ -624,6 +624,7 @@ public partial class MainWindow : Window
 
     void OnFileReceived(FileTransfer.Received f)
     {
+        if (OnPhotoArrived(f)) return; // a photo you clicked on the Photos page: opened, copied or shown
         StatusText.Text = f.Ok ? "Received " + f.Name + " from your phone." : "Couldn't receive " + f.Name + ".";
         if (!f.Ok) { ToastWindow.Show("Couldn't receive " + f.Name, f.Message); return; }
         // click the notice to see the file in its folder (it is never opened by itself)
@@ -1304,6 +1305,7 @@ public partial class MainWindow : Window
         _mirror?.Stop();
         _audio?.Stop();
         if (_closing) return;
+        PhoneExtrasGone();
         if (!_userDisconnected) _away.PhoneLost();
         CloseCallWindow();
         SetCall("idle", "", "");
@@ -1366,6 +1368,7 @@ public partial class MainWindow : Window
 
     async void OnMessage(JsonObject m)
     {
+        if (OnPhoneExtraMessage(S(m, "t"), m)) return; // now playing, photos, remote
         switch (S(m, "t"))
         {
             case "hello":
@@ -1426,6 +1429,7 @@ public partial class MainWindow : Window
                 await _client.SendAsync(new JsonObject { ["t"] = "get_calls", ["limit"] = 60 });
                 await _client.SendAsync(new JsonObject { ["t"] = "get_sms", ["limit"] = 400 });
                 SendQueuedFiles(); // files that waited for the phone
+                await RequestPhoneExtras();
                 break;
 
             case "open_url": // a link shared to Nyx on the phone
@@ -1842,7 +1846,7 @@ public partial class MainWindow : Window
         void Say(string s) { ClipAutoStatus.Text = s; ClipAutoStatus.Visibility = Visibility.Visible; }
         var scrcpy = Mirror.FindScrcpy(ScrcpyPath.Text);
         var adb = scrcpy == null ? null : Mirror.FindAdb(scrcpy);
-        if (adb == null) { Say("This needs adb, which comes with scrcpy: install scrcpy first (Screen mirror page)."); return; }
+        if (adb == null) { Say("This needs adb, which comes with scrcpy: download scrcpy first (Screen mirror page)."); return; }
         const string pkg = "com.amak.phonebridge";
         Say("Allowing it over USB…");
         ClipAutoBtn.IsEnabled = false;
@@ -2739,8 +2743,9 @@ public partial class MainWindow : Window
         else
         {
             InstallScrcpyBtn.Visibility = Visibility.Visible;
-            ScrcpyState.Text = "scrcpy isn't installed on this laptop yet. It's free and open source: Install sets it up with winget, " +
-                               "or Browse to a scrcpy.exe you already have.";
+            if (!_gettingScrcpy)
+                ScrcpyState.Text = "scrcpy isn't on this laptop yet. It's free and open source: Download gets it from its official " +
+                                   "GitHub page (11 MB), checks it and sets it up. Or Browse to a scrcpy.exe you already have.";
         }
     }
 
@@ -3042,22 +3047,36 @@ public partial class MainWindow : Window
         try { return m[key]?.GetValue<double>() ?? double.NaN; } catch { return double.NaN; }
     }
 
-    void InstallScrcpy_Click(object sender, RoutedEventArgs e)
+    bool _gettingScrcpy;
+
+    /// <summary>Downloads the official scrcpy release, checks it and unpacks it. Only when you press the button.</summary>
+    async void InstallScrcpy_Click(object sender, RoutedEventArgs e)
     {
+        if (_gettingScrcpy) return;
+        _gettingScrcpy = true;
+        InstallScrcpyBtn.IsEnabled = false;
+        ScrcpyState.Text = "Downloading scrcpy from its official GitHub page…";
+        string? problem = null;
         try
         {
-            // a visible console, so you see winget's own progress and prompts
-            var psi = new ProcessStartInfo("winget") { UseShellExecute = true };
-            foreach (var a in new[] { "install", "--id", "Genymobile.scrcpy", "-e", "--source", "winget" }) psi.ArgumentList.Add(a);
-            var p = Process.Start(psi);
-            ScrcpyState.Text = "Installing scrcpy in the window that opened. This card updates when it finishes.";
-            if (p != null)
-                _ = p.WaitForExitAsync().ContinueWith(_ => Dispatcher.Invoke(RefreshMirror));
+            await ScrcpyDownload.InstallAsync(new Progress<double>(p =>
+            {
+                if (_gettingScrcpy) ScrcpyState.Text = p < 1 ? $"Downloading scrcpy… {p * 100:0}%" : "Checking and unpacking…";
+            }));
+            Diag.Log("scrcpy: downloaded " + ScrcpyDownload.Version);
         }
-        catch (Exception ex)
+        catch (System.Net.Http.HttpRequestException) { problem = "Couldn't reach GitHub. Check the internet connection, then press Download again."; }
+        catch (OperationCanceledException) { problem = "The download took too long. Press Download to try again."; }
+        catch (System.IO.InvalidDataException ex) { problem = ex.Message; }
+        catch (Exception ex) { problem = "Couldn't set up scrcpy: " + ex.Message; }
+        finally
         {
-            ScrcpyState.Text = "winget isn't available (" + ex.Message + "). Download scrcpy from github.com/Genymobile/scrcpy and use Browse.";
+            _gettingScrcpy = false;
+            InstallScrcpyBtn.IsEnabled = true;
         }
+        if (problem != null) Diag.Log("scrcpy: " + problem);
+        RefreshMirror();
+        if (problem != null) ScrcpyState.Text = problem;
     }
 
     string? ScrcpyOrSay()
@@ -3066,7 +3085,7 @@ public partial class MainWindow : Window
         if (s == null)
         {
             RefreshMirror();
-            MirrorStatus.Text = "Install scrcpy first (top card).";
+            MirrorStatus.Text = "Download scrcpy first (top card).";
         }
         return s;
     }
@@ -3328,7 +3347,7 @@ public partial class MainWindow : Window
     {
         var scrcpy = Mirror.FindScrcpy(ScrcpyPath.Text);
         var adb = scrcpy == null ? null : Mirror.FindAdb(scrcpy);
-        if (adb == null) { MirrorStatus.Text = "This needs adb, which comes with scrcpy: install scrcpy first (top card)."; return; }
+        if (adb == null) { MirrorStatus.Text = "This needs adb, which comes with scrcpy: download scrcpy first (top card)."; return; }
         MirrorStatus.Text = "Allowing it over USB…";
         var r = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(10), "-d", "shell", "pm", "grant", "com.amak.phonebridge", "android.permission.WRITE_SECURE_SETTINGS");
         bool ok = r.Started && r.Exited && r.Code == 0 && r.Output.Trim().Length == 0;
@@ -3354,7 +3373,7 @@ public partial class MainWindow : Window
     {
         var scrcpy = Mirror.FindScrcpy(ScrcpyPath.Text);
         var adb = scrcpy == null ? null : Mirror.FindAdb(scrcpy);
-        if (adb == null) { MirrorStatus.Text = "This needs adb, which comes with scrcpy: install scrcpy first (top card)."; return; }
+        if (adb == null) { MirrorStatus.Text = "This needs adb, which comes with scrcpy: download scrcpy first (top card)."; return; }
         const string pkg = "com.amak.phonebridge";
         MirrorStatus.Text = "Checking the phone over USB…";
         var now = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(10), "-d", "shell", "appops", "get", pkg, "PROJECT_MEDIA");
@@ -3598,5 +3617,6 @@ public partial class MainWindow : Window
         PhoneIpBox.Text = "192.168.1.24";
         ShowStatus(new JsonObject { ["battery"] = 42, ["charging"] = false, ["signal"] = 3, ["wifi"] = true, ["bt"] = true });
         ShowWallpaper("", "#E8573A");
+        LoadDemoExtras();
     }
 }
