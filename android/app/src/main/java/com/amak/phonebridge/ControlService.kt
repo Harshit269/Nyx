@@ -27,6 +27,12 @@ object ControlSwitch {
     fun canToggle(c: Context) =
         c.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
 
+    @Volatile private var pendingOn: Runnable? = null
+    private fun turnOn(c: Context): Runnable {
+        val app = c.applicationContext
+        return Runnable { write(app, true) }.also { pendingOn = it }
+    }
+
     /** Makes the service exist (listed by Android) or not. Any app may do this to its own parts. */
     fun present(c: Context, on: Boolean) {
         try {
@@ -44,10 +50,12 @@ object ControlSwitch {
         if (on) {
             present(c, true)
             if (!canToggle(c)) return false
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ write(c, true) }, 700)
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(turnOn(c), 700)
             return true
         }
         if (!canToggle(c)) return false // without the permission it's the user's own switch: leave it
+        pendingOn?.let { android.os.Handler(android.os.Looper.getMainLooper()).removeCallbacks(it) } // a mirror that ended at once
+        pendingOn = null
         val ok = write(c, false)
         present(c, false)
         return ok

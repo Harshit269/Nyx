@@ -38,6 +38,7 @@ object FindPhone {
             val am = app.getSystemService(AudioManager::class.java)
             try {
                 oldVolume = am.getStreamVolume(AudioManager.STREAM_ALARM)
+                prefs(app).edit().putInt("volume", oldVolume).commit() // Nyx could be ended mid-ring
                 am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
             } catch (e: Exception) { oldVolume = -1 }
             val uri = RingtoneManager.getActualDefaultRingtoneUri(app, RingtoneManager.TYPE_RINGTONE)
@@ -74,6 +75,17 @@ object FindPhone {
         if (oldVolume < 0) return
         try { c.getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_ALARM, oldVolume, 0) } catch (e: Exception) {}
         oldVolume = -1
+        prefs(c).edit().remove("volume").apply()
+    }
+
+    private fun prefs(c: Context) = c.getSharedPreferences("find_phone", Context.MODE_PRIVATE)
+
+    /** Nyx was ended while ringing: the alarm volume goes back to what it was. */
+    fun restoreIfLeft(c: Context) {
+        val v = prefs(c).getInt("volume", -1)
+        if (v < 0 || tone != null) return
+        oldVolume = v
+        restore(c)
     }
 
     private fun showNotification(c: Context) {

@@ -33,7 +33,11 @@ class AudioShareService : Service() {
         private const val OFFER_ID = 4719
         const val ACTION_STOP = "com.amak.phonebridge.AUDIO_STOP"
 
+        @Volatile private var keyAt = 0L
+        /** The laptop's key for one session. An offer nobody took up is forgotten after two minutes. */
         @Volatile var pendingKey: ByteArray? = null
+            get() = if (android.os.SystemClock.elapsedRealtime() - keyAt < 120_000) field else null
+            set(v) { field = v; keyAt = android.os.SystemClock.elapsedRealtime() }
         @Volatile var waiting = false
         @Volatile var instance: AudioShareService? = null
             private set
@@ -90,12 +94,13 @@ class AudioShareService : Service() {
         if (Build.VERSION.SDK_INT < 29 || code != Activity.RESULT_OK || data == null || key == null) { finish(tell = false); return START_NOT_STICKY }
         pendingKey = null
         instance = this
-        val mp = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
+        // Android throws when the permission was withdrawn in the meantime
+        val mp = (try { getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data) } catch (e: Exception) { null })
             ?: run { finish(tell = false); return START_NOT_STICKY }
         projection = mp
         mp.registerCallback(object : MediaProjection.Callback() { override fun onStop() { finish(tell = true) } }, Handler(mainLooper))
         streaming = true
-        capture = AudioCapture(this, key, mp) { finish(tell = true) }.also { it.start() }
+        try { capture = AudioCapture(this, key, mp) { finish(tell = true) }.also { it.start() } } catch (e: Exception) { finish(tell = true) }
         return START_NOT_STICKY
     }
 

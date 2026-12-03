@@ -132,7 +132,7 @@ public partial class MainWindow : Window
         VersionText.Text = v == null ? "Nyx" : v.Build > 0 ? $"Nyx {v.Major}.{v.Minor}.{v.Build}" : $"Nyx {v.Major}.{v.Minor}";
         if (v != null) VersionDots.Text = $"V{v.Major}.{v.Minor}"; // the big dotted badge, never stale again
         // USB quality over Wi-Fi: whenever the phone is plugged in, make sure its Wi-Fi debugging is on
-        _wifiAdbTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        _wifiAdbTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         _wifiAdbTimer.Tick += async (_, _) =>
         {
             await ArmWifiAdb();
@@ -594,7 +594,10 @@ public partial class MainWindow : Window
         heartbeat.Tick += async (_, _) =>
         {
             PageSub.Text = DateTime.Now.ToString("dddd, d MMMM"); // past midnight, the header follows
-            if (_client.IsConnected) await _client.TrySendAsync(new JsonObject { ["t"] = "ping" });
+            if (!_client.IsConnected) return;
+            // pings for a minute and a half without a word back: gone without closing. Say so, instead of looking linked
+            if (!_sendingFiles && _client.Quiet > TimeSpan.FromSeconds(95)) { Diag.Log("link: no answer for " + (int)_client.Quiet.TotalSeconds + " s, dropped"); _client.Drop(); return; }
+            await _client.TrySendAsync(new JsonObject { ["t"] = "ping" });
         };
         heartbeat.Start();
         await RefreshDevicesAsync();
@@ -655,7 +658,8 @@ public partial class MainWindow : Window
 
     async Task SendFilesAsync(IEnumerable<string> paths)
     {
-        var files = paths.Where(System.IO.File.Exists).Take(20).ToList();
+        var files = paths.Where(System.IO.File.Exists).Take(201).ToList();
+        if (files.Count > 200) { files.RemoveAt(200); ToastWindow.Show("The first 200 are sent", "Send the rest after them."); }
         if (files.Count == 0) { ToastWindow.Show("Nothing to send", "Only files can be sent, not folders."); return; }
         if (!_client.IsConnected) { ToastWindow.Show("Phone not connected", "Connect your phone first, then send the files again."); return; }
         if (_sendingFiles) { ToastWindow.Show("Still sending", "Wait for the current files to finish."); return; }
@@ -1266,7 +1270,7 @@ public partial class MainWindow : Window
         PairButtons.Visibility = Visibility.Collapsed;
         PairTitle.Text = "Asking " + phone.Name + "...";
         PairCode.Text = "";
-        PairHint.Text = "Keep Nyx open on the phone.";
+        PairHint.Text = "Keep Nyx open on the phone, with Pair tapped there.";
         RefreshNearby();
         try
         {
@@ -1278,7 +1282,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            EndPairing("Couldn't reach the phone: " + ex.Message);
+            EndPairing(ex is System.IO.InvalidDataException ? ex.Message : "Couldn't reach the phone: " + ex.Message);
         }
         finally { _pairStarting = false; }
     }
@@ -1822,6 +1826,7 @@ public partial class MainWindow : Window
                     foreach (var waiting in _sending.ToList()) OnTextAnswer(waiting.SendId, "", false);
                 if (S(m, "code") == "permission") ShowPermissionHelp(S(m, "what"), B(m, "restricted"));
                 else ToastWindow.Show("Your phone reported a problem", S(m, "msg"));
+                if (_callState == "idle" && CallDetail.Text == "Dialling from your phone") CallBanner.Visibility = Visibility.Collapsed; // maybe the call it couldn't place
                 break;
         }
     }
@@ -1839,7 +1844,7 @@ public partial class MainWindow : Window
         if (!trusted) { await Reply(false, "This phone is not paired with the laptop."); return; }
         if (AllowControlBox.IsChecked != true) { await Reply(false, "Phone control is turned off in Nyx settings on the laptop."); return; }
 
-        string? msg = PowerControl.Run(action);
+        string? msg = await Task.Run(() => PowerControl.Run(action)); // Windows can take seconds over it
         if (msg == null) { await Reply(false, "Unknown action."); return; }
         await Reply(true, msg);
 
@@ -2965,6 +2970,8 @@ public partial class MainWindow : Window
         CallDetail.Text = "Dialling from your phone";
         AnswerBtn.Visibility = Visibility.Collapsed;
         HangupBtn.Content = "Hang up";
+        await Task.Delay(15_000);
+        if (_callState == "idle" && CallDetail.Text == "Dialling from your phone") CallBanner.Visibility = Visibility.Collapsed; // it never connected
     }
 
     async void Answer_Click(object sender, RoutedEventArgs e) => await _client.SendAsync("answer");

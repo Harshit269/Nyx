@@ -1043,12 +1043,12 @@
                                 </StackPanel>
                                 <CheckBox x:Name="WifiAdbBox" Content="USB quality over Wi-Fi (scrcpy)" Margin="0,12,0,0" Click="WifiAdb_Click"
                                           ToolTip="Up to 120 fps, notifications stay visible, all sound. Whenever the phone is plugged in, Nyx turns on Wi-Fi debugging until the phone restarts; Mirror over Wi-Fi then uses scrcpy. New devices still need you to tap Allow on the phone. Best off on public Wi-Fi."/>
-                                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                    <Button x:Name="PayFixBtn" Content="Keep payment apps working" Click="PayFix_Click" Margin="0,0,8,0"
+                                <WrapPanel Margin="0,4,0,0">
+                                    <Button x:Name="PayFixBtn" Content="Keep payment apps working" Click="PayFix_Click" Margin="0,6,8,0"
                                             ToolTip="Once, with the phone plugged in by USB: Nyx turns its laptop-control switch on only while you mirror, and off right after. Payment and bank apps refuse to open while it's on."/>
-                                    <Button x:Name="NoAskBtn" Content="Stop asking on the phone" Click="NoAsk_Click"
+                                    <Button x:Name="NoAskBtn" Content="Stop asking on the phone" Click="NoAsk_Click" Margin="0,6,0,0"
                                             ToolTip="Once, with the phone plugged in by USB (USB debugging on): Android stops asking Start? each time. Only this paired laptop can start it, over Nyx's encrypted link. Press again to undo."/>
-                                </StackPanel>
+                                </WrapPanel>
 
                                 <TextBlock Text="Or with scrcpy (sharper, needs developer options)" Style="{StaticResource Cap}" Margin="0,18,0,6"/>
                                 <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap"
@@ -1558,7 +1558,7 @@
                                                   ToolTip="Lock, sleep, restart and shut down, and the phone's Mousepad and Controller. Only your paired phone can do this. Restart and shut down wait 15 seconds, and a note here lets you cancel.">
                                             <StackPanel>
                                                 <TextBlock Text="Allow control from the phone" TextWrapping="Wrap"/>
-                                                <TextBlock Style="{StaticResource Sub}" Text="Power buttons, Mousepad and Controller. Only your paired phone can."/>
+                                                <TextBlock Style="{StaticResource Sub}" Text="Power buttons, volume, brightness, Mousepad and Controller. Only your paired phone can."/>
                                             </StackPanel>
                                         </CheckBox>
                                         <TextBlock Text="Wake from the phone" FontSize="14" Margin="0,18,0,0"/>
@@ -1572,6 +1572,27 @@
                                         <Button x:Name="PadDriverBtn" Content="Get the controller driver" HorizontalAlignment="Left" Margin="0,10,0,0"
                                                 Click="PadDriver_Click" Visibility="Collapsed"
                                                 ToolTip="Opens ViGEmBus's own download page in your browser. Nyx doesn't install it for you."/>
+                                        <CheckBox x:Name="LaptopFilesBox" Margin="0,18,0,0" Click="LaptopFiles_Click"
+                                                  ToolTip="Off until you switch it on. The phone can look and save copies, only in the folders listed here. It can't change, add or delete anything.">
+                                            <StackPanel>
+                                                <TextBlock Text="Folders on your phone" TextWrapping="Wrap"/>
+                                                <TextBlock Style="{StaticResource Sub}" Text="Look in folders you choose, and save copies of files. Nothing here can be changed from the phone."/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <StackPanel x:Name="LaptopFoldersPanel" Margin="0,8,0,0" Visibility="Collapsed">
+                                            <ItemsControl x:Name="LaptopFolderList" Focusable="False">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <DockPanel Margin="0,3">
+                                                            <Button DockPanel.Dock="Right" Style="{StaticResource BtnQuiet}" Content="Remove" Height="28" Click="RemoveFolder_Click"/>
+                                                            <TextBlock Text="{Binding}" ToolTip="{Binding}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                        </DockPanel>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                            <TextBlock x:Name="LaptopFilesNote" Style="{StaticResource Sub}" Foreground="{DynamicResource Red}" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                            <Button Content="Add a folder" HorizontalAlignment="Left" Margin="0,8,0,0" Click="AddFolder_Click"/>
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
                                 <Border Style="{StaticResource TileBox}" Margin="6">

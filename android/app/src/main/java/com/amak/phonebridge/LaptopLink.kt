@@ -72,10 +72,26 @@ object Pairing {
     fun pair(c: Context, id: String, name: String, secret: String) {
         val o = all(c)
         val entry = o.optJSONObject(id) ?: JSONObject()
-        entry.put("name", name).put("secret", secret)
+        entry.put("name", name).put("secret", SecretBox.seal(secret))
         o.put(id, entry)
         saveAll(c, o)
         setCurrent(c, id)
+    }
+
+    fun count(c: Context) = all(c).length()
+
+    /** Pairings from before 1.9 get locked with the phone's Keystore. */
+    @Synchronized
+    fun lock(c: Context) {
+        val o = all(c)
+        var changed = false
+        for (k in o.keys().asSequence().toList()) {
+            val e = o.optJSONObject(k) ?: continue
+            val was = e.optString("secret")
+            val now = SecretBox.seal(was)
+            if (now != was) { e.put("secret", now); changed = true }
+        }
+        if (changed) saveAll(c, o)
     }
 
     /** Bluetooth addresses of laptops the user allowed. Anything else must be approved first. */

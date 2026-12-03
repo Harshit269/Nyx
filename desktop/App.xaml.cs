@@ -85,7 +85,7 @@ public partial class App : Application
     public static List<string> StartupFiles { get; private set; } = new();
 
     static List<string> FilesIn(string[] args) =>
-        args.Where(a => !a.StartsWith("--") && File.Exists(a)).Select(Path.GetFullPath).Take(20).ToList();
+        args.Where(a => !a.StartsWith("--") && File.Exists(a)).Select(Path.GetFullPath).Take(200).ToList();
 
     void BringToFront()
     {

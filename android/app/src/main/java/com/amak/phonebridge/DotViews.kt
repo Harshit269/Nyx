@@ -18,6 +18,7 @@ class DotTextView(c: Context, private val dotDp: Float) : View(c) {
             val up = v.uppercase()
             if (up == field) return
             field = up
+            contentDescription = v
             requestLayout()
             sweep()
         }
@@ -27,8 +28,10 @@ class DotTextView(c: Context, private val dotDp: Float) : View(c) {
     var offColor: Int = 0
         set(v) { field = v; invalidate() }
 
-    private val dot = dotDp * resources.displayMetrics.density
-    private val pitch = dot * 1.5f
+    /** Smaller dots when the text wouldn't fit. */
+    var fit = false
+    private var dot = dotDp * resources.displayMetrics.density
+    private var pitch = dot * 1.5f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val off = Paint(Paint.ANTI_ALIAS_FLAG)
     private var reveal = 1f
@@ -43,10 +46,17 @@ class DotTextView(c: Context, private val dotDp: Float) : View(c) {
     }
 
     override fun onMeasure(w: Int, h: Int) {
+        if (fit) {
+            val most = MeasureSpec.getSize(w).toFloat()
+            dot = dotDp * resources.displayMetrics.density
+            if (MeasureSpec.getMode(w) != MeasureSpec.UNSPECIFIED && cols() > 0) dot = minOf(dot, most / (cols() * 1.5f))
+            pitch = dot * 1.5f
+        }
         setMeasuredDimension((cols() * pitch - (pitch - dot)).toInt().coerceAtLeast(0) + 1, (7 * pitch - (pitch - dot)).toInt() + 1)
     }
 
-    private fun sweep() {
+    /** The dots light up across it. */
+    fun sweep() {
         if (!isAttachedToWindow) { reveal = 1f; invalidate(); return }
         anim?.cancel()
         anim = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -176,6 +186,8 @@ class PillSwitch(c: Context) : View(c) {
     var canvasColor = 0xFF000000.toInt()
     var red = 0xFFEB2F37.toInt()
     var onToggle: ((Boolean) -> Unit)? = null
+    /** What it switches, for screen readers. */
+    var says = ""
 
     var checked = false
         private set
@@ -192,7 +204,7 @@ class PillSwitch(c: Context) : View(c) {
     fun set(on: Boolean, animate: Boolean = true) {
         if (on == checked && !(pos != (if (on) 1f else 0f))) return
         checked = on
-        contentDescription = if (on) "On" else "Off"
+        contentDescription = (if (says.isEmpty()) "" else "$says, ") + if (on) "on" else "off"
         val to = if (on) 1f else 0f
         if (!animate || !isAttachedToWindow) { pos = to; invalidate(); return }
         ValueAnimator.ofFloat(pos, to).apply {

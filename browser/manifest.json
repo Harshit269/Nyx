@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Nyx: open on phone",
-  "version": "1.8.1",
+  "version": "1.9.0",
   "description": "Right-click a link or page and open it on your phone with Nyx.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuXY+POUSMIowvdaC53Lf9nEYKJfps60jhNx7b13y45Yi7vZkaDv9hAJTQypCp/B6hnEEd6UaygpWDNGtf1vlEGbc8ks7Uew2x0i9QaKW560YcjP5zC4q8TfNoBKiqyepIvQudLHhC79Nc5eMxcaS57G0KOxsLGJylRm2qloc9OWIMruG6MXxxZrNIcziVt8F99OVL44MWINDG/vMMZ66z4YoNnl2zMtNafk/r/05UVByK3ACWbg4pA/XaKG06KRYiexPcdcqJkBv8gP58wBEFzV6EZzo14VqMfprhwtIl84LxFS/ho/szOLddEQanrQpSv9sQpwyH1dIdG+jmDt0hQIDAQAB",
   "permissions": ["contextMenus", "nativeMessaging", "activeTab"],

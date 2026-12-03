@@ -31,6 +31,21 @@ public class LinkTests : IDisposable
     }
 
     [Fact]
+    public async Task A_dead_link_can_be_dropped_and_says_so()
+    {
+        using var phone = new FakePhone("phone-1", _secret);
+        var client = new BridgeClient();
+        var gone = new TaskCompletionSource();
+        client.Disconnected += () => gone.TrySetResult();
+        await client.ConnectLanAsync(phone.EndPoint, _pair);
+        Assert.True(client.Quiet < TimeSpan.FromSeconds(5));
+        client.Drop();
+        await gone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(client.IsConnected);
+        client.Drop(); // nothing to drop: no harm
+    }
+
+    [Fact]
     public async Task Honest_phone_links_and_messages_flow_encrypted_both_ways()
     {
         using var phone = new FakePhone("phone-1", _secret);

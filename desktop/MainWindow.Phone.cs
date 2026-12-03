@@ -50,6 +50,7 @@ public partial class MainWindow
         if (Process.GetProcessesByName("scrcpy").Length > 0) ScrcpyMute.Attach();
         InitPhotos();
         InitShots();
+        InitLaptop();
     }
 
     /// <summary>Asked for right after the phone links.</summary>
@@ -67,8 +68,9 @@ public partial class MainWindow
         {
             case "media": ShowMedia(m); return true;
             case "get_pc_media": if (LaptopMediaBox.IsChecked == true) _pcMedia.Resend(); return true; // switched on again there
-            case "pc_media_cmd": _ = _pcMedia.CommandAsync(S(m, "cmd")); return true; // the phone's controls for this laptop's music
+            case "pc_media_cmd": _ = _pcMedia.CommandAsync(S(m, "cmd"), RemoteInput.Int(m, "pos")); return true; // the phone's controls for this laptop's music
         }
+        if (LaptopMessage(t, m)) return true;
         bool handled = false;
         PhotoMessage(t, m, ref handled);
         ShotMessage(t, m, ref handled);
@@ -79,6 +81,7 @@ public partial class MainWindow
     {
         ShowMedia(new JsonObject { ["none"] = true });
         PhotosGone();
+        LaptopGone();
     }
 
     /// <summary>A received file that answers a photo request. True when it was one.</summary>

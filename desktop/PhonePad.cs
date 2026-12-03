@@ -94,7 +94,13 @@ public sealed class PhonePad : IDisposable
                 _thread = new Thread(Run) { IsBackground = true, Name = "nyx-pad", Priority = ThreadPriority.AboveNormal };
                 _thread.Start();
             }
-            if (_queue.Count > 100) _queue.Clear(); // what matters is what's held now
+            if (_queue.Count > 100)
+            {
+                // each one says everything that's held, so older ones can go; plugging in and out can't
+                var keep = _queue.Where(q => q["t"]?.ToString() != "pad").TakeLast(20).ToList();
+                _queue.Clear();
+                foreach (var q in keep) _queue.Enqueue(q);
+            }
             _queue.Enqueue(m);
         }
         _wake.Set();

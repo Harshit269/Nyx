@@ -47,7 +47,11 @@ class MirrorService : Service() {
         private const val LONG_SIDE = 2160 // sharp text, close to the phone's own; still fine for Wi-Fi
         const val ACTION_STOP = "com.amak.phonebridge.MIRROR_STOP"
 
+        @Volatile private var keyAt = 0L
+        /** The laptop's key for one session. An offer nobody took up is forgotten after two minutes. */
         @Volatile var pendingKey: ByteArray? = null
+            get() = if (android.os.SystemClock.elapsedRealtime() - keyAt < 120_000) field else null
+            set(v) { field = v; keyAt = android.os.SystemClock.elapsedRealtime() }
         /** Set when the laptop wants the sound too ("With sound"): its own key, same sharing session. */
         @Volatile var pendingAudioKey: ByteArray? = null
         /** The laptop can show video (H.264); otherwise a JPEG per frame, as before. */

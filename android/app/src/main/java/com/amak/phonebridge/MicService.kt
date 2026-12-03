@@ -118,7 +118,12 @@ class MicService : Service() {
     fun begin() {
         if (streaming) return
         val svc = LinkService.instance
-        if (svc == null || !LinkService.onNetwork) { stopSelfNow(tell = false); return }
+        if (svc == null || !LinkService.onNetwork) {
+            val why = if (LinkService.linkKind.isEmpty()) "The laptop isn't linked right now." else "The microphone needs the Wi-Fi or USB link; Bluetooth is too slow."
+            android.os.Handler(mainLooper).post { android.widget.Toast.makeText(applicationContext, why, android.widget.Toast.LENGTH_LONG).show() }
+            stopSelfNow(tell = false)
+            return
+        }
         val key = pendingKey
         if (key == null) {
             svc.send(JSONObject().put("t", "mic_request"))

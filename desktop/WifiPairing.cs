@@ -58,6 +58,8 @@ public sealed class WifiPairing : IDisposable
             }, t.Token);
 
             var pub = await p.ReadAsync(t.Token);
+            if (pub["t"]?.ToString() == "nyx_pair_no" && pub["why"]?.ToString() == "closed")
+                throw new InvalidDataException("On the phone, open Nyx and tap Pair first.");
             if (pub["t"]?.ToString() != "nyx_pair_pub" || pub["phone"]?.ToString() != expectedPhoneId)
                 throw new InvalidDataException("The phone did not answer the pairing request.");
             byte[] pubPhone = Convert.FromBase64String(pub["pub"]!.ToString());

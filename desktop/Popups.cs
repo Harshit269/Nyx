@@ -237,6 +237,12 @@ public sealed class ToastWindow : FloatingPanel
         toast.Show();
     }
 
+    /// <summary>What it was about is over.</summary>
+    public static void Gone(string title, string from = "Nyx")
+    {
+        foreach (var t in Shown.Where(t => t._subject == from + "\n" + title).ToList()) t.Dismiss();
+    }
+
     /// <summary>Which open pop-ups (oldest first) make way for a new one: the same one, updated, then the oldest that may go.</summary>
     internal static List<int> Leaving(IReadOnlyList<(string Subject, bool Keep)> open, string subject)
     {

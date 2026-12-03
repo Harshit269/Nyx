@@ -72,17 +72,55 @@ public sealed class LaptopMedia : IDisposable
         {
             _session.MediaPropertiesChanged -= OnProps;
             _session.PlaybackInfoChanged -= OnPlayback;
+            _session.TimelinePropertiesChanged -= OnTimeline;
         }
         _session = next;
         if (_session != null)
         {
             _session.MediaPropertiesChanged += OnProps;
             _session.PlaybackInfoChanged += OnPlayback;
+            _session.TimelinePropertiesChanged += OnTimeline;
         }
     }
 
     void OnProps(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs e) => Later();
     void OnPlayback(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs e) => Later();
+
+    // apps say where they are every second or so; the phone only needs to hear when it jumped
+    void OnTimeline(GlobalSystemMediaTransportControlsSession s, TimelinePropertiesChangedEventArgs e)
+    {
+        if (At(s) is { } at && Jumped(_sentPos, _sentPlaying, DateTime.UtcNow - _sentAt, at.Pos)) Later();
+    }
+
+    long _sentPos = -1;
+    bool _sentPlaying;
+    DateTime _sentAt;
+
+    internal static bool Jumped(long sentPos, bool playing, TimeSpan ago, long pos) =>
+        sentPos < 0 || Math.Abs(pos - (sentPos + (playing ? ago.TotalMilliseconds : 0))) > 1500;
+
+    /// <summary>Where the song is and how long it is, in milliseconds; null when the app doesn't say.</summary>
+    static (long Pos, long Length)? At(GlobalSystemMediaTransportControlsSession s)
+    {
+        try
+        {
+            var t = s.GetTimelineProperties();
+            if (t == null || t.EndTime <= t.StartTime || t.EndTime - t.StartTime > TimeSpan.FromHours(24)) return null;
+            var pos = t.Position - t.StartTime;
+            var info = s.GetPlaybackInfo();
+            if (info?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+            {
+                var ago = DateTimeOffset.UtcNow - t.LastUpdatedTime;
+                if (ago > TimeSpan.Zero && ago < TimeSpan.FromHours(6)) pos += ago * (info.PlaybackRate ?? 1);
+            }
+            long length = (long)(t.EndTime - t.StartTime).TotalMilliseconds;
+            return (Math.Clamp((long)pos.TotalMilliseconds, 0, length), length);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>The song playing now, for its lyrics.</summary>
+    public (string Title, string Artist, string Album, int Seconds) Song { get; private set; } = ("", "", "", 0);
 
     // a skip changes several things at once: send them together
     void Later()
@@ -101,10 +139,12 @@ public sealed class LaptopMedia : IDisposable
             var o = new JsonObject { ["t"] = "pc_media" };
             var s = _session;
             GlobalSystemMediaTransportControlsSessionMediaProperties? p = null;
+            (long Pos, long Length)? at = null;
             try { if (s != null) p = await s.TryGetMediaPropertiesAsync(); } catch { p = null; }
             if (s == null || p == null || string.IsNullOrWhiteSpace(p.Title))
             {
                 o["none"] = true;
+                Song = ("", "", "", 0);
             }
             else
             {
@@ -117,10 +157,15 @@ public sealed class LaptopMedia : IDisposable
                 o["playing"] = info?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
                 o["canNext"] = c?.IsNextEnabled == true;
                 o["canPrev"] = c?.IsPreviousEnabled == true;
+                at = At(s);
+                if (at != null) { o["dur"] = at.Value.Length; o["canSeek"] = c?.IsPlaybackPositionEnabled == true; }
+                Song = (S(o, "title"), S(o, "artist"), S(o, "album"), (int)Math.Round((at?.Length ?? 0) / 1000.0));
             }
             string key = o.ToJsonString();
+            bool playing = o["playing"]?.GetValue<bool>() == true;
+            bool jumped = at != null && Jumped(_sentPos, _sentPlaying, DateTime.UtcNow - _sentAt, at.Value.Pos);
             string artKey = o["none"] == null ? (o["app"] + "|" + o["title"] + "|" + o["artist"]) : "";
-            if (!force && key == _lastSent && artKey == _artFor) return;
+            if (!force && !jumped && key == _lastSent && artKey == _artFor) return;
             if (artKey.Length > 0 && artKey != _artFor && p?.Thumbnail != null)
             {
                 var art = await ArtAsync(p.Thumbnail);
@@ -129,12 +174,15 @@ public sealed class LaptopMedia : IDisposable
             if (!Enabled) return; // switched off meanwhile
             _lastSent = key;
             _artFor = artKey;
+            if (at != null) o["pos"] = at.Value.Pos;
+            (_sentPos, _sentPlaying, _sentAt) = (at?.Pos ?? -1, playing, DateTime.UtcNow);
             Changed?.Invoke(o);
         }
         catch (Exception ex) { Diag.Log("laptop media: " + ex.Message); }
         finally { _gate.Release(); }
     }
 
+    static string S(JsonObject o, string k) => o[k]?.ToString() ?? "";
     static string Cut(string? s) => string.IsNullOrEmpty(s) ? "" : s.Length > 200 ? s[..200] : s;
 
     /// <summary>"Spotify", "Chrome"... from Windows' app id ("Spotify.exe", "...!App").</summary>
@@ -179,8 +227,8 @@ public sealed class LaptopMedia : IDisposable
         catch { return null; }
     }
 
-    /// <summary>play_pause, next or prev from the phone.</summary>
-    public async Task CommandAsync(string cmd)
+    /// <summary>play_pause, next, prev or seek (to so many milliseconds) from the phone.</summary>
+    public async Task CommandAsync(string cmd, int pos = 0)
     {
         var s = _session;
         if (s == null || !Enabled) return;
@@ -193,6 +241,10 @@ public sealed class LaptopMedia : IDisposable
                 case "pause": await s.TryPauseAsync(); break;
                 case "next": await s.TrySkipNextAsync(); break;
                 case "prev": await s.TrySkipPreviousAsync(); break;
+                case "seek":
+                    if (At(s) is { } at)
+                        await s.TryChangePlaybackPositionAsync((s.GetTimelineProperties().StartTime + TimeSpan.FromMilliseconds(Math.Clamp(pos, 0, at.Length))).Ticks);
+                    break;
             }
         }
         catch (Exception ex) { Diag.Log("laptop media: " + ex.Message); }
@@ -204,6 +256,7 @@ public sealed class LaptopMedia : IDisposable
         {
             _session.MediaPropertiesChanged -= OnProps;
             _session.PlaybackInfoChanged -= OnPlayback;
+            _session.TimelinePropertiesChanged -= OnTimeline;
         }
         _session = null;
         _mgr = null;

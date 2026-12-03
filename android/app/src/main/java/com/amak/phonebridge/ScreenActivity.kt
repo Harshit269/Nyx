@@ -50,7 +50,11 @@ class ScreenActivity : Activity() {
         private const val NOTIF_ID = 4712
         private const val MAX_FRAME = 8 * 1024 * 1024
 
+        @Volatile private var keyAt = 0L
+        /** The laptop's key for one session. An offer nobody took up is forgotten after two minutes. */
         @Volatile private var pendingKey: ByteArray? = null
+            get() = if (android.os.SystemClock.elapsedRealtime() - keyAt < 120_000) field else null
+            set(v) { field = v; keyAt = android.os.SystemClock.elapsedRealtime() }
         @Volatile private var current: ScreenActivity? = null
         /** Start with the laptop's sound? Null: this laptop's Nyx can't send it. */
         @Volatile private var soundOffer: Boolean? = null

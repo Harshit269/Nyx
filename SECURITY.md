@@ -18,6 +18,13 @@ a week.
 - **A laptop you never approved** can't link over Bluetooth without your tap on the phone.
 - **A copied settings file** on the laptop is useless to another Windows account or PC:
   pairing secrets are sealed with DPAPI.
+- **Pairing requests** are only taken for two minutes after you press Pair on the phone (or while Nyx is open there with
+  nothing paired yet), and one device can hold only two unverified connections. Until then its announcements carry no name.
+- **Pairing keys on the phone** are locked with Android's Keystore where it works, else kept in Nyx's private storage.
+- **Laptop files** are off until you switch them on and add folders. The phone can look and copy, never change; only over
+  a verified Wi-Fi or USB link. Links, hidden and system items are left out, and whole drives, your user folder and apps'
+  folders can't be added.
+- **Received programs and scripts** get Windows' "from the internet" mark.
 - **Backups:** the phone app's data is excluded from cloud backup and device transfer.
 - **Streams** (mirroring, second screen, webcam, microphone, phone sound) each use a fresh
   32-byte key sent inside the encrypted link, AES-256-GCM per frame, with replays dropped.

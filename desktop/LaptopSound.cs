@@ -259,6 +259,23 @@ public sealed class LaptopSound : IDisposable
             }
         }
 
+        /// <summary>The slider in Windows' volume, 0 to 1.</summary>
+        public float Volume
+        {
+            get
+            {
+                var v = (IAudioEndpointVolume)Activate(typeof(IAudioEndpointVolume).GUID);
+                try { Marshal.ThrowExceptionForHR(v.GetMasterVolumeLevelScalar(out float f)); return f; }
+                finally { Marshal.ReleaseComObject(v); }
+            }
+            set
+            {
+                var v = (IAudioEndpointVolume)Activate(typeof(IAudioEndpointVolume).GUID);
+                try { var who = Guid.Empty; Marshal.ThrowExceptionForHR(v.SetMasterVolumeLevelScalar(Math.Clamp(value, 0, 1), ref who)); }
+                finally { Marshal.ReleaseComObject(v); }
+            }
+        }
+
         public Capture Loopback() => new((IAudioClient)Activate(typeof(IAudioClient).GUID));
 
         public void Dispose() => Marshal.ReleaseComObject(_dev);

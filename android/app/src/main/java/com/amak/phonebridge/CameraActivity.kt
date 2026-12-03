@@ -67,7 +67,11 @@ class CameraActivity : Activity() {
         private const val W = 1280
         private const val H = 720
 
+        @Volatile private var keyAt = 0L
+        /** The laptop's key for one session. An offer nobody took up is forgotten after two minutes. */
         @Volatile private var pendingKey: ByteArray? = null
+            get() = if (android.os.SystemClock.elapsedRealtime() - keyAt < 120_000) field else null
+            set(v) { field = v; keyAt = android.os.SystemClock.elapsedRealtime() }
         @Volatile private var current: CameraActivity? = null
 
         fun offer(c: Context, key: ByteArray) {

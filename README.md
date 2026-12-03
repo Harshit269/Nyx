@@ -4,7 +4,7 @@ Your Android phone and your Windows laptop, linked. Nyx is named after Pluto's s
 moon: the laptop is the planet, the phone is its moon.
 
 No account, no cloud. The phone and the laptop talk to each other directly, over your
-own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.8.1**.
+own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.9.0**.
 
 | On the laptop | On the phone |
 |---|---|
@@ -20,13 +20,13 @@ own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.8.1**.
 | **Shared clipboard** both ways | Share a web link to Nyx and it **opens in the laptop's browser** |
 | **Right-click any link: Open link on phone** (Chrome, Vivaldi, Edge, Brave extension), or Share > Nyx | |
 | **Lock when you walk away** with your phone (optional) | **Mousepad**: pointer, keyboard, media keys and slide clicker for the laptop |
-| **Now playing**: the phone's music, play/pause and skip, with **lyrics** lit up as they're sung; also in Windows' media controls and media keys | **Playing on your laptop**: the laptop's music, with play/pause and skip, also in Android's media controls |
+| **Now playing**: the phone's music, play/pause and skip, with **lyrics** lit up as they're sung; also in Windows' media controls and media keys | **Playing on your laptop**: the laptop's music with a seek bar and **lyrics** lit up as they're sung, also in Android's media controls |
 | **Photos from your phone**: every album, click a picture to open, copy, share or delete it (optional) | **Laptop screenshots**: see, save, share or delete them |
 | **Ctrl + Alt + S**: select part of the screen, and your phone asks whether to share it | **Controller**: play the laptop's games, in an Xbox or PlayStation layout |
 | **Your own home page**: move, resize, add and remove its widgets | |
-| Pick **Wi-Fi or the USB cable** from the link pill (green dot when linked) | |
-| Starts with Windows, lives in the tray (double-click to open) | |
-| iPhone notifications too (beta, no iPhone app needed) | |
+| Pick **Wi-Fi or the USB cable** from the link pill (green dot when linked) | **Home you arrange yourself**: laptop status, volume, brightness, shortcuts and how busy it is |
+| Starts with Windows, lives in the tray (double-click to open) | **Find laptop** (it rings, even when muted) and **Laptop files** (look in folders you choose there, save copies) |
+| iPhone notifications too (beta, no iPhone app needed) | Home screen widget, Quick Settings buttons, and linking over the phone's own hotspot |
 
     desktop/   Windows app: C# .NET 8, WPF (Windows 10 2004+ / Windows 11)
     android/   Phone app: Kotlin, Android 8+, no third-party libraries
@@ -73,7 +73,8 @@ settings**, then allow it. The app's Set up card takes you there.
 ## Pairing
 
 1. Phone and laptop on the same Wi-Fi, Bridge on in the phone app.
-2. The laptop's Overview shows your phone under "On your Wi-Fi". Press **Pair**.
+2. The laptop's Overview shows your phone under "On your Wi-Fi". Press **Pair**. (To pair another laptop later,
+   first tap **Settings > Pair another laptop** on the phone: it takes requests for two minutes.)
 3. Both screens show a 6-digit code. If they match, allow it on the phone.
 
 From then on they link up by themselves whenever both are on the same Wi-Fi, and the
@@ -489,7 +490,7 @@ One laptop test listens on Nyx's discovery port, so close Nyx before running the
 `dist/release/`: `Nyx-windows-x64.exe` (one self-contained exe, nothing else to
 install) and `Nyx-phone.apk`.
 
-**Automatic.** Publish a release on GitHub (tag like `v1.8.1`) and the *Release* workflow
+**Automatic.** Publish a release on GitHub (tag like `v1.9.0`) and the *Release* workflow
 builds both and attaches them. The *CI* workflow runs all tests on every push.
 
 **Phone signing.** Phones only install signed APKs. Create a release key once (see
@@ -502,7 +503,7 @@ Never commit the keystore or its passwords. Keep a backup: without it you can't 
 updates that install over the old app.
 
 **Update notices.** People are told once a published release (not a draft or pre-release) has a tag
-like `v1.8.1` and both files attached. Raise `<Version>` in `desktop/PhoneBridge.csproj` and
+like `v1.9.0` and both files attached. Raise `<Version>` in `desktop/PhoneBridge.csproj` and
 `versionName` **and** `versionCode` in `android/app/build.gradle.kts` first: an app that doesn't know
 it's the new version would keep offering it.
 

@@ -43,7 +43,7 @@ public static class SendQueue
         {
             try { AddNote(false, Encoding.UTF8.GetString(Convert.FromBase64String(line[TextTag.Length..]))); } catch { }
         }
-        else if (line.Length < 1024 && files.Count < 20) files.Add(line);
+        else if (line.Length < 1024 && files.Count < 200) files.Add(line);
     }
 
     /// <summary>Raised (on a background thread) when files arrive from a second launch.</summary>
@@ -53,7 +53,7 @@ public static class SendQueue
     {
         lock (Gate)
             foreach (var p in paths)
-                if (p.Length > 0 && !_waiting.Contains(p, StringComparer.OrdinalIgnoreCase) && _waiting.Count < 50) _waiting.Add(p);
+                if (p.Length > 0 && !_waiting.Contains(p, StringComparer.OrdinalIgnoreCase) && _waiting.Count < 200) _waiting.Add(p);
     }
 
     /// <summary>Everything waiting that still exists, and empties the queue.</summary>
@@ -61,7 +61,7 @@ public static class SendQueue
     {
         lock (Gate)
         {
-            var all = _waiting.Where(File.Exists).Take(20).ToList();
+            var all = _waiting.Where(File.Exists).Take(200).ToList();
             _waiting.Clear();
             return all;
         }

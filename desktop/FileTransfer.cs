@@ -143,6 +143,7 @@ public static class FileTransfer
                 {
                     string final = File.Exists(f.Final) ? UniquePath(Path.GetDirectoryName(f.Final)!, f.Name) : f.Final;
                     File.Move(f.Temp, final);
+                    MarkFromElsewhere(final);
                     return (Done(id, true, "Saved on the laptop in Downloads\\Nyx."), new Received(Path.GetFileName(final), final, true, "Saved in Downloads\\Nyx.", f.Req));
                 }
                 catch (Exception ex)
@@ -158,6 +159,19 @@ public static class FileTransfer
                 return (null, gone?.Req != null ? new Received(gone.Name, null, false, "The phone stopped sending it.", gone.Req) : null);
         }
         return (null, null);
+    }
+
+    static readonly HashSet<string> Runs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".msi", ".msix", ".appx", ".bat", ".cmd", ".com", ".scr", ".pif", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta",
+        ".lnk", ".url", ".reg", ".jar", ".cpl", ".dll", ".iso", ".img", ".vhd", ".vhdx", ".docm", ".xlsm", ".pptm", ".chm", ".msc"
+    };
+
+    /// <summary>Things that can run get Windows' "from the internet" mark, so it asks before running them.</summary>
+    internal static void MarkFromElsewhere(string path)
+    {
+        if (!Runs.Contains(Path.GetExtension(path))) return;
+        try { File.WriteAllText(path + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n"); } catch { } // not on a drive that keeps marks
     }
 
     /// <summary>Throws away every half-received file (the link ended).</summary>

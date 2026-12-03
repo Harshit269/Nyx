@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_back"
+    android:gravity="center_vertical"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        tools:ignore="UseCompoundDrawables">
+
+        <LinearLayout
+            android:id="@+id/w_head"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/w_name"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:text="@string/w_laptop"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/w_state"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="#9A9A9A"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/w_lock"
+            style="@style/WidgetButton"
+            android:contentDescription="@string/w_lock"
+            android:src="@drawable/ic_lock" />
+
+        <ImageButton
+            android:id="@+id/w_sleep"
+            style="@style/WidgetButton"
+            android:contentDescription="@string/w_sleep"
+            android:src="@drawable/ic_moon" />
+
+        <ImageButton
+            android:id="@+id/w_pad"
+            style="@style/WidgetButton"
+            android:contentDescription="@string/w_pad"
+            android:src="@drawable/ic_touchpad" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/w_music"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/w_song"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp" />
+
+        <ImageButton
+            android:id="@+id/w_prev"
+            style="@style/WidgetButton"
+            android:contentDescription="@string/w_prev"
+            android:src="@drawable/ic_prev" />
+
+        <ImageButton
+            android:id="@+id/w_play"
+            style="@style/WidgetButton"
+            android:contentDescription="@string/w_play"
+            android:src="@drawable/ic_play" />
+
+        <ImageButton
+            android:id="@+id/w_next"
+            style="@style/WidgetButton"
+            android:contentDescription="@string/w_next"
+            android:src="@drawable/ic_next" />
+    </LinearLayout>
+</LinearLayout>

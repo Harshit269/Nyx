@@ -35,8 +35,8 @@ import android.widget.Toast
  * Nyx on the phone, in the laptop app's Nothing-style system: black canvas (or light,
  * following the phone), rounded tiles, dot-matrix type, one red accent.
  *
- * Three tabs: Home (the link, anything that needs you, shortcuts, laptop controls and its
- * on/off log), Tools (everything the phone can do for the laptop) and Settings.
+ * Three tabs: Home (a remote for the laptop: what plays there, its volume and brightness, the
+ * things you use most, and how it's doing), Tools (everything else) and Settings.
  */
 class MainActivity : Activity() {
 
@@ -79,6 +79,10 @@ class MainActivity : Activity() {
     private lateinit var headDot: PulseDot
     private lateinit var heroWord: DotTextView
     private lateinit var heroName: TextView
+    private lateinit var heroBattery: LinearLayout
+    private lateinit var heroBar: DotBar
+    private lateinit var heroPct: TextView
+    private lateinit var heroGo: TextView
     private lateinit var heroDetail: TextView
     private lateinit var bridgeSwitch: PillSwitch
 
@@ -93,11 +97,13 @@ class MainActivity : Activity() {
 
     private val controlTiles = mutableListOf<View>()
     private lateinit var wakeTile: View
+    private lateinit var findTile: View
     private lateinit var laptopResult: TextView
 
     private lateinit var wallThumb: ImageView
     private lateinit var pictureText: TextView
     private lateinit var realWallpaper: TextView
+    private lateinit var backToWall: TextView
 
     private lateinit var logList: LinearLayout
 
@@ -123,11 +129,18 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility = if (dark) 0 else
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
 
-        val home = page(
-            header(), update(), hero(), approval(), setup(), requests(), laptopMusic(), shortcuts(), controls(), log())
-        val tools = page(title("Tools"), shareTools(), phoneTools())
-        val settings = page(title("Settings"), looks(), sharing(), music(), picture(), updateSettings(),
-            text("Nyx " + versionName() + "\nNo account, no cloud. Everything stays between your phone and laptop.", 12f, P.text2).also { it.gravity = Gravity.CENTER })
+        // on a wide screen (a tablet, or the phone on its side) Home and Settings are two columns
+        homeViews = linkedMapOf("status" to hero(), "music" to laptopMusic(), "volume" to volumeCard(), "brightness" to brightCard(),
+            "shortcuts" to shortcuts(), "controls" to controls(), "stats" to stats(), "log" to log())
+        homeBox = LinearLayout(this)
+        homeBox.orientation = LinearLayout.VERTICAL
+        val home = page(listOf(header(), update(), approval(), setup(), requests()), emptyList(), emptyList(), homeBox)
+        val tools = page(listOf(title("Tools"), text("Hold a tool to put it on Home.", 13f, P.text2)), toolGroups(), listOf(0, 1, 0, 1))
+        val settings = page(listOf(title("Settings")),
+            listOf(looks(), sharing(), music(), picture(), quick(), pairing(), updateSettings()), listOf(0, 0, 0, 1, 1, 1, 1),
+            text("Nyx " + versionName() + "\nNo account and no Nyx server. Your messages, calls, photos and files go only between this phone and your laptop. " +
+                "Online, Nyx asks GitHub for updates and YouTube for a video's picture; the laptop asks LRCLIB for lyrics. You can switch off the first two here.",
+                12f, P.text2).also { it.gravity = Gravity.CENTER })
         pages = listOf(home, tools, settings)
 
         val stack = FrameLayout(this)
@@ -137,10 +150,33 @@ class MainActivity : Activity() {
         root.setBackgroundColor(P.canvas)
         root.fitsSystemWindows = true
         root.addView(stack, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(tabBar(), LinearLayout.LayoutParams(-1, dp(64)))
+        val foot = FrameLayout(this)
+        tabsView = tabBar()
+        foot.addView(tabsView, FrameLayout.LayoutParams(-1, -1))
+        editBar = homeEditBar()
+        foot.addView(editBar, FrameLayout.LayoutParams(-1, -1))
+        root.addView(foot, LinearLayout.LayoutParams(-1, dp(64)))
         setContentView(root)
+        buildHome()
         showTab(savedInstanceState?.getInt("tab") ?: 0)
+        if (savedInstanceState == null) rise(pages[tab])
         handleMicStart(intent)
+        if (savedInstanceState == null && Pairing.current(this) == null &&
+            !getSharedPreferences("ui", MODE_PRIVATE).getBoolean("welcomed", false))
+            startActivity(Intent(this, SetupActivity::class.java))
+    }
+
+    /** Cards come up one after another. Nothing moves when Android's animations are off. */
+    private fun rise(p: ScrollView) {
+        if (!motionOn()) return
+        val cards = (p.getChildAt(0) as LinearLayout).let { c -> (0 until c.childCount).map { c.getChildAt(it) } }
+            .flatMap { v -> if (v === homeBox) (0 until homeBox.childCount).map { homeBox.getChildAt(it) } else listOf(v) }
+        for ((i, v) in cards.withIndex()) {
+            v.alpha = 0f
+            v.translationY = dpf(18f)
+            v.animate().alpha(1f).translationY(0f).setStartDelay(minOf(i, 8) * 45L).setDuration(320)
+                .setInterpolator(DecelerateInterpolator(1.8f)).withEndAction { v.animate().setStartDelay(0) }.start()
+        }
     }
 
     // -------------------------------------------------------------------- tabs
@@ -149,11 +185,217 @@ class MainActivity : Activity() {
     private val tabs = mutableListOf<LinearLayout>()
     private var tab = 0
 
-    private fun page(vararg parts: View): ScrollView {
+    // ---------------------------------------------------------- Home as you arranged it
+
+    private lateinit var homeViews: Map<String, View>
+    private lateinit var homeBox: LinearLayout
+    private lateinit var tabsView: View
+    private lateinit var editBar: View
+    private var editing = false
+    private val cells = LinkedHashMap<String, FrameLayout>()
+    private val cardNames = mapOf("status" to "Laptop", "music" to "Now playing", "volume" to "Volume", "brightness" to "Brightness",
+        "shortcuts" to "Shortcuts", "controls" to "Control the laptop", "stats" to "How it's doing", "log" to "On and off")
+
+    private fun homeCards() = HomeCards.parse(getSharedPreferences("ui", MODE_PRIVATE).getString("home", null))
+
+    private fun saveHome(c: List<HomeCards.Card>) {
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putString("home", HomeCards.save(c)).apply()
+        buildHome()
+    }
+
+    private fun buildHome() {
+        for (v in homeViews.values) (v.parent as? android.view.ViewGroup)?.removeView(v)
+        homeBox.removeAllViews()
+        cells.clear()
+        val cards = homeCards()
+        fun cell(c: HomeCards.Card): FrameLayout {
+            val f = FrameLayout(this)
+            f.addView(homeViews.getValue(c.id), FrameLayout.LayoutParams(-1, -1).also { it.topMargin = dp(12) })
+            if (editing) f.addView(editCover(c), FrameLayout.LayoutParams(-1, -1).also { it.topMargin = dp(12) })
+            cells[c.id] = f
+            return f
+        }
+        if (wide) {
+            val two = LinearLayout(this)
+            two.isBaselineAligned = false
+            val cols = List(2) { LinearLayout(this).also { c -> c.orientation = LinearLayout.VERTICAL } }
+            for ((i, c) in cards.filter { !it.hidden }.withIndex()) cols[i % 2].addView(cell(c), margins())
+            for ((n, c) in cols.withIndex()) two.addView(c, LinearLayout.LayoutParams(0, -2, 1f).also { if (n == 1) it.marginStart = dp(12) })
+            homeBox.addView(two, margins())
+        } else for (line in HomeCards.rows(cards)) {
+            if (line.size == 1) { homeBox.addView(cell(line[0]), margins()); continue }
+            val r = LinearLayout(this)
+            r.isBaselineAligned = false
+            for ((i, c) in line.withIndex()) r.addView(cell(c), LinearLayout.LayoutParams(0, -1, 1f).also { if (i > 0) it.marginStart = dp(12) })
+            homeBox.addView(r, margins())
+        }
+        if (editing) {
+            val away = cards.filter { it.hidden }
+            if (away.isNotEmpty()) homeBox.addView(group("Add to Home", away.map { c ->
+                row(R.drawable.ic_grid, cardNames.getValue(c.id), "") { saveHome(HomeCards.hide(cards, c.id, false)) }.also { r -> valueOf(r, "+") }
+            }), margins(top = 18))
+            homeBox.addView(text("Drag a card to move it. Tools has more to put under Shortcuts: hold one there.", 13f, P.text2).also { it.gravity = Gravity.CENTER }, margins(top = 18))
+        } else {
+            val edit = button("Edit Home", primary = false, small = true)
+            edit.setOnClickListener { editHome(true) }
+            val box = LinearLayout(this)
+            box.gravity = Gravity.CENTER
+            box.addView(edit, LinearLayout.LayoutParams(-2, dp(44)))
+            homeBox.addView(box, margins(top = 20))
+        }
+        renderShortcuts()
+        fitCells()
+    }
+
+    /** A card with nothing to show (no music, say) takes no room, except while you're arranging. */
+    private fun fitCells() {
+        for ((id, f) in cells) {
+            val want = if (editing || homeViews.getValue(id).visibility != View.GONE) View.VISIBLE else View.GONE
+            if (f.visibility != want) f.visibility = want
+        }
+    }
+
+    private fun editHome(on: Boolean) {
+        if (editing == on) return
+        editing = on
+        tabsView.visibility = if (on) View.INVISIBLE else View.VISIBLE
+        editBar.visibility = if (on) View.VISIBLE else View.GONE
+        buildHome()
+    }
+
+    private fun homeEditBar(): View {
+        val bar = LinearLayout(this)
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setPadding(dp(16), 0, dp(16), dp(6))
+        val reset = button("Start over", primary = false)
+        reset.setOnClickListener { saveHome(HomeCards.parse(null)) }
+        val done = button("Done", primary = true)
+        done.setOnClickListener { editHome(false) }
+        bar.addView(reset, LinearLayout.LayoutParams(0, dp(48), 1f).also { it.marginEnd = dp(8) })
+        bar.addView(done, LinearLayout.LayoutParams(0, dp(48), 1f))
+        bar.visibility = View.GONE
+        return bar
+    }
+
+    /** Over a card while arranging: its buttons, and the finger that drags it. */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun editCover(c: HomeCards.Card): View {
+        val cover = FrameLayout(this)
+        fun frame(red: Boolean) = GradientDrawable().also {
+            it.setColor((P.canvas and 0xFFFFFF) or 0xD6000000.toInt())
+            it.cornerRadius = dpf(26f)
+            it.setStroke(dp(2), if (red) P.red else P.text2, dpf(3f), dpf(5f))
+        }
+        cover.background = frame(false)
+        cover.minimumHeight = dp(108)
+        cover.isClickable = true
+        val name = cardNames.getValue(c.id)
+        cover.contentDescription = "$name card"
+        val inner = LinearLayout(this)
+        inner.orientation = LinearLayout.VERTICAL
+        inner.gravity = Gravity.CENTER
+        inner.addView(text(name, 15f, P.ink, bold = true).also { it.gravity = Gravity.CENTER; it.maxLines = 1; it.ellipsize = android.text.TextUtils.TruncateAt.END })
+        val btns = LinearLayout(this)
+        btns.gravity = Gravity.CENTER
+        fun b(sign: String, says: String, go: () -> Unit) {
+            val v = text(sign, 17f, P.ink, bold = true)
+            v.gravity = Gravity.CENTER
+            v.contentDescription = says
+            v.background = RippleDrawable(ColorStateList.valueOf(P.line), rounded(P.tile2, P.line, 20), null)
+            v.setOnClickListener { go() }
+            btns.addView(v, LinearLayout.LayoutParams(dp(38), dp(40)).also { it.marginStart = dp(1); it.marginEnd = dp(1) })
+        }
+        b("↑", "Move $name up") { saveHome(HomeCards.step(homeCards(), c.id, -1)) }
+        b("↓", "Move $name down") { saveHome(HomeCards.step(homeCards(), c.id, 1)) }
+        if (!wide && c.id in HomeCards.CAN_HALVE)
+            b(if (c.half) "↔" else "½", if (c.half) "Make $name full width" else "Make $name half width") { saveHome(HomeCards.size(homeCards(), c.id)) }
+        b("−", "Hide $name") { saveHome(HomeCards.hide(homeCards(), c.id, true)) }
+        inner.addView(btns, margins(top = 8))
+        cover.addView(inner, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+
+        var x0 = 0f; var y0 = 0f; var scroll0 = 0
+        var lifted = false
+        var target: String? = null
+        var lastX = 0f; var lastY = 0f
+        val page by lazy { pages[0] }
+        fun at(x: Float, y: Float): String? {
+            val p = IntArray(2)
+            return cells.entries.firstOrNull { (id, f) ->
+                if (id == c.id) return@firstOrNull false
+                f.getLocationOnScreen(p)
+                x >= p[0] && x < p[0] + f.width && y >= p[1] && y < p[1] + f.height
+            }?.key
+        }
+        fun paint(id: String?, red: Boolean) { (id?.let { cells[it] }?.getChildAt(1))?.background = frame(red) }
+        fun follow() {
+            val cell = cells[c.id] ?: return
+            cell.translationX = lastX - x0
+            cell.translationY = lastY - y0 + (page.scrollY - scroll0)
+            val t = at(lastX, lastY)
+            if (t != target) { paint(target, false); target = t; paint(t, true) }
+        }
+        val edge = object : Runnable { // near the top or bottom the page moves along
+            override fun run() {
+                if (!lifted) return
+                val p = IntArray(2)
+                page.getLocationOnScreen(p)
+                val by = if (lastY < p[1] + dp(90)) -dp(9) else if (lastY > p[1] + page.height - dp(90)) dp(9) else 0
+                if (by != 0) { page.scrollBy(0, by); follow() }
+                cover.postDelayed(this, 16)
+            }
+        }
+        cover.setOnTouchListener { v, e ->
+            lastX = e.rawX; lastY = e.rawY
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { x0 = e.rawX; y0 = e.rawY; scroll0 = page.scrollY; v.postDelayed({
+                    // held for a moment: it's being picked up (a quick swipe still scrolls the page)
+                    if (v.isPressed && cells[c.id] != null && !lifted) {
+                        lifted = true
+                        scroll0 = page.scrollY
+                        v.parent.requestDisallowInterceptTouchEvent(true)
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                        val cell = cells.getValue(c.id)
+                        cell.elevation = dpf(12f)
+                        cell.animate().scaleX(1.02f).scaleY(1.02f).setDuration(120).start()
+                        (cell.parent as? View)?.elevation = dpf(12f)
+                        v.post(edge)
+                    } }, 180) }
+                MotionEvent.ACTION_MOVE -> if (lifted) follow()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (lifted) {
+                    lifted = false
+                    val t = if (e.actionMasked == MotionEvent.ACTION_UP) target else null
+                    v.isPressed = false
+                    v.post { if (t != null) saveHome(HomeCards.move(homeCards(), c.id, t)) else buildHome() }
+                    return@setOnTouchListener true
+                }
+            }
+            false
+        }
+        return cover
+    }
+
+    private val wide get() = resources.configuration.screenWidthDp >= 600
+
+    /** [top] across, then [cards] (in two columns on a wide screen, [side] says which), then [end]. */
+    private fun page(top: List<View>, cards: List<View>, side: List<Int>, end: View? = null): ScrollView {
         val col = LinearLayout(this)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(16), dp(20), dp(16), dp(24))
-        for ((i, v) in parts.withIndex()) col.addView(v, margins(top = if (i == 0) 0 else 12, bottom = if (i == 0) 8 else 0))
+        col.setPadding(dp(if (wide) 28 else 16), dp(20), dp(if (wide) 28 else 16), dp(24))
+        for ((i, v) in top.withIndex()) col.addView(v, margins(top = if (i == 0) 0 else if (v is TextView) 2 else 12, bottom = if (i == 0) 8 else 0))
+        if (!wide) for (v in cards) col.addView(v, margins(top = 12))
+        else {
+            val two = LinearLayout(this)
+            two.orientation = LinearLayout.HORIZONTAL
+            two.isBaselineAligned = false
+            for (n in 0..1) {
+                val c = LinearLayout(this)
+                c.orientation = LinearLayout.VERTICAL
+                for ((i, v) in cards.withIndex()) if (side[i] == n) c.addView(v, margins(top = 12))
+                two.addView(c, LinearLayout.LayoutParams(0, -2, 1f).also { if (n == 1) it.marginStart = dp(12) })
+            }
+            col.addView(two, margins())
+        }
+        if (end != null) col.addView(end, margins(top = if (end is TextView) 18 else 0))
         return ScrollView(this).also {
             it.isFillViewport = true
             it.isVerticalScrollBarEnabled = false
@@ -190,6 +432,7 @@ class MainActivity : Activity() {
     private fun showTab(i: Int) {
         val n = i.coerceIn(0, pages.size - 1)
         val changed = n != tab
+        val way = if (n > tab) 1 else -1
         tab = n
         for ((j, p) in pages.withIndex()) p.visibility = if (j == n) View.VISIBLE else View.GONE
         for ((j, t) in tabs.withIndex()) {
@@ -199,8 +442,10 @@ class MainActivity : Activity() {
             (t.getChildAt(1) as TextView).setTextColor(color)
         }
         if (!changed) return
+        if (!motionOn()) return
         pages[n].alpha = 0f
-        pages[n].animate().alpha(1f).setDuration(160).setInterpolator(DecelerateInterpolator()).start()
+        pages[n].translationX = dpf(28f) * way
+        pages[n].animate().alpha(1f).translationX(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -211,7 +456,7 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         @Suppress("DEPRECATION")
-        if (tab != 0) showTab(0) else super.onBackPressed()
+        if (editing) editHome(false) else if (tab != 0) showTab(0) else super.onBackPressed()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -238,7 +483,7 @@ class MainActivity : Activity() {
                         android.net.Uri.fromParts("package", packageName, null)))
                 }
                 .setNegativeButton("Keep on", null)
-                .show()
+                .keep()
             return
         }
         val perms = if (android.os.Build.VERSION.SDK_INT >= 34)
@@ -305,6 +550,12 @@ class MainActivity : Activity() {
         super.onResume()
         // watching for copies has to start (or restart) while Nyx is in front on Android 13+
         ClipAuto.start(this, inFront = true)
+        Announce.inFront = true
+        PcState.onChange = { renderPc() }
+        PcState.onRefused = { toast("Control from the phone is off on the laptop: Nyx > Settings there.") }
+        PcState.onSilent = { toast("The laptop didn't answer. It needs Nyx 1.9.") }
+        PcState.watch(true, false)
+        renderPc()
         autoClipButton?.text = autoClipLabel()
         photosButton?.text = photosLabel()
         refreshMicButton()
@@ -328,13 +579,6 @@ class MainActivity : Activity() {
         val canRead = Wallpaper.canReadWallpaper()
         if (canRead && !hadWallpaperAccess) LinkService.instance?.sendWallpaper()
         hadWallpaperAccess = canRead
-        // ask once, after the app is set up: the laptop's phone card looks empty without it
-        val ui = getSharedPreferences("ui", MODE_PRIVATE)
-        if (!canRead && !Wallpaper.hasCustom(this) && Build.VERSION.SDK_INT >= 30 &&
-            LinkService.instance != null && !ui.getBoolean("asked_wallpaper", false)) {
-            ui.edit().putBoolean("asked_wallpaper", true).apply()
-            askWallpaperAccess()
-        }
     }
 
     private var hadWallpaperAccess = false
@@ -342,6 +586,11 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         handler.removeCallbacks(tick)
+        Announce.inFront = false
+        PcState.onChange = null
+        PcState.onRefused = null
+        PcState.onSilent = null
+        PcState.watch(false)
         LinkService.onLaptopEvent = null
         LaptopMedia.onChange = null
         Updates.onChange = null
@@ -388,11 +637,11 @@ class MainActivity : Activity() {
         t.addView(caption("Updates"))
         updateState = text("", 13f, P.text2)
         t.addView(updateState, margins(top = 8, bottom = 4))
-        val daily = row(R.drawable.ic_refresh, "Check once a day", "") { Updates.setAuto(this, !Updates.auto(this)); renderUpdate() }
+        val daily = row(R.drawable.ic_refresh, "Check once a day", "Asks GitHub for the newest version") { Updates.setAuto(this, !Updates.auto(this)); renderUpdate() }
         updateAuto = valueOf(daily, "")
         t.addView(daily)
         t.addView(divider())
-        t.addView(row(R.drawable.ic_check, "Check now", "") { Updates.check(this, byHand = true) })
+        t.addView(row(R.drawable.ic_check, "Check now", "Looks for a newer Nyx") { Updates.check(this, byHand = true) })
         return t
     }
 
@@ -430,7 +679,7 @@ class MainActivity : Activity() {
                     } catch (e: Exception) { updateAfterAllow = false; toast("Open Android's settings and allow Nyx to install unknown apps.") }
                 }
                 .setNegativeButton("Not now", null)
-                .show()
+                .keep()
             return
         }
         Updates.clearNotice(this)
@@ -446,6 +695,11 @@ class MainActivity : Activity() {
 
     private lateinit var musicTile: LinearLayout
     private lateinit var musicArt: ImageView
+    private lateinit var musicBack: ImageView
+    private lateinit var musicShade: View
+    private lateinit var musicCap: TextView
+    private lateinit var musicSeek: DotSeek
+    private var musicArtShown: Bitmap? = null
     private lateinit var musicTitle: TextView
     private lateinit var musicArtist: TextView
     private lateinit var musicPrev: ImageView
@@ -456,7 +710,23 @@ class MainActivity : Activity() {
     private fun laptopMusic(): View {
         val t = tile()
         musicTile = t
-        t.addView(caption("Playing on your laptop"))
+        t.setPadding(0, 0, 0, 0)
+        t.clipToOutline = true
+        val box = FrameLayout(this)
+        musicBack = ImageView(this)
+        musicBack.scaleType = ImageView.ScaleType.CENTER_CROP
+        musicBack.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        val inner = LinearLayout(this)
+        inner.orientation = LinearLayout.VERTICAL
+        inner.setPadding(dp(20), dp(18), dp(20), dp(18))
+        musicShade = View(this)
+        // the card decides the height; the cover behind only fills it
+        box.addView(FillBehind(this, musicBack), FrameLayout.LayoutParams(-1, -1))
+        box.addView(FillBehind(this, musicShade), FrameLayout.LayoutParams(-1, -1))
+        box.addView(inner, FrameLayout.LayoutParams(-1, -2))
+        t.addView(box)
+        musicCap = caption("Playing on your laptop")
+        inner.addView(musicCap)
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
@@ -467,15 +737,19 @@ class MainActivity : Activity() {
             override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, dpf(14f))
         }
         musicArt.clipToOutline = true
-        row.addView(musicArt, LinearLayout.LayoutParams(dp(60), dp(60)))
+        row.addView(musicArt, LinearLayout.LayoutParams(dp(64), dp(64)))
         val texts = LinearLayout(this)
         texts.orientation = LinearLayout.VERTICAL
-        musicTitle = text("", 16f, P.ink, bold = true).also { it.maxLines = 1; it.ellipsize = android.text.TextUtils.TruncateAt.END }
+        musicTitle = text("", 17f, P.ink, bold = true).also { it.maxLines = 1; it.ellipsize = android.text.TextUtils.TruncateAt.END }
         musicArtist = text("", 13f, P.text2).also { it.maxLines = 1; it.ellipsize = android.text.TextUtils.TruncateAt.END }
         texts.addView(musicTitle)
         texts.addView(musicArtist, margins(top = 2))
         row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).also { it.marginStart = dp(14) })
-        t.addView(row, margins(top = 12))
+        inner.addView(row, margins(top = 12))
+        musicSeek = DotSeek(this)
+        musicSeek.contentDescription = "Position in the song"
+        musicSeek.onSeek = { LaptopMedia.seek(it) }
+        inner.addView(musicSeek, margins(top = 8))
 
         val btns = LinearLayout(this)
         btns.orientation = LinearLayout.HORIZONTAL
@@ -484,9 +758,25 @@ class MainActivity : Activity() {
         musicNext = mediaButton(R.drawable.ic_next, primary = false, "Next") { LaptopMedia.command("next") }
         for ((i, b) in listOf(musicPrev, musicPlay, musicNext).withIndex())
             btns.addView(b, LinearLayout.LayoutParams(0, dp(48), 1f).also { if (i > 0) it.marginStart = dp(8) })
-        t.addView(btns, margins(top = 14))
+        inner.addView(btns, margins(top = 8))
+        val lyrics = button("Lyrics", primary = false, small = true)
+        lyrics.setOnClickListener { openPlayer() }
+        btns.addView(lyrics, LinearLayout.LayoutParams(0, dp(48), 1.4f).also { it.marginStart = dp(8) })
+        row.setOnClickListener { openPlayer() }
+        row.contentDescription = "Open the player"
         t.visibility = View.GONE
         return t
+    }
+
+    private fun openPlayer() = startActivity(Intent(this, PlayerActivity::class.java))
+
+    /** As big as its neighbour makes the row, never asking for room itself. */
+    private class FillBehind(c: Context, v: View) : FrameLayout(c) {
+        init { addView(v, LayoutParams(-1, -1)); isClickable = false }
+        override fun onMeasure(w: Int, h: Int) {
+            if (View.MeasureSpec.getMode(h) == View.MeasureSpec.EXACTLY) super.onMeasure(w, h)
+            else { super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.EXACTLY)) }
+        }
     }
 
     private fun mediaButton(icon: Int, primary: Boolean, label: String, onClick: () -> Unit): ImageView {
@@ -506,11 +796,31 @@ class MainActivity : Activity() {
         if (!::musicTile.isInitialized) return
         val s = LaptopMedia.state
         musicTile.visibility = if (s == null) View.GONE else View.VISIBLE
+        fitCells()
         if (s == null) return
         musicTitle.text = s.title
         musicArtist.text = listOf(s.artist, s.app).filter { it.isNotEmpty() }.joinToString(" · ")
         if (s.art != null) musicArt.setImageBitmap(s.art) else { musicArt.setImageResource(R.drawable.ic_speaker); musicArt.scaleType = ImageView.ScaleType.CENTER }
         if (s.art != null) musicArt.scaleType = ImageView.ScaleType.CENTER_CROP
+        // the cover's own colours behind: tiny and stretched is a soft blur that costs nothing
+        if (musicArtShown !== s.art) {
+            musicArtShown = s.art
+            if (s.art == null) { musicBack.setImageDrawable(null); musicShade.background = null }
+            else {
+                musicBack.setImageBitmap(softBlur(s.art))
+                musicShade.setBackgroundColor((P.tile and 0xFFFFFF) or (if (P.dark) 0x8C000000.toInt() else 0xA6000000.toInt()))
+            }
+            val soft = if (s.art == null) P.text2 else (P.ink and 0xFFFFFF) or 0xB8000000.toInt()
+            musicCap.setTextColor(soft)
+            musicArtist.setTextColor(soft)
+            musicSeek.off = (P.ink and 0xFFFFFF) or 0x38000000
+        }
+        musicSeek.ink = P.ink
+        musicSeek.red = P.red
+        musicSeek.length = s.length
+        musicSeek.canSeek = s.canSeek
+        musicSeek.pos = s.now()
+        musicSeek.visibility = if (s.length > 0) View.VISIBLE else View.GONE
         musicPlay.setImageResource(if (s.playing) R.drawable.ic_pause else R.drawable.ic_play)
         musicPrev.alpha = if (s.canPrev) 1f else 0.35f; musicPrev.isEnabled = s.canPrev
         musicNext.alpha = if (s.canNext) 1f else 0.35f; musicNext.isEnabled = s.canNext
@@ -535,6 +845,7 @@ class MainActivity : Activity() {
         pill.addView(headDot, LinearLayout.LayoutParams(dp(20), dp(20)))
         headPill = text("", 12f, P.ink, bold = true)
         headPill.letterSpacing = 0.08f
+        headPill.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, minOf(headPill.textSize, dpf(15f))) // its pill has one height
         pill.addView(headPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).also { it.marginStart = dp(4) })
         // tap: choose how to link, Wi-Fi or the USB cable (the laptop does the switching)
         pill.isClickable = true
@@ -616,6 +927,7 @@ class MainActivity : Activity() {
             w.setWindowAnimations(android.R.style.Animation_InputMethod) // slides up from the bottom
         }
         dialog.show()
+        dialogs.add(dialog)
     }
 
     private fun hero(): View {
@@ -623,29 +935,186 @@ class MainActivity : Activity() {
         val top = LinearLayout(this)
         top.orientation = LinearLayout.HORIZONTAL
         top.gravity = Gravity.CENTER_VERTICAL
-        heroWord = DotTextView(this, 4.4f)
-        heroWord.color = P.ink
-        heroWord.offColor = P.dotOff
-        top.addView(heroWord)
-        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        heroName = text("", 15f, P.ink, bold = true)
+        top.addView(heroName, LinearLayout.LayoutParams(0, -2, 1f))
         val sw = LinearLayout(this)
-        sw.orientation = LinearLayout.VERTICAL
+        sw.orientation = LinearLayout.HORIZONTAL
         sw.gravity = Gravity.CENTER
+        sw.addView(text("Bridge", 12f, P.text2).also { it.maxLines = 1 }, LinearLayout.LayoutParams(-2, -2).also { it.marginEnd = dp(10) })
         bridgeSwitch = PillSwitch(this).also {
             it.ink = P.ink; it.track = P.line; it.canvasColor = P.onInk; it.red = P.red
             it.onToggle = { toggleBridge() }
-            it.contentDescription = "Bridge"
+            it.says = "Bridge"
         }
         sw.addView(bridgeSwitch, LinearLayout.LayoutParams(dp(58), dp(34)))
-        sw.addView(text("Bridge", 12f, P.text2), wrap(top = 2))
         sw.setOnClickListener { toggleBridge() }
-        top.addView(sw, LinearLayout.LayoutParams(dp(64), -2))
+        top.addView(sw, LinearLayout.LayoutParams(-2, dp(48)))
         t.addView(top)
-        heroName = text("", 20f, P.ink, bold = true)
-        t.addView(heroName, margins(top = 14))
+        heroWord = DotTextView(this, 5f)
+        heroWord.fit = true
+        heroWord.color = P.ink
+        heroWord.offColor = P.dotOff
+        t.addView(heroWord, margins(top = 10))
         heroDetail = text("", 14f, P.text2)
-        t.addView(heroDetail, margins(top = 2))
+        t.addView(heroDetail, margins(top = 14))
+        heroBattery = LinearLayout(this)
+        heroBattery.orientation = LinearLayout.HORIZONTAL
+        heroBattery.gravity = Gravity.CENTER_VERTICAL
+        heroBar = DotBar(this)
+        heroBar.ink = P.ink; heroBar.off = P.dotOff
+        heroBattery.addView(heroBar, LinearLayout.LayoutParams(0, -2, 1f))
+        heroPct = text("", 13f, P.ink, bold = true)
+        heroBattery.addView(heroPct, LinearLayout.LayoutParams(-2, -2).also { it.marginStart = dp(12) })
+        heroBattery.visibility = View.GONE
+        t.addView(heroBattery, margins(top = 12))
+        heroGo = button("", primary = true)
+        heroGo.visibility = View.GONE
+        t.addView(heroGo, LinearLayout.LayoutParams(-1, dp(56)).also { it.topMargin = dp(16) })
         return t
+    }
+
+    private lateinit var volumeTile: LinearLayout
+    private lateinit var brightTile: LinearLayout
+    private lateinit var volume: DotSlider
+    private lateinit var volumeText: TextView
+    private lateinit var muteBtn: ImageView
+    private lateinit var bright: DotSlider
+    private lateinit var brightText: TextView
+
+    /** Icon, name and value over a dot slider. */
+    private fun sliderCard(icon: Int, says: String, value: TextView, slider: DotSlider): Pair<LinearLayout, ImageView> {
+        val t = tile()
+        val r = LinearLayout(this)
+        r.orientation = LinearLayout.HORIZONTAL
+        r.gravity = Gravity.CENTER_VERTICAL
+        val i = ImageView(this)
+        i.setImageResource(icon)
+        i.imageTintList = ColorStateList.valueOf(P.ink)
+        i.setPadding(dp(11), dp(11), dp(11), dp(11))
+        r.addView(i, LinearLayout.LayoutParams(dp(44), dp(44)).also { it.marginStart = -dp(11) })
+        r.addView(text(says, 15f, P.ink, bold = true).also { it.maxLines = 1; it.ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
+        r.addView(value)
+        t.addView(r)
+        t.addView(slider, margins())
+        t.setPadding(dp(18), dp(10), dp(18), dp(12))
+        t.visibility = View.GONE
+        return t to i
+    }
+
+    private fun volumeCard(): View {
+        volumeText = text("", 14f, P.text2, bold = true)
+        volume = slider("Laptop volume") { PcState.set("volume", it); volumeText.text = "$it%" }
+        val (t, i) = sliderCard(R.drawable.ic_speaker, "Volume", volumeText, volume)
+        volumeTile = t
+        muteBtn = i
+        i.isClickable = true
+        i.background = RippleDrawable(ColorStateList.valueOf(P.line), null, rounded(P.ink, 0, 22))
+        i.setOnClickListener { PcState.state?.let { PcState.set("mute", if (it.muted) 0 else 1); renderPc() } }
+        return t
+    }
+
+    private fun brightCard(): View {
+        brightText = text("", 14f, P.text2, bold = true)
+        bright = slider("Laptop brightness") { PcState.set("brightness", it); brightText.text = "$it%" }
+        val (t, i) = sliderCard(R.drawable.ic_sun, "Brightness", brightText, bright)
+        brightTile = t
+        i.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        return t
+    }
+
+    private var wasLinked = false
+    private var holding = false
+
+    private fun slider(says: String, onSet: (Int) -> Unit) = DotSlider(this).also {
+        it.ink = P.ink; it.off = P.dotOff; it.red = P.red
+        it.contentDescription = says
+        it.onSet = onSet
+        it.onDrag = { v -> holding = v >= 0 }
+    }
+
+    private lateinit var statsTile: LinearLayout
+    private lateinit var statsRows: LinearLayout
+    private val statBars = mutableListOf<Triple<DotBar, TextView, TextView>>()
+    private lateinit var statsTop: LinearLayout
+
+    /** How busy the laptop is. It only works it out while this is on screen. */
+    private fun stats(): View {
+        val t = tile()
+        statsTile = t
+        t.addView(caption("How it's doing"))
+        statsRows = LinearLayout(this)
+        statsRows.orientation = LinearLayout.VERTICAL
+        for (name in listOf("Processor", "Memory")) {
+            val head = LinearLayout(this)
+            head.orientation = LinearLayout.HORIZONTAL
+            val label = text(name, 15f, P.ink, bold = true)
+            head.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+            val v = text("", 14f, P.text2, bold = true)
+            head.addView(v)
+            statsRows.addView(head, margins(top = 14))
+            val bar = DotBar(this)
+            bar.ink = P.ink; bar.off = P.dotOff
+            statsRows.addView(bar, margins(top = 8))
+            statBars.add(Triple(bar, v, label))
+        }
+        statsTop = LinearLayout(this)
+        statsTop.orientation = LinearLayout.VERTICAL
+        statsRows.addView(statsTop, margins(top = 10))
+        t.addView(statsRows)
+        t.visibility = View.GONE
+        return t
+    }
+
+    private fun renderPc() {
+        if (!::statsTile.isInitialized) return
+        val s = if (LinkService.linkKind.isEmpty()) null else PcState.state
+        ((findTile as LinearLayout).getChildAt(1) as TextView).let {
+            it.text = if (PcState.ringing) "Stop ringing" else "Find laptop"
+            it.setTextColor(if (PcState.ringing) P.red else P.text2)
+            findTile.contentDescription = it.text
+        }
+        for ((v, on) in listOf(volumeTile to (s != null && s.volume >= 0), brightTile to (s != null && s.brightness >= 0), statsTile to (s != null))) {
+            val show = if (on) View.VISIBLE else View.GONE
+            if (v.visibility != show) {
+                v.visibility = show
+                if (on && motionOn()) { v.alpha = 0f; v.animate().alpha(1f).setDuration(260).start() }
+            }
+        }
+        fitCells()
+        heroBattery.visibility = if (s != null && s.battery >= 0) View.VISIBLE else View.GONE
+        if (s == null) return
+        if (s.battery >= 0) {
+            heroBar.value = s.battery
+            heroBar.alarm = if (s.battery <= 15 && !s.charging) P.red else null
+            heroPct.text = "${s.battery}%" + if (s.charging) " charging" else ""
+            heroBattery.contentDescription = "Laptop battery " + heroPct.text
+        }
+        volume.isEnabled = s.control
+        bright.isEnabled = s.control
+        volume.dim = s.muted || !s.control
+        bright.dim = !s.control
+        muteBtn.alpha = if (s.muted) 0.4f else 1f
+        muteBtn.contentDescription = if (s.muted) "Unmute the laptop" else "Mute the laptop"
+        if (!holding) {
+            volume.value = s.volume
+            bright.value = s.brightness
+            volumeText.text = if (s.muted) "Muted" else if (s.volume >= 0) "${s.volume}%" else ""
+            brightText.text = if (s.brightness >= 0) "${s.brightness}%" else ""
+        }
+        val vals = listOf(s.cpu to (if (s.cpu >= 0) "${s.cpu}%" else "…"), s.memory to s.memText.ifEmpty { "…" })
+        for ((i, b) in statBars.withIndex()) {
+            b.first.value = vals[i].first
+            b.first.alarm = if (vals[i].first >= 90) P.red else null
+            b.second.text = vals[i].second
+        }
+        statsTop.removeAllViews()
+        for ((name, cpu) in s.top) {
+            val r = LinearLayout(this)
+            r.orientation = LinearLayout.HORIZONTAL
+            r.addView(text(name, 13f, P.text2).also { it.maxLines = 1; it.ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
+            r.addView(text("$cpu%", 13f, P.text2))
+            statsTop.addView(r, margins(top = 6))
+        }
     }
 
     /** "Allow this laptop?" — the first time a laptop links over Bluetooth. Nothing is shared until you allow it. */
@@ -733,16 +1202,19 @@ class MainActivity : Activity() {
         t.addView(caption("Control the laptop"))
         val items = listOf(Triple("Lock", "lock", R.drawable.ic_lock), Triple("Sleep", "sleep", R.drawable.ic_moon),
             Triple("Wake", "wake", R.drawable.ic_sun), Triple("Restart", "restart", R.drawable.ic_restart),
-            Triple("Shut down", "shutdown", R.drawable.ic_power))
-        val r = LinearLayout(this)
-        r.orientation = LinearLayout.HORIZONTAL
-        for ((label, action, icon) in items) {
-            val b = roundTile(label, icon, danger = action == "shutdown")
-            b.setOnClickListener { onControl(action, label) }
-            r.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
-            if (action == "wake") wakeTile = b else controlTiles.add(b)
+            Triple("Shut down", "shutdown", R.drawable.ic_power), Triple("Find laptop", "find", R.drawable.ic_bell))
+        for ((n, line) in items.chunked(3).withIndex()) {
+            val r = LinearLayout(this)
+            r.orientation = LinearLayout.HORIZONTAL
+            for ((label, action, icon) in line) {
+                val b = roundTile(label, icon, danger = action == "shutdown")
+                b.setOnClickListener { if (action == "find") findLaptop() else onControl(action, label) }
+                r.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
+                if (action == "wake") wakeTile = b else controlTiles.add(b)
+                if (action == "find") findTile = b
+            }
+            t.addView(r, margins(top = if (n == 0) 14 else 18))
         }
-        t.addView(r, margins(top = 14))
         laptopResult = text("", 13f, P.text2)
         laptopResult.visibility = View.GONE
         t.addView(laptopResult, margins(top = 12))
@@ -751,20 +1223,55 @@ class MainActivity : Activity() {
 
     // --------------------------------------------------------------- shortcuts
 
-    private class Shortcut(val id: String, val label: String, val icon: Int, val action: () -> Unit)
+    private class Shortcut(val id: String, val label: String, val icon: Int, val sub: String, val group: String, val opens: Boolean, val action: () -> Unit)
+
+    private fun open(c: Class<*>) = startActivity(Intent(this, c))
 
     private val allShortcuts by lazy { listOf(
-        Shortcut("files", "Send files", R.drawable.ic_send) { pickFiles() },
-        Shortcut("clip", "Clipboard", R.drawable.ic_clip) { sendClipboard() },
-        Shortcut("remote", "Mousepad", R.drawable.ic_touchpad) { startActivity(Intent(this, TouchpadActivity::class.java)) },
-        Shortcut("shots", "Screenshots", R.drawable.ic_image) { startActivity(Intent(this, ShotsActivity::class.java)) }, // the laptop's
-        Shortcut("show", "Show screen", R.drawable.ic_phone) { startActivity(Intent(this, MirrorStartActivity::class.java)) },
-        Shortcut("screen", "Second screen", R.drawable.ic_monitor) { startActivity(Intent(this, ScreenActivity::class.java)) },
-        Shortcut("webcam", "Webcam", R.drawable.ic_camera) { startActivity(Intent(this, CameraActivity::class.java)) },
-        Shortcut("mic", "Microphone", R.drawable.ic_mic) { toggleMic() },
-        Shortcut("sound", "Sound on laptop", R.drawable.ic_speaker) { toggleSound() },
-        Shortcut("pad", "Controller", R.drawable.ic_gamepad) { startActivity(Intent(this, ControllerActivity::class.java)) },
+        Shortcut("remote", "Mousepad", R.drawable.ic_touchpad, "Pointer, keys, media and slides", "Control", true) { open(TouchpadActivity::class.java) },
+        Shortcut("pad", "Controller", R.drawable.ic_gamepad, "Play the laptop's games", "Control", true) { open(ControllerActivity::class.java) },
+        Shortcut("files", "Send files", R.drawable.ic_send, "To Downloads/Nyx on the laptop", "Share", false) { pickFiles() },
+        Shortcut("lock", "Lock", R.drawable.ic_lock, "Locks the laptop", "Control", false) { onControl("lock", "Lock") },
+        Shortcut("find", "Find laptop", R.drawable.ic_bell, "It rings out loud, even when muted", "Control", false) { findLaptop() },
+        Shortcut("clip", "Send clipboard", R.drawable.ic_clip, "What you copied last", "Share", false) { sendClipboard() },
+        Shortcut("browse", "Laptop files", R.drawable.ic_folder, "Look in folders you chose there", "Share", true) { open(FilesActivity::class.java) },
+        Shortcut("shots", "Screenshots", R.drawable.ic_image, "The laptop's newest ones", "Share", true) { open(ShotsActivity::class.java) },
+        Shortcut("webcam", "Webcam", R.drawable.ic_camera, "The laptop uses this camera", "Camera and sound", true) { startWebcam() },
+        Shortcut("mic", "Microphone", R.drawable.ic_mic, "The laptop hears through this phone", "Camera and sound", false) { toggleMic() },
+        Shortcut("sound", "Sound on laptop", R.drawable.ic_speaker, "Play this phone through its speakers", "Camera and sound", false) { toggleSound() },
+        Shortcut("show", "Show screen", R.drawable.ic_phone, "Mirror this phone on the laptop", "Screen", true) { open(MirrorStartActivity::class.java) },
+        Shortcut("screen", "Second screen", R.drawable.ic_monitor, "More room for the laptop", "Screen", true) { open(ScreenActivity::class.java) },
     ) }
+
+    private fun startWebcam() {
+        // before Android asks for the camera: it would be for nothing
+        if (LinkService.linkKind.isEmpty()) { toast("The laptop isn't linked right now."); return }
+        open(CameraActivity::class.java)
+    }
+
+    private fun findLaptop() {
+        val stop = PcState.ringing
+        if (!PcState.find(!stop)) { toast("The laptop isn't linked right now, so it can't ring."); return }
+        toast(if (stop) "Stopped." else "Asking your laptop to ring…")
+    }
+
+    /** Everything, in groups. Holding one puts it on Home. */
+    private fun toolGroups(): List<View> = listOf("Control", "Share", "Camera and sound", "Screen").map { g ->
+        group(g, allShortcuts.filter { it.group == g }.map { s ->
+            val r = row(s.icon, s.label, s.sub, chevron = s.opens) { s.action() }
+            r.setOnLongClickListener {
+                val now = chosenShortcuts()
+                toast(when {
+                    s.id in now -> s.label + " is already on Home."
+                    now.size >= Shortcuts.MAX -> "Home has ${Shortcuts.MAX} already. Remove one there first (Edit)."
+                    else -> { saveShortcuts(Shortcuts.add(now, s.id)); s.label + " is on Home now." }
+                })
+                true
+            }
+            if (s.id == "mic") micButton = rowTitle(r)
+            r
+        })
+    }
 
     private lateinit var shortcutRows: LinearLayout
 
@@ -802,18 +1309,35 @@ class MainActivity : Activity() {
         shortcutRows.removeAllViews()
         val items = chosenShortcuts().mapNotNull { id -> allShortcuts.find { it.id == id } }
         if (items.isEmpty()) shortcutRows.addView(text("None yet. Tap Edit to add some.", 14f, P.text2), margins(top = 4))
-        // up to four fill a row; more than that keep to four columns, so they line up
-        for (line in items.chunked(4)) {
+        val per = if (!wide && homeCards().any { it.id == "shortcuts" && it.half }) 1 else 2
+        for (line in items.chunked(per)) {
             val r = LinearLayout(this)
             r.orientation = LinearLayout.HORIZONTAL
-            for (s in line) {
-                val b = roundTile(s.label, s.icon, danger = false)
-                b.setOnClickListener { s.action() }
-                r.addView(b, LinearLayout.LayoutParams(0, -2, 1f))
-            }
-            if (items.size > 4) repeat(4 - line.size) { r.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
-            shortcutRows.addView(r, margins(top = if (shortcutRows.childCount == 0) 6 else 16))
+            for ((i, s) in line.withIndex())
+                r.addView(bigTile(s), LinearLayout.LayoutParams(0, -1, 1f).also { if (i > 0) it.marginStart = dp(10) })
+            if (line.size < per) r.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).also { it.marginStart = dp(10) })
+            shortcutRows.addView(r, margins(top = if (shortcutRows.childCount == 0) 6 else 10))
         }
+    }
+
+    private fun bigTile(s: Shortcut): View {
+        val t = LinearLayout(this)
+        t.orientation = LinearLayout.VERTICAL
+        t.minimumHeight = dp(92)
+        t.setPadding(dp(16), dp(16), dp(12), dp(14))
+        t.isClickable = true
+        t.isFocusable = true
+        t.contentDescription = s.label
+        t.background = RippleDrawable(ColorStateList.valueOf(P.line), rounded(P.tile2, 0, 20), null)
+        val i = ImageView(this)
+        i.setImageResource(s.icon)
+        i.imageTintList = ColorStateList.valueOf(P.ink)
+        t.addView(i, LinearLayout.LayoutParams(dp(26), dp(26)))
+        t.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        t.addView(text(s.label, 15f, P.ink, bold = true).also { it.maxLines = 2 }, wrap(top = 10))
+        t.setOnClickListener { s.action() }
+        pressable(t)
+        return t
     }
 
     private fun editShortcuts() {
@@ -865,6 +1389,10 @@ class MainActivity : Activity() {
     }
 
     private var openSheet: android.app.Dialog? = null
+    private val dialogs = mutableListOf<android.app.Dialog>()
+
+    /** Shows a question that goes away with this screen (turning the phone, say). */
+    private fun android.app.AlertDialog.Builder.keep() { dialogs.removeAll { !it.isShowing }; dialogs.add(show()) }
 
     /** A Nyx sheet from the bottom (it scrolls when the phone is too short for it). */
     private fun showSheet(sheet: View): android.app.Dialog {
@@ -888,6 +1416,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         try { openSheet?.dismiss() } catch (e: Exception) {}
+        for (d in dialogs) try { d.dismiss() } catch (e: Exception) {}
         super.onDestroy()
     }
 
@@ -898,7 +1427,7 @@ class MainActivity : Activity() {
 
     private fun looks(): View {
         val now = Looks.get(this)
-        val r = row(if (P.dark) R.drawable.ic_moon else R.drawable.ic_sun, "Light or dark", "Tap to change") { setLooks(Looks.next(now)) }
+        val r = row(if (P.dark) R.drawable.ic_moon else R.drawable.ic_sun, "Light or dark", "Or the same as your phone") { setLooks(Looks.next(now)) }
         valueOf(r, Looks.label(now))
         return group("Appearance", listOf(r))
     }
@@ -935,24 +1464,47 @@ class MainActivity : Activity() {
 
     private fun sendClipboard() = toast(ClipShare.say(ClipShare.sendCurrent(this, onlyIfNew = false)))
 
-    private fun shareTools(): View = group("Send and control", listOf(
-        row(R.drawable.ic_send, "Send files", "To Downloads/Nyx on the laptop") { pickFiles() },
-        row(R.drawable.ic_clip, "Send clipboard", "What you copied last") { sendClipboard() },
-        row(R.drawable.ic_touchpad, "Mousepad", "Pointer, keys, media and slides", chevron = true) { startActivity(Intent(this, TouchpadActivity::class.java)) },
-        row(R.drawable.ic_gamepad, "Controller", "Play the laptop's games: Xbox or PlayStation layout", chevron = true) { startActivity(Intent(this, ControllerActivity::class.java)) },
-        row(R.drawable.ic_image, "Laptop screenshots", "See the newest ones here", chevron = true) { startActivity(Intent(this, ShotsActivity::class.java)) },
-    ))
+    /** Ways to reach Nyx without opening it. These only add buttons; the features themselves are on Home and in Tools. */
+    private fun quick(): View = group("Use without opening Nyx", listOf(
+        row(R.drawable.ic_home, "Home screen widget", "Lock, sleep, Mousepad and music") { addWidget() }.also { valueOf(it, "Add") },
+        row(R.drawable.ic_grid, "Quick settings buttons", "Lock, Mousepad, Find laptop, clipboard") { tilesSheet() }.also { valueOf(it, "Add") }))
 
-    private fun phoneTools(): View {
-        val mic = row(R.drawable.ic_mic, "Microphone", "The laptop hears through this phone") { toggleMic() }
-        micButton = rowTitle(mic)
-        return group("Use this phone for", listOf(
-            row(R.drawable.ic_phone, "Show screen", "Mirror this phone on the laptop", chevron = true) { startActivity(Intent(this, MirrorStartActivity::class.java)) },
-            row(R.drawable.ic_monitor, "Second screen", "More room for the laptop", chevron = true) { startActivity(Intent(this, ScreenActivity::class.java)) },
-            row(R.drawable.ic_camera, "Webcam", "The laptop uses this camera", chevron = true) { startActivity(Intent(this, CameraActivity::class.java)) },
-            mic,
-            row(R.drawable.ic_speaker, "Sound on laptop", "Play this phone through its speakers") { toggleSound() }
-        ))
+    private fun tilesSheet() {
+        val sheet = tile()
+        sheet.addView(caption("Add to quick settings"))
+        sheet.addView(text("Each puts a button where you swipe down for Wi-Fi and Bluetooth. You don't need them: everything here is on Home or in Tools too.", 13f, P.text2), margins(top = 8, bottom = 6))
+        for ((i, x) in listOf(Triple("Lock laptop", R.drawable.ic_lock, LockTile::class.java), Triple("Mousepad", R.drawable.ic_touchpad, PadTile::class.java),
+            Triple("Find laptop", R.drawable.ic_bell, FindTile::class.java), Triple("Send clipboard", R.drawable.ic_clip, ClipTile::class.java)).withIndex()) {
+            if (i > 0) sheet.addView(divider())
+            sheet.addView(row(x.second, x.first, "") { addTile(x.third, x.first, if (x.third == ClipTile::class.java) R.drawable.ic_stat_nyx else x.second) }.also { valueOf(it, "Add") })
+        }
+        val done = button("Done", primary = true)
+        done.setOnClickListener { openSheet?.dismiss() }
+        sheet.addView(done, LinearLayout.LayoutParams(-1, dp(48)).also { it.topMargin = dp(14) })
+        showSheet(sheet)
+    }
+
+    private lateinit var pairState: TextView
+
+    private fun pairing(): View {
+        val p = row(R.drawable.ic_laptop, "Pair another laptop", "Lets one ask for two minutes") { openPairing() }
+        pairState = valueOf(p, "")
+        return group("Laptops and access", listOf(p,
+            row(R.drawable.ic_check, "What Nyx may use", "Permissions, one by one", chevron = true) { open(SetupActivity::class.java) }))
+    }
+
+    private fun openPairing() {
+        if (!bridgeRunning()) toggleBridge()
+        if (!bridgeRunning() && !BridgeRestart.wanted(this)) return
+        Announce.openPairing()
+        toast("Ready for two minutes. On the laptop, open Nyx and press Pair next to this phone.")
+        renderLaptop()
+    }
+
+    private fun addWidget() {
+        val mgr = android.appwidget.AppWidgetManager.getInstance(this)
+        val ok = try { mgr.isRequestPinAppWidgetSupported && mgr.requestPinAppWidget(android.content.ComponentName(this, NyxWidget::class.java), null, null) } catch (e: Exception) { false }
+        if (!ok) toast("Hold an empty spot on your home screen, tap Widgets, and pick Nyx.")
     }
 
     private fun sharing(): View {
@@ -962,8 +1514,7 @@ class MainActivity : Activity() {
         photosButton = valueOf(photos, photosLabel())
         val t = group("Sharing", listOf(
             photos,
-            auto,
-            row(R.drawable.ic_grid, "Clipboard tile", "Adds Send clipboard to quick settings") { addClipTile() }
+            auto
         ))
         // taps from the laptop need Android's accessibility switch, which only you can turn on
         controlButton = button("Allow laptop control", primary = false, small = true)
@@ -1009,6 +1560,15 @@ class MainActivity : Activity() {
         choose.setOnClickListener { pickPicture() }
         btns.addView(choose, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38)))
         right.addView(btns, margins(top = 12))
+        backToWall = button("Back to wallpaper", primary = false, small = true)
+        backToWall.setOnClickListener {
+            Wallpaper.clear(this)
+            renderApproval()
+            loadThumb()
+            LinkService.instance?.sendWallpaper()
+            if (!Wallpaper.canReadWallpaper()) toast("Your picture is gone. The laptop shows your wallpaper's colour; Use wallpaper shows the real one.")
+        }
+        right.addView(backToWall, LinearLayout.LayoutParams(-2, dp(38)).also { it.topMargin = dp(8) })
         row.addView(right, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).also { it.marginStart = dp(18) })
 
         t.addView(row)
@@ -1117,6 +1677,7 @@ class MainActivity : Activity() {
             Wallpaper.canReadWallpaper() -> "Your wallpaper. It follows when you change it."
             else -> "Only your wallpaper's colour for now. Tap Use wallpaper to show the real one."
         }
+        backToWall.visibility = if (Wallpaper.hasCustom(this)) View.VISIBLE else View.GONE
         realWallpaper.visibility = if (Wallpaper.canReadWallpaper() || Build.VERSION.SDK_INT < 30) View.GONE else View.VISIBLE
     }
 
@@ -1150,26 +1711,43 @@ class MainActivity : Activity() {
         val cur = Pairing.current(this)
         val linked = LinkService.linkKind
         val running = bridgeRunning()
-        heroName.text = cur?.second?.optString("name")?.takeIf { it.isNotEmpty() } ?: if (cur == null) "No laptop yet" else "Laptop"
-        heroWord.text = when {
+        val name = cur?.second?.optString("name")?.takeIf { it.isNotEmpty() } ?: if (cur == null) "No laptop" else "Laptop"
+        heroWord.text = name.take(18)
+        val pairLeft = Announce.pairingLeft()
+        heroName.text = when {
             linked.isNotEmpty() -> "Linked"
             !running -> "Off"
-            cur == null -> "Pair"
+            pairLeft > 0 || cur == null -> "Ready to pair"
             else -> "Waiting"
         }
-        heroWord.color = if (linked.isNotEmpty() || !running) P.ink else P.ink
+        if (linked.isNotEmpty() && !wasLinked && motionOn()) heroWord.sweep()
+        wasLinked = linked.isNotEmpty()
+        heroWord.color = if (linked.isNotEmpty() || cur == null) P.ink else P.text2
         heroDetail.text = when {
             linked.isNotEmpty() -> when (linked) { "Wi-Fi" -> "Over Wi-Fi, encrypted"; "USB" -> "Over the USB cable, encrypted"; else -> "Over Bluetooth" }
             // what's wrong, when something is
             running && (LinkService.status.startsWith("error") || LinkService.status == "Bluetooth is off") && cur != null ->
                 LinkService.status.replaceFirstChar { it.uppercase() } + ". Wi-Fi and USB still link by themselves."
             !running -> "Turn the bridge on so your laptop can reach this phone."
+            pairLeft > 0 -> "For ${pairLeft / 1000 + 1} more seconds. On the laptop, press Pair next to this phone and check both show the same code."
             cur == null -> "On the same Wi-Fi, press Pair in Nyx on the laptop and check both show the same code."
             else -> cur.second.optLong("last_seen", 0).let {
-                if (it > 0) "Last seen " + timeFmt.format(java.util.Date(it)) + ". Links by itself on the same Wi-Fi."
+                if (it > 0) "Last seen " + timeFmt.format(java.util.Date(it)) + ". Links by itself on the same Wi-Fi or your hotspot."
                 else "Links by itself when both are on the same Wi-Fi."
             }
         }
+        // nothing to control: the one thing left to do is bigger than anything else
+        val go: Pair<String, () -> Unit>? = when {
+            linked.isNotEmpty() -> null
+            !running -> "Turn on" to { toggleBridge(); renderLaptop() }
+            cur == null && pairLeft == 0L -> "Pair a laptop" to { openPairing() }
+            cur != null -> "Wake laptop" to { wake() }
+            else -> null
+        }
+        heroGo.visibility = if (go == null) View.GONE else View.VISIBLE
+        if (go != null) { heroGo.text = go.first; heroGo.setOnClickListener { go.second() } }
+        pairState.text = if (pairLeft > 0) "${pairLeft / 1000 + 1} s" else ""
+        if (linked.isEmpty()) renderPc()
         headPill.text = when {
             linked.isNotEmpty() -> linked.uppercase()
             running -> "WAITING"
@@ -1296,6 +1874,8 @@ class MainActivity : Activity() {
 
         bridgeSwitch.set(bridgeRunning())
         renderLaptop()
+        LaptopMedia.state?.let { musicSeek.pos = it.now() }
+        PcState.watch(true, tab == 0 && statsTile.isShown && !editing && statsTile.getGlobalVisibleRect(android.graphics.Rect()))
     }
 
     private fun setupRow(item: SetupItem, last: Boolean): View {
@@ -1379,7 +1959,10 @@ class MainActivity : Activity() {
         i.setPadding(dp(15), dp(15), dp(15), dp(15))
         i.background = RippleDrawable(ColorStateList.valueOf(P.line), rounded(P.tile2, 0, 26), null)
         t.addView(i, LinearLayout.LayoutParams(dp(52), dp(52)))
-        t.addView(text(label, 12f, if (danger) P.red else P.text2).also { it.gravity = Gravity.CENTER; it.maxLines = 2 }, wrap(top = 8))
+        t.addView(text(label, 12f, if (danger) P.red else P.text2).also {
+            it.gravity = Gravity.CENTER; it.maxLines = 2
+            it.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, minOf(it.textSize, dpf(15f))) // five in a row: "Restart" mustn't break
+        }, wrap(top = 8))
         pressable(t)
         return t
     }
@@ -1492,7 +2075,7 @@ class MainActivity : Activity() {
                 }
             }
             .setNegativeButton("Not now", null)
-            .show()
+            .keep()
     }
 
     private fun answerApproval(allow: Boolean) {
@@ -1528,7 +2111,7 @@ class MainActivity : Activity() {
                 .setTitle("Set up on the laptop first")
                 .setMessage("Android 10 and newer don't let apps see the clipboard in the background. To send copies by themselves, plug this phone into the laptop by USB (with USB debugging on), then on the laptop open Nyx > Settings > Set up automatic clipboard.\n\nThat lets Nyx read the phone's system log, where Android notes each copy. Nyx looks only for that note.")
                 .setPositiveButton("OK", null)
-                .show()
+                .keep()
             !ClipAuto.canOverlay(this) -> android.app.AlertDialog.Builder(this)
                 .setTitle("One more switch")
                 .setMessage("Allow Nyx to display over other apps. When you copy something, Nyx shows an invisible window for a split second to read it, since Android only lets the app in front read the clipboard.")
@@ -1536,7 +2119,7 @@ class MainActivity : Activity() {
                     startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName")))
                 }
                 .setNegativeButton("Not now", null)
-                .show()
+                .keep()
             else -> {
                 ClipAuto.setEnabled(this, true)
                 autoClipButton?.text = autoClipLabel()
@@ -1545,22 +2128,21 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Puts the "Send clipboard" button in quick settings: one tap on Android 13+, steps before that. */
-    private fun addClipTile() {
+    /** Puts one of Nyx's buttons in quick settings: one tap on Android 13+, steps before that. */
+    private fun addTile(c: Class<*>, label: String, icon: Int) {
         if (Build.VERSION.SDK_INT >= 33) {
             try {
                 getSystemService(android.app.StatusBarManager::class.java).requestAddTileService(
-                    android.content.ComponentName(this, ClipTile::class.java), "Send clipboard",
-                    android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_nyx), mainExecutor
+                    android.content.ComponentName(this, c), label,
+                    android.graphics.drawable.Icon.createWithResource(this, icon), mainExecutor
                 ) { r ->
-                    if (r == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED)
-                        toast("Send clipboard is already in your quick settings.")
+                    if (r == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) toast("$label is already in your quick settings.")
                 }
                 return
             } catch (e: Exception) {
             }
         }
-        toast("Pull down quick settings twice, tap the pencil (Edit), and drag Send clipboard in.")
+        toast("Pull down quick settings twice, tap the pencil (Edit), and drag $label in.")
     }
 
     private fun pickFiles() {
@@ -1579,7 +2161,8 @@ class MainActivity : Activity() {
             val uris = mutableListOf<android.net.Uri>()
             data.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
             if (uris.isEmpty()) data.data?.let { uris.add(it) }
-            val files = uris.take(20).mapNotNull { FileShare.open(this, it) }
+            if (uris.size > 50) toast("The first 50 are sent. Send the rest after.")
+            val files = uris.take(50).mapNotNull { FileShare.open(this, it) }
             if (files.isEmpty()) { toast("Couldn't open that file."); return }
             for (f in files) Requests.add("file:" + f.name, "Send " + f.name)
             renderRequests()
@@ -1630,7 +2213,7 @@ class MainActivity : Activity() {
                 .setMessage("It waits 15 seconds first. You can cancel from here or on the laptop.")
                 .setPositiveButton(label) { _, _ -> svc.laptopCommand(action); Requests.add(action, label); renderRequests() }
                 .setNegativeButton("Keep it on", null)
-                .show()
+                .keep()
             return
         }
         svc.laptopCommand(action)

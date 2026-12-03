@@ -39,6 +39,13 @@ public sealed class BridgeClient
 
     public bool IsConnected => _link != null;
 
+    long _heard;
+    /// <summary>How long since the phone last said anything.</summary>
+    public TimeSpan Quiet => TimeSpan.FromMilliseconds(Environment.TickCount64 - Volatile.Read(ref _heard));
+
+    /// <summary>Ends a link that's dead but doesn't know it; the read loop does the rest, as for any drop.</summary>
+    public void Drop() { try { _link?.Owner.Dispose(); } catch { } }
+
     /// <summary>"Wi-Fi", "USB" or "Bluetooth" while connected, otherwise empty.</summary>
     public string Kind => _link?.Kind ?? "";
 
@@ -190,6 +197,7 @@ public sealed class BridgeClient
 
     void Start(Link link)
     {
+        Volatile.Write(ref _heard, Environment.TickCount64);
         var old = Interlocked.Exchange(ref _linkField, link);
         // the old link's read loop ends quietly: it is no longer the current link
         if (old != null && !ReferenceEquals(old, link)) try { old.Owner.Dispose(); } catch { }
@@ -205,6 +213,7 @@ public sealed class BridgeClient
             {
                 string? line = await reader.ReadLineAsync(CancellationToken.None);
                 if (line == null) break;
+                if (ReferenceEquals(link, _link)) Volatile.Write(ref _heard, Environment.TickCount64);
                 if (line.Length == 0) continue;
                 // a line that fails to decrypt means tampering or a broken link: drop it
                 Dispatch(link.Cipher != null ? link.Cipher.Open(line) : line);

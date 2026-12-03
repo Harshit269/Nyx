@@ -31,7 +31,8 @@ class ShareActivity : Activity() {
             uris.isEmpty() -> toast("Nothing to send.")
             svc == null || LinkService.linkKind.isEmpty() -> toast("Your laptop isn't linked. Open Nyx and turn Bridge on, with the laptop on the same Wi-Fi.")
             else -> {
-                val files = uris.take(20).mapNotNull { FileShare.open(this, it) }
+                if (uris.size > 50) android.widget.Toast.makeText(this, "The first 50 are sent. Send the rest after.", android.widget.Toast.LENGTH_LONG).show()
+                val files = uris.take(50).mapNotNull { FileShare.open(this, it) }
                 if (files.isEmpty()) toast("Couldn't open that file.")
                 else {
                     svc.sendFiles(files)

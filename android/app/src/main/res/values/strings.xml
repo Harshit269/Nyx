@@ -3,4 +3,12 @@
     <string name="control_description">Lets your laptop tap, swipe and press Back or Home on this phone, only while you\'re showing the phone\'s screen on the laptop with Nyx. Nyx doesn\'t read anything on your screen with this.</string>
     <string name="send_clipboard">Send clipboard</string>
     <string name="send_clipboard_long">Send clipboard to laptop</string>
+    <string name="w_about">Your laptop: lock, sleep or wake, Mousepad and its music</string>
+    <string name="w_laptop">Your laptop</string>
+    <string name="w_lock">Lock the laptop</string>
+    <string name="w_sleep">Sleep the laptop</string>
+    <string name="w_pad">Mousepad</string>
+    <string name="w_prev">Previous</string>
+    <string name="w_play">Play or pause</string>
+    <string name="w_next">Next</string>
 </resources>

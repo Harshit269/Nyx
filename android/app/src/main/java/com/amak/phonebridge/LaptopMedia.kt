@@ -8,14 +8,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
-import android.util.Base64
 import org.json.JSONObject
 
 /**
@@ -27,15 +25,23 @@ object LaptopMedia {
     private const val CHANNEL = "laptop_music"
     private const val NOTIF_ID = 0x4E59
     private const val ACTION = "com.amak.phonebridge.LAPTOP_MEDIA"
-    private val main = Handler(Looper.getMainLooper())
+    private val main by lazy { Handler(Looper.getMainLooper()) }
 
     data class State(val title: String, val artist: String, val app: String, val playing: Boolean,
-                     val canNext: Boolean, val canPrev: Boolean, val art: Bitmap?)
+                     val canNext: Boolean, val canPrev: Boolean, val art: Bitmap?,
+                     /** Milliseconds; 0 when the app on the laptop doesn't say how long it is. */
+                     val length: Long = 0, val pos: Long = 0, val at: Long = 0, val canSeek: Boolean = false) {
+        /** Where the song is now: where it was, and the time since. */
+        fun now(clock: Long = android.os.SystemClock.elapsedRealtime()): Long =
+            if (length <= 0) 0 else (pos + if (playing) clock - at else 0).coerceIn(0, length)
+    }
 
     @Volatile var state: State? = null
         private set
     /** The card in Nyx listens here (called on the main thread). */
     var onChange: (() -> Unit)? = null
+    /** The full-screen player does too. */
+    var onPlayer: (() -> Unit)? = null
     private var session: MediaSession? = null
 
     /** {t:"pc_media", ...} from the laptop. */
@@ -43,14 +49,18 @@ object LaptopMedia {
         val app = ctx.applicationContext
         main.post {
             if (!Music.laptopHere(app) || o.optBoolean("none") || o.optString("title").isEmpty()) { clear(app); return@post }
+            val was = state
             val keepArt = state?.let { it.title == o.optString("title") && it.artist == o.optString("artist") } == true
-            val art = o.optString("art").takeIf { it.isNotEmpty() && it.length < 400_000 }?.let {
-                try { val b = Base64.decode(it, Base64.DEFAULT); BitmapFactory.decodeByteArray(b, 0, b.size) } catch (e: Exception) { null }
-            } ?: if (keepArt) state?.art else null
+            val art = o.optString("art").takeIf { it.isNotEmpty() && it.length < 400_000 }?.let { ShotsActivity.decode(it, 400_000) } ?: if (keepArt) state?.art else null
             state = State(o.optString("title").take(200), o.optString("artist").take(200), o.optString("app").take(60),
-                o.optBoolean("playing"), o.optBoolean("canNext"), o.optBoolean("canPrev"), art)
+                o.optBoolean("playing"), o.optBoolean("canNext"), o.optBoolean("canPrev"), art,
+                o.optLong("dur").coerceIn(0, 86_400_000),
+                if (o.has("pos")) o.optLong("pos").coerceIn(0, 86_400_000) else if (keepArt) was?.now() ?: 0 else 0,
+                android.os.SystemClock.elapsedRealtime(), o.optBoolean("canSeek"))
             show(app)
             onChange?.invoke()
+            onPlayer?.invoke()
+            NyxWidget.refresh(app)
         }
     }
 
@@ -62,11 +72,20 @@ object LaptopMedia {
             session = null
             try { ctx.getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) } catch (e: Exception) {}
             onChange?.invoke()
+            onPlayer?.invoke()
+            NyxWidget.refresh(ctx)
         }
     }
 
     fun command(cmd: String) {
         LinkService.instance?.send(JSONObject().put("t", "pc_media_cmd").put("cmd", cmd))
+    }
+
+    /** Goes there at once here; the laptop says if it ended up somewhere else. */
+    fun seek(ms: Long) {
+        val s = state ?: return
+        LinkService.instance?.send(JSONObject().put("t", "pc_media_cmd").put("cmd", "seek").put("pos", ms))
+        state = s.copy(pos = ms.coerceIn(0, s.length), at = android.os.SystemClock.elapsedRealtime())
     }
 
     private fun show(ctx: Context) {
@@ -77,6 +96,7 @@ object LaptopMedia {
                 override fun onPause() = command("pause")
                 override fun onSkipToNext() = command("next")
                 override fun onSkipToPrevious() = command("prev")
+                override fun onSeekTo(pos: Long) { seek(pos); show(ctx) }
             })
             session = m
         }
@@ -84,14 +104,17 @@ object LaptopMedia {
             .putString(MediaMetadata.METADATA_KEY_TITLE, s.title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, s.artist)
             .putString(MediaMetadata.METADATA_KEY_ALBUM, "On your laptop" + if (s.app.isNotEmpty()) " · ${s.app}" else "")
+            .apply { if (s.length > 0) putLong(MediaMetadata.METADATA_KEY_DURATION, s.length) }
             .apply { s.art?.let { putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) } }
             .build())
         var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE
         if (s.canNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
         if (s.canPrev) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        if (s.canSeek) actions = actions or PlaybackState.ACTION_SEEK_TO
         ms.setPlaybackState(PlaybackState.Builder()
             .setActions(actions)
-            .setState(if (s.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+            .setState(if (s.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                if (s.length > 0) s.now() else PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
             .build())
         ms.isActive = true
 

@@ -95,12 +95,19 @@ class LinkService : Service() {
         }
     }
 
+    private val netWatch = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(n: android.net.Network) = Announce.hurry()
+        override fun onLost(n: android.net.Network) = Announce.hurry()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         AudioCapture.restoreIfLeftMuted(this)
+        FindPhone.restoreIfLeft(this)
+        NyxWidget.refresh(this)
         if (!MirrorService.running) ControlSwitch.set(this, false) // off (and unlisted) unless mirroring right now
         // switched on by hand before Nyx could manage it: keep it there for them
         if (!ControlSwitch.canToggle(this) && ControlService.enabled(this)) ControlSwitch.present(this, true)
@@ -137,6 +144,8 @@ class LinkService : Service() {
         }
 
         running = true
+        thread(name = "lock-pairings") { try { Pairing.lock(this) } catch (e: Exception) {} }
+        try { getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(netWatch) } catch (e: Exception) {}
         ClipShare.listen(this)
         MediaWatch.start(this)
         PhotoShare.start(this)
@@ -167,6 +176,7 @@ class LinkService : Service() {
         PhotoShare.stop(this)
         ClipAuto.stop()
         try { unregisterReceiver(receiver) } catch (e: Exception) {}
+        try { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(netWatch) } catch (e: Exception) {}
         if (Build.VERSION.SDK_INT >= 27) try {
             (wallpaperListener as? android.app.WallpaperManager.OnColorsChangedListener)
                 ?.let { android.app.WallpaperManager.getInstance(this).removeOnColorsChangedListener(it) }
@@ -178,6 +188,8 @@ class LinkService : Service() {
         linkKind = ""
         instance = null
         status = "stopped"
+        PcState.gone()
+        NyxWidget.refresh(this)
         super.onDestroy()
     }
 
@@ -273,6 +285,8 @@ class LinkService : Service() {
         val laptopId = first.getString("laptop").take(64)
         val laptopName = first.optString("name", "a laptop").take(64)
         val commit = LinkCipher.unb64(first.getString("commit"))
+        // only when you pressed Pair (or have Nyx open with nothing paired): no one can make it ask
+        if (!Announce.mayPair(Pairing.count(this))) { line(JSONObject().put("t", "nyx_pair_no").put("why", "closed")); return }
         if (commit.size != 32 || recentlyDenied("wifi:$laptopId")) return
 
         val keys = PairCrypto.newKeyPair()
@@ -296,6 +310,7 @@ class LinkService : Service() {
         val answer = JSONObject(input.readLine() ?: return)
         if (answer.optString("t") != "nyx_pair_ok") return
         Pairing.pair(this, laptopId, laptopName, LinkCipher.b64(secret))
+        Announce.closePairing()
         emit(JSONObject().put("t", "link").put("kind", ""))
     }
 
@@ -360,14 +375,16 @@ class LinkService : Service() {
                 while (running && wifiIp() == ip) {
                     val s = try { srv.accept() } catch (t: java.net.SocketTimeoutException) { continue }
                     // a flood of half-open connections must not pile up threads
-                    if (handshakes.incrementAndGet() > 4) {
+                    // (and one device can only have two of them, so it can't keep everyone else out)
+                    val from = s.inetAddress?.hostAddress ?: ""
+                    val many = perPeer.merge(from, 1, Int::plus)!! > 2
+                    if (handshakes.incrementAndGet() > 8 || many) {
+                        peerDone(from)
                         handshakes.decrementAndGet()
                         try { s.close() } catch (e: Exception) {}
                         continue
                     }
-                    thread(name = "wifi-link") {
-                        try { wifiHandshake(s) } finally { }
-                    }
+                    thread(name = "wifi-link") { wifiHandshake(s, from = from) }
                 }
                 try { srv.close() } catch (e: Exception) {}
             } catch (e: Exception) {
@@ -405,13 +422,15 @@ class LinkService : Service() {
         }
     }
 
+    private val perPeer = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private fun peerDone(from: String) { if (from.isNotEmpty()) perPeer.computeIfPresent(from) { _, n -> if (n <= 1) null else n - 1 } }
     private val handshakes = java.util.concurrent.atomic.AtomicInteger(0)
 
     /**
      * Mutual proof of the pairing secret (see LinkCipher), then an encrypted link.
      * Anything that fails the handshake is dropped without hearing a single message.
      */
-    private fun wifiHandshake(s: Socket, kind: String = "Wi-Fi") {
+    private fun wifiHandshake(s: Socket, kind: String = "Wi-Fi", from: String = "") {
         var counted = true
         // the whole handshake has this long: sending one byte at a time can't hold the door open
         val deadline = Runnable { try { s.close() } catch (e: Exception) {} }
@@ -432,7 +451,7 @@ class LinkService : Service() {
             if (auth.optString("t") == "nyx_pair") { wifiPair(s, input, out, auth, deadline); return }
             val laptopId = auth.getString("laptop")
             val entry = Pairing.laptop(this, laptopId) ?: throw SecurityException("unknown laptop")
-            val secret = LinkCipher.unb64(entry.getString("secret"))
+            val secret = LinkCipher.unb64(SecretBox.open(entry.getString("secret")) ?: throw SecurityException("the Keystore lost it"))
             val nLaptop = LinkCipher.unb64(auth.getString("n"))
             if (nLaptop.size != 16) throw SecurityException("bad hello")
             if (auth.optString("t") != "nyx_auth" ||
@@ -452,6 +471,7 @@ class LinkService : Service() {
             val l = Link(s.getInputStream(), out, { try { s.close() } catch (e: Exception) {} }, cipher, kind, laptopId)
             main.removeCallbacks(deadline)
             handshakes.decrementAndGet() // verified: no longer counts against the handshake limit
+            peerDone(from)
             counted = false
             input.maxLen = 4 * 1024 * 1024
             runLink(l, input)
@@ -460,12 +480,13 @@ class LinkService : Service() {
         } finally {
             main.removeCallbacks(deadline)
             try { s.close() } catch (e: Exception) {}
-            if (counted) handshakes.decrementAndGet()
+            if (counted) { handshakes.decrementAndGet(); peerDone(from) }
         }
     }
 
     /**
-     * While on Wi-Fi and paired, tell the laptop we're here every two seconds. Also while
+     * While on Wi-Fi and paired, tell the laptop we're here: every two seconds while it matters,
+     * every ten with the screen off (see Announce). Also while
      * linked over Bluetooth, so the laptop can move over to the faster Wi-Fi link.
      */
     private fun beaconLoop() {
@@ -474,10 +495,11 @@ class LinkService : Service() {
             try {
                 val current = link
                 // announced even before pairing, so the laptop can offer "Pair" without Bluetooth
-                if ((current == null || current.kind == "Bluetooth") && wifiIp().isNotEmpty()) {
+                if ((current == null || current.kind == "Bluetooth") && wifiIp().isNotEmpty() && beaconDue()) {
                     if (sock == null) sock = DatagramSocket().also { it.broadcast = true }
                     val data = JSONObject().put("nyx", 1).put("phone", Pairing.phoneId(this)).put("port", TCP_PORT)
-                        .put("name", deviceName().take(48))
+                        // the phone's name only while someone could be pairing
+                        .put("name", if (Announce.mayPair(Pairing.count(this))) deviceName().take(48) else "")
                         .toString().toByteArray(Charsets.UTF_8)
                     for (target in broadcastTargets()) {
                         try { sock.send(DatagramPacket(data, data.size, target, BEACON_PORT)) } catch (e: Exception) {}
@@ -492,6 +514,17 @@ class LinkService : Service() {
             try { Thread.sleep(2000) } catch (ie: InterruptedException) {}
         }
         try { sock?.close() } catch (e: Exception) {}
+    }
+
+    private var lastBeacon = 0L
+
+    /** The loop wakes every two seconds anyway; announcing is the part that costs. */
+    private fun beaconDue(): Boolean {
+        val screenOn = try { getSystemService(android.os.PowerManager::class.java).isInteractive } catch (e: Exception) { true }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastBeacon < Announce.pause(screenOn) - 500) return false
+        lastBeacon = now
+        return true
     }
 
     private fun broadcastTargets(): List<InetAddress> {
@@ -522,6 +555,7 @@ class LinkService : Service() {
             }
         }
         status = "connected over " + l.kind
+        NyxWidget.refresh(this)
         if (l.laptopId.isNotEmpty()) {
             Pairing.setCurrent(this, l.laptopId)
             Pairing.update(this, l.laptopId, JSONObject().put("linked_since", System.currentTimeMillis()))
@@ -551,6 +585,7 @@ class LinkService : Service() {
             sendWallpaper()
             // only now tell the screen: anything it asks for goes out after the hello
             emit(JSONObject().put("t", "link").put("kind", l.kind))
+            PcState.linked()
             while (running && link === l) {
                 val raw = input.readLine() ?: break
                 if (raw.isBlank()) continue
@@ -570,6 +605,9 @@ class LinkService : Service() {
             }
             if (mine) {
                 FileShare.abortAll(this) // half-received files from this link are thrown away
+                PcState.gone()
+                Announce.hurry()
+                NyxWidget.refresh(this)
                 LaptopMedia.clear(this) // its controls would have nothing to control
                 status = "waiting for laptop"
                 if (linkLaptop.isNotEmpty())
@@ -777,7 +815,10 @@ class LinkService : Service() {
             "pc_media" -> LaptopMedia.update(this, c) // what plays on the laptop, for the card and Android's media controls
             "shot_new" -> ShotPop.onMessage(this, c)
             "shots", "shot", "shot_trash_done" -> ShotsActivity.onMessage(c) // the laptop's screenshots, while that screen is open
-            "remote_off" -> { TouchpadActivity.refused(); ControllerActivity.refused() }
+            "pc_state", "pc_find" -> PcState.onMessage(c)
+            "lyrics" -> PlayerActivity.onMessage(c)
+            "pc_files", "pc_file_no" -> FilesActivity.onMessage(c)
+            "remote_off" -> { PcState.onMessage(c); TouchpadActivity.refused(); ControllerActivity.refused() }
             "pad_state", "pad_rumble" -> ControllerActivity.onMessage(c)
             "get_media" -> MediaWatch.wanted(c.optBoolean("on", true))
             // recent photos and screenshots
@@ -1040,8 +1081,9 @@ class LinkService : Service() {
     private fun wifiIp(): String {
         try {
             val ifaces = NetworkInterface.getNetworkInterfaces() ?: return ""
-            for (ni in ifaces) {
-                if (!ni.isUp || ni.isLoopback || !ni.name.startsWith("wlan")) continue
+            // normal Wi-Fi, or this phone's own hotspot with the laptop on it
+            for (ni in ifaces.toList().filter { Announce.rank(it.name) != null }.sortedBy { Announce.rank(it.name) }) {
+                if (!ni.isUp || ni.isLoopback) continue
                 for (a in ni.inetAddresses) {
                     if (a is Inet4Address && !a.isLoopbackAddress) return a.hostAddress ?: ""
                 }
