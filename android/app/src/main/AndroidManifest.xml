@@ -231,6 +231,11 @@
             android:name=".Updates$Result"
             android:exported="false" />
 
+        <!-- Android's report on a text sent for the laptop -->
+        <receiver
+            android:name=".SmsSent$Report"
+            android:exported="false" />
+
         <receiver
             android:name=".FindPhone$StopReceiver"
             android:exported="false" />

@@ -160,8 +160,24 @@ public class MessageRow
     };
 }
 
-public class SmsItem
+public class SmsItem : Observable
 {
+    /// <summary>Written on this laptop (and not yet replaced by the phone's own copy).</summary>
+    public bool FromHere { get; init; }
+    /// <summary>The number the phone's answer about this text carries.</summary>
+    public string SendId { get; init; } = "";
+
+    TextState _state;
+    public TextState State { get => _state; set { _state = value; Raise(); Raise(nameof(MetaText)); Raise(nameof(CanRetry)); } }
+    public bool CanRetry => _state is TextState.Failed or TextState.Unsure;
+    public string MetaText => _state switch
+    {
+        TextState.Sending => "Sending…",
+        TextState.Failed => "Not sent",
+        TextState.Unsure => "Not confirmed",
+        _ => TimeText
+    };
+
     public string Address { get; set; } = "";
     public string Body { get; set; } = "";
     public DateTime Time { get; set; }

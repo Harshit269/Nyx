@@ -779,20 +779,27 @@
                                          AutomationProperties.Name="Messages in this conversation">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate>
+                                          <StackPanel>
                                             <Border x:Name="Bubble" Background="{DynamicResource Tile2}" HorizontalAlignment="Left"
                                                     CornerRadius="18" Padding="14,9,14,8" Margin="0,3" MaxWidth="460">
                                                 <StackPanel>
                                                     <TextBlock x:Name="Body" Text="{Binding Body}" TextWrapping="Wrap" LineHeight="20"/>
-                                                    <TextBlock x:Name="Meta" Text="{Binding TimeText}" FontSize="11.5" Foreground="{DynamicResource Ink3}"
+                                                    <TextBlock x:Name="Meta" Text="{Binding MetaText}" FontSize="11.5" Foreground="{DynamicResource Ink3}"
                                                                HorizontalAlignment="Right" Margin="16,3,0,0" Typography.NumeralAlignment="Tabular"/>
                                                 </StackPanel>
                                             </Border>
+                                            <Button x:Name="Retry" Style="{StaticResource BtnQuiet}" Content="Send again" Height="28" Visibility="Collapsed"
+                                                    Foreground="{DynamicResource Red}" HorizontalAlignment="Right" Click="RetryText_Click"/>
+                                          </StackPanel>
                                             <DataTemplate.Triggers>
                                                 <DataTrigger Binding="{Binding Inbox}" Value="False">
                                                     <Setter TargetName="Bubble" Property="Background" Value="{DynamicResource Ink}"/>
                                                     <Setter TargetName="Bubble" Property="HorizontalAlignment" Value="Right"/>
                                                     <Setter TargetName="Body" Property="Foreground" Value="{DynamicResource OnInk}"/>
                                                     <Setter TargetName="Meta" Property="Foreground" Value="{DynamicResource LineStrong}"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding CanRetry}" Value="True">
+                                                    <Setter TargetName="Retry" Property="Visibility" Value="Visible"/>
                                                 </DataTrigger>
                                             </DataTemplate.Triggers>
                                         </DataTemplate>

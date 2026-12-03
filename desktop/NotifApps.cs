@@ -23,10 +23,12 @@ public static class NotifApps
 
     public static bool IsMuted(string pkg) => pkg.Length > 0 && Muted.Contains(pkg);
 
-    public static void Set(string pkg, bool on)
+    public static void Set(string pkg, bool on) => Set(new[] { pkg }, on);
+
+    public static void Set(IEnumerable<string> pkgs, bool on)
     {
-        if (!Valid(pkg)) return;
-        if (on) Muted.Remove(pkg); else Muted.Add(pkg);
+        foreach (var pkg in pkgs.Where(Valid))
+            if (on) Muted.Remove(pkg); else Muted.Add(pkg);
         AppPrefs.SetText("notifMuted", string.Join(",", Muted.OrderBy(p => p)));
     }
 }

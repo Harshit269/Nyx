@@ -116,10 +116,18 @@ public abstract class FloatingPanel : Window
 /// </summary>
 public sealed class ToastWindow : FloatingPanel
 {
-    static ToastWindow? _current;
+    const int Most = 3;
+    const double Overlap = 26; // each window has room for its shadow; the cards sit 10 apart
+    static readonly List<ToastWindow> Shown = new(); // oldest first; the newest sits at the bottom
 
-    ToastWindow(string from, string title, string body, Action? onClick, int seconds) : base("Tile", 380)
+    readonly string _subject;
+    readonly bool _keep;
+
+    ToastWindow(string from, string title, string body, Action? onClick, int seconds, bool keep) : base("Tile", 380)
     {
+        _subject = from + "\n" + title;
+        _keep = keep;
+        Loaded += (_, _) => Stack();
         ShowActivated = false;
         Cursor = Cursors.Hand;
         Card.Padding = new Thickness(16, 14, 12, 0);
@@ -210,19 +218,50 @@ public sealed class ToastWindow : FloatingPanel
         Closed += (_, _) =>
         {
             clock.Controller?.Stop();
-            if (ReferenceEquals(_current, this)) _current = null;
+            if (Shown.Remove(this)) Stack();
         };
     }
 
     /// <param name="onClick">What a click does; by default it brings Nyx to the front.</param>
     /// <param name="from">Who it's from, shown small on top: an app name, a contact, or Nyx itself.</param>
-    public static void Show(string title, string body, Action? onClick = null, int seconds = 6, string from = "Nyx", bool always = false)
+    /// <param name="keep">Something you may need to act on in time (a restart you can cancel): nothing pushes it out.</param>
+    public static void Show(string title, string body, Action? onClick = null, int seconds = 6, string from = "Nyx", bool always = false, bool keep = false)
     {
         // no pop-ups over a game or full-screen app (unless it must be seen, like a shutdown you can still cancel)
         if (!always && !Quiet.PopUpsAllowed()) return;
-        try { _current?.Close(); } catch { }
-        _current = new ToastWindow(from.Length > 0 ? from : "Nyx", title, body, onClick, seconds);
-        _current.Show();
+        if (from.Length == 0) from = "Nyx";
+        foreach (var gone in Leaving(Shown.Select(t => (t._subject, t._keep)).ToList(), from + "\n" + title).Select(i => Shown[i]).ToList())
+            try { Shown.Remove(gone); gone.Close(); } catch { }
+        var toast = new ToastWindow(from, title, body, onClick, seconds, keep);
+        Shown.Add(toast);
+        toast.Show();
+    }
+
+    /// <summary>Which open pop-ups (oldest first) make way for a new one: the same one, updated, then the oldest that may go.</summary>
+    internal static List<int> Leaving(IReadOnlyList<(string Subject, bool Keep)> open, string subject)
+    {
+        var leave = Enumerable.Range(0, open.Count).Where(i => open[i].Subject == subject).ToList();
+        for (int i = 0; i < open.Count && open.Count - leave.Count >= Most; i++)
+            if (!open[i].Keep && !leave.Contains(i)) leave.Add(i);
+        return leave;
+    }
+
+    /// <summary>Newest in the corner, older ones above it.</summary>
+    static void Stack()
+    {
+        double bottom = SystemParameters.WorkArea.Bottom;
+        for (int i = Shown.Count - 1; i >= 0; i--)
+        {
+            var t = Shown[i];
+            if (!t.IsLoaded) continue;
+            double top = bottom - t.ActualHeight, was = t.Top;
+            bottom = top + Overlap;
+            if (Math.Abs(top - was) < 1) continue;
+            t.Top = top;
+            if (Theme.Motion && i < Shown.Count - 1)
+                t.BeginAnimation(TopProperty, new DoubleAnimation(was, top, TimeSpan.FromMilliseconds(180))
+                    { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop });
+        }
     }
 }
 

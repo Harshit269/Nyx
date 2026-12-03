@@ -39,11 +39,11 @@ public sealed class SecondScreen : IDisposable
 
     public sealed record Display(string Name, Rectangle Bounds, string Device = "");
 
-    /// <summary>The display to send: the first one that isn't the main screen, in physical pixels.</summary>
+    /// <summary>The display to send: a virtual one, never a real monitor, in physical pixels.</summary>
     public static Display? FindTarget()
     {
         using var _ = PerMonitorDpi();
-        var s = System.Windows.Forms.Screen.AllScreens.FirstOrDefault(x => !x.Primary);
+        var s = System.Windows.Forms.Screen.AllScreens.FirstOrDefault(x => !x.Primary && IsVirtual(x.DeviceName));
         return s == null ? null : new Display(s.DeviceName.Replace(@"\\.\", ""), s.Bounds, s.DeviceName);
     }
 
@@ -410,7 +410,20 @@ public sealed class SecondScreen : IDisposable
         var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
         for (uint i = 0; EnumDisplayDevices(device, i, ref dd, 0); i++)
             if (dd.DeviceID.Contains("MTT1337", StringComparison.OrdinalIgnoreCase)) return true;
-        return false;
+        return Adapters().Any(a => a.Device == device && IsVirtualName(a.Name));
+    }
+
+    /// <summary>A display adapter that only exists in software, by its name.</summary>
+    public static bool IsVirtualName(string adapter) =>
+        adapter.Contains("Virtual Display", StringComparison.OrdinalIgnoreCase) ||
+        adapter.Contains("IddSampleDriver", StringComparison.OrdinalIgnoreCase);
+
+    static List<(string Device, string Name)> Adapters()
+    {
+        var list = new List<(string, string)>();
+        var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+        for (uint i = 0; EnumDisplayDevices(null, i, ref dd, 0); i++) list.Add((dd.DeviceName, dd.DeviceString));
+        return list;
     }
 
     static void RunDisplaySwitch(string arg)
@@ -486,6 +499,7 @@ public sealed class SecondScreen : IDisposable
     {
         var t = FindTarget();
         if (t != null) return t;
+        if (!Adapters().Any(a => IsVirtualName(a.Name))) return null; // nothing to extend onto: leave real monitors as they are
         try { RunDisplaySwitch("/extend"); }
         catch { return null; }
         for (int i = 0; i < 10 && t == null; i++) { Thread.Sleep(400); t = FindTarget(); }
@@ -522,7 +536,7 @@ public sealed class SecondScreen : IDisposable
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
     }
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevices(string device, uint index, ref DISPLAY_DEVICE dd, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevices(string? device, uint index, ref DISPLAY_DEVICE dd, uint flags);
 
     static void DrawCursor(Graphics g, Rectangle b)
     {

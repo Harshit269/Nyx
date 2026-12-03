@@ -25,7 +25,8 @@ public partial class MainWindow : Window
     readonly ObservableCollection<SmsItem> _thread = new();
     readonly ObservableCollection<ContactItem> _contactView = new();
     readonly List<ContactItem> _contacts = new();
-    readonly List<DateTime> _arrivals = new(); // every notification received, for the Today tile
+    // notifications received (not updates to one already there), for the Today tile
+    readonly List<DateTime> _arrivals = new(), _iosArrivals = new();
     readonly string[] _args = Environment.GetCommandLineArgs();
     readonly bool _demo;
     FrameworkElement[] _pages = Array.Empty<FrameworkElement>();
@@ -112,7 +113,7 @@ public partial class MainWindow : Window
                 _ = _client.SendAsync(new JsonObject { ["t"] = "clip", ["text"] = text });
         };
         AwayLockBox.IsChecked = _away.Enabled = AppPrefs.Get("awayLock", false);
-        _away.Warning += () => ToastWindow.Show("Locking in 15 seconds", "Your phone left. Move the mouse or press a key to stay.", null, 15, always: true);
+        _away.Warning += () => ToastWindow.Show("Locking in 15 seconds", "Your phone left. Move the mouse or press a key to stay.", null, 15, always: true, keep: true);
         _away.Locked += () => Diag.Log("awaylock: phone left, laptop locked");
         SendToBox.IsChecked = AppPrefs.Get("sendTo", true);
         if (SendToBox.IsChecked == true) SendToMenu.Add(); else SendToMenu.Remove();
@@ -467,21 +468,24 @@ public partial class MainWindow : Window
         // whole day (counted on the phone, so nothing is missed while the laptop was off), or
         // what's on the phone right now; Settings picks
         bool wholeDay = AppPrefs.Get("todayWholeDay", true);
-        int seenHere = _arrivals.Count(t => t.Date == now.Date);
         int today = wholeDay
-            ? (_phoneTodayDay == now.ToString("yyyy-MM-dd") ? Math.Max(_phoneToday, seenHere) : seenHere)
+            ? CountToday(_phoneTodayDay == now.ToString("yyyy-MM-dd") ? _phoneToday : null, _arrivals, _iosArrivals, now)
             : _notifs.Count;
         TodayCount.Text = today.ToString();
         TodayCap.Text = wholeDay ? "Today" : "On your phone";
         TodayUnit.Text = wholeDay ? (today == 1 ? "notification today" : "notifications today")
                                   : (today == 1 ? "notification now" : "notifications now");
         // the phone's own arrival times when it sent them (they include while the laptop was off)
-        var bars = HourBars(_phoneTimes ?? _arrivals, now);
+        var bars = HourBars((_phoneTimes ?? _arrivals).Concat(_iosArrivals), now);
         if (!bars.SequenceEqual(ActivityBars.Values ?? Array.Empty<int>())) ActivityBars.Values = bars;
         ActivityBars.ToolTip = $"Notifications per hour, last 12 hours. This hour: {bars[11]}";
     }
 
     List<DateTime>? _phoneTimes;
+
+    /// <summary>The phone's own count when it sent one (it knows every arrival), and the iPhone's on top.</summary>
+    internal static int CountToday(int? phone, IEnumerable<DateTime> here, IEnumerable<DateTime> ios, DateTime now) =>
+        (phone ?? here.Count(t => t.Date == now.Date)) + ios.Count(t => t.Date == now.Date);
 
     /// <summary>Arrivals per hour, oldest first: [11] is the last 60 minutes, [0] is 11 to 12 hours ago.</summary>
     internal static int[] HourBars(IEnumerable<DateTime> times, DateTime now)
@@ -1580,24 +1584,8 @@ public partial class MainWindow : Window
             case "sms_list":
             {
                 _smsHelp = "";
-                // a reload must not forget what's unread
-                var wasUnread = _convs.ToDictionary(c => c.Key, c => c.Unread);
-                _convs.Clear();
-                ResetThread();
-                if (m["items"] is JsonArray list)
-                {
-                    // the phone sends newest first; add oldest first so threads read top to bottom
-                    foreach (var s in list.OfType<JsonObject>().Reverse())
-                        AddSms(ToSms(s), false);
-                }
-                var now = DateTime.Now;
-                foreach (var c in _convs)
-                {
-                    c.Unread = c.Items.Any(i => i.Read != null)
-                        ? UnreadIn(c.Items, _readUpTo.GetValueOrDefault(c.Key), now)
-                        : wasUnread.GetValueOrDefault(c.Key);
-                }
-                RefreshEmptyStates();
+                // the phone sends newest first; threads read oldest first
+                LoadTexts((m["items"] as JsonArray)?.OfType<JsonObject>().Reverse().Select(ToSms).ToList() ?? new());
             }
                 FilterContacts();
                 break;
@@ -1631,6 +1619,7 @@ public partial class MainWindow : Window
                 break;
 
             case "sms_sent":
+                OnTextAnswer(S(m, "id"), S(m, "to"), B(m, "ok"));
                 if (!B(m, "ok"))
                 {
                     StatusText.Text = "The phone could not send your text to " + S(m, "to") + ". " + S(m, "msg");
@@ -1829,6 +1818,8 @@ public partial class MainWindow : Window
 
             case "error":
                 Diag.Log("phone error: " + S(m, "code") + " " + S(m, "what") + " " + S(m, "msg"));
+                if (S(m, "what") == "send_sms") // none of them went
+                    foreach (var waiting in _sending.ToList()) OnTextAnswer(waiting.SendId, "", false);
                 if (S(m, "code") == "permission") ShowPermissionHelp(S(m, "what"), B(m, "restricted"));
                 else ToastWindow.Show("Your phone reported a problem", S(m, "msg"));
                 break;
@@ -1858,7 +1849,7 @@ public partial class MainWindow : Window
             ToastWindow.Show($"{what} in {PowerControl.GraceSeconds} seconds",
                 "Your phone asked for this. Click here to cancel.",
                 () => { PowerControl.Run("cancel"); ToastWindow.Show("Cancelled", "The laptop stays on.", always: true); },
-                PowerControl.GraceSeconds, always: true); // even over a game: you must be able to cancel
+                PowerControl.GraceSeconds, always: true, keep: true); // even over a game: you must be able to cancel
         }
     }
 
@@ -2136,7 +2127,7 @@ public partial class MainWindow : Window
         if (sender is not CheckBox { DataContext: NotifAppRow row } box) return;
         row.On = box.IsChecked == true;
         NotifApps.Set(row.Pkg, row.On);
-        if (!row.On) DropNotifsFrom(row.Pkg);
+        if (!row.On) DropNotifsFrom(new HashSet<string> { row.Pkg });
         RefreshNotifAppsText();
         await SendNotifMuteAsync();
     }
@@ -2144,23 +2135,22 @@ public partial class MainWindow : Window
     async void NotifAppsAll_Click(object sender, RoutedEventArgs e)
     {
         bool on = (sender as FrameworkElement)?.Tag as string == "on";
-        foreach (var row in _appView?.Cast<NotifAppRow>().ToList() ?? new()) // only the ones the search shows
-        {
-            row.On = on;
-            NotifApps.Set(row.Pkg, on);
-            if (!on) DropNotifsFrom(row.Pkg);
-        }
+        var rows = _appView?.Cast<NotifAppRow>().ToList() ?? new(); // only the ones the search shows
+        foreach (var row in rows) row.On = on;
+        var pkgs = rows.Select(r => r.Pkg).ToHashSet();
+        NotifApps.Set(pkgs, on); // saved once, not once per app
+        if (!on) DropNotifsFrom(pkgs);
         RefreshNotifAppsText();
         await SendNotifMuteAsync();
     }
 
     void NotifAppSearch_TextChanged(object sender, TextChangedEventArgs e) => _appView?.Refresh();
 
-    /// <summary>Takes a switched-off app's notifications out of the lists right away.</summary>
-    void DropNotifsFrom(string pkg)
+    /// <summary>Takes switched-off apps' notifications out of the lists right away.</summary>
+    void DropNotifsFrom(HashSet<string> pkgs)
     {
         for (int i = _notifs.Count - 1; i >= 0; i--)
-            if (_notifs[i].Pkg == pkg) _notifs.RemoveAt(i);
+            if (pkgs.Contains(_notifs[i].Pkg)) _notifs.RemoveAt(i);
         RefreshEmptyStates();
         RefreshToday();
     }
@@ -2281,10 +2271,11 @@ public partial class MainWindow : Window
         _notifs.Insert(0, item);
         while (_notifs.Count > 200) _notifs.RemoveAt(_notifs.Count - 1);
         if (_notifAccessOff && !item.Id.StartsWith("ios:")) ShowNotifAccess(true);
-        if (!old)
+        if (!old && !had) // a download's progress is one notification, however often it changes
         {
-            _arrivals.Add(item.Time);
-            if (_arrivals.Count > 2000) _arrivals.RemoveAll(t => t < DateTime.Now.AddDays(-1)); // today and the last 12 hours are all that's shown
+            var arrivals = item.Id.StartsWith("ios:") ? _iosArrivals : _arrivals;
+            arrivals.Add(item.Time);
+            if (arrivals.Count > 2000) arrivals.RemoveAll(t => t < DateTime.Now.AddDays(-1)); // today and the last 12 hours are all that's shown
         }
         if (!old && !had && !Watching(PageNotifications)) _nav[PageNotifications].Count++;
         RefreshEmptyStates();
@@ -2522,10 +2513,10 @@ public partial class MainWindow : Window
             ToastWindow.Show("Not sent", "Connect your phone first.");
             return;
         }
+        MsgBox.Clear(); // before any wait: another chat may be open after it
         await _client.SendAsync(new JsonObject { ["t"] = "wa_reply", ["chat"] = conv.Key, ["text"] = text });
         _waSent.Add((conv.Key, text, DateTime.Now));
         if (_waSent.Count > 50) _waSent.RemoveAt(0);
-        MsgBox.Clear();
         var item = new SmsItem { Body = text, Time = DateTime.Now, Inbox = false };
         conv.Items.Add(item);
         conv.Last = "You: " + text;
@@ -2549,9 +2540,31 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    // what's half-typed in each conversation, so it can't end up in another one
+    readonly Dictionary<string, string> _drafts = new();
+    string _draftOf = ""; // whose text the box holds now
+    string _draftTo = "";
+    const string NewDraft = "new";
+
+    static string DraftKey(Conversation c) => (c.IsWhatsApp ? "wa:" : "sms:") + c.Key;
+
+    /// <summary>Puts away what's in the box and takes out what was typed for this conversation ("" for none).</summary>
+    void OpenDraft(string key)
+    {
+        if (key == _draftOf) return;
+        if (_draftOf == NewDraft) _draftTo = ToBox.Text;
+        if (_draftOf.Length > 0)
+            if (MsgBox.Text.Length > 0) _drafts[_draftOf] = MsgBox.Text; else _drafts.Remove(_draftOf);
+        _draftOf = key;
+        MsgBox.Text = _drafts.GetValueOrDefault(key, "");
+        MsgBox.CaretIndex = MsgBox.Text.Length;
+        if (key == NewDraft) ToBox.Text = _draftTo;
+    }
+
     void ResetThread()
     {
         _composing = false;
+        OpenDraft("");
         _thread.Clear();
         ThreadTitle.Text = "";
         ThreadSub.Text = "";
@@ -2567,6 +2580,7 @@ public partial class MainWindow : Window
             return;
         }
         _composing = false;
+        OpenDraft(DraftKey(conv));
         ToRow.Visibility = Visibility.Collapsed;
         ThreadTitle.Text = conv.Display;
         ThreadSub.Text = conv.IsWhatsApp
@@ -2630,7 +2644,9 @@ public partial class MainWindow : Window
         ThreadTitle.Text = "New message";
         ThreadSub.Text = "";
         ToRow.Visibility = Visibility.Visible;
-        ToBox.Clear();
+        MsgBox.IsEnabled = true;
+        MsgBox.Tag = "Text message";
+        OpenDraft(NewDraft);
         RefreshEmptyStates();
         ToBox.Focus();
     }
@@ -2699,14 +2715,141 @@ public partial class MainWindow : Window
             ToastWindow.Show("Text not sent", "Connect your phone first.");
             return;
         }
-        await _client.SendAsync(new JsonObject { ["t"] = "send_sms", ["to"] = to, ["body"] = body });
+        // all of this before the first wait: after it, another chat may be open
         MsgBox.Clear();
-
-        var sms = new SmsItem { Address = to, Body = body, Time = DateTime.Now, Inbox = false };
+        if (_composing) ToBox.Clear();
+        var sms = NewText(to, body);
         var conv = AddSms(sms, true);
         if (!ReferenceEquals(ConvList.SelectedItem, conv))
             ConvList.SelectedItem = conv; // loads the thread, including the new text
         MsgBox.Focus();
+        await SendTextAsync(sms);
+    }
+
+    readonly List<SmsItem> _sending = new(); // waiting for the phone's answer
+
+    static SmsItem NewText(string to, string body) => new()
+    {
+        Address = to, Body = body, Time = DateTime.Now, Inbox = false,
+        FromHere = true, SendId = Guid.NewGuid().ToString("N"), State = TextState.Sending
+    };
+
+    async Task SendTextAsync(SmsItem sms)
+    {
+        _sending.Add(sms);
+        bool went = await _client.TrySendAsync(new JsonObject
+        {
+            ["t"] = "send_sms", ["id"] = sms.SendId, ["to"] = sms.Address, ["body"] = sms.Body
+        });
+        if (!went)
+        {
+            OnTextAnswer(sms.SendId, "", false);
+            ToastWindow.Show("Text not sent", "The phone's link dropped. Open the chat to send it again.");
+            return;
+        }
+        await Task.Delay(TimeSpan.FromSeconds(60));
+        if (sms.State == TextState.Sending) sms.State = TextState.Unsure; // a late answer still counts
+    }
+
+    /// <summary>The phone says whether a text went out (an older Nyx there answers without the id).</summary>
+    void OnTextAnswer(string id, string to, bool ok)
+    {
+        var sms = id.Length > 0 ? _sending.FirstOrDefault(s => s.SendId == id) : _sending.FirstOrDefault(s => s.Address == to);
+        if (sms == null) return;
+        _sending.Remove(sms);
+        sms.State = ok ? TextState.Done : TextState.Failed;
+    }
+
+    async void RetryText_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not SmsItem { CanRetry: true } old) return;
+        if (!_client.IsConnected) { ToastWindow.Show("Text not sent", "Connect your phone first."); return; }
+        _sending.Remove(old);
+        _convs.FirstOrDefault(c => c.Key == KeyOf(old.Address))?.Items.Remove(old);
+        _thread.Remove(old);
+        var sms = NewText(old.Address, old.Body);
+        AddSms(sms, true);
+        await SendTextAsync(sms);
+    }
+
+    string _textsOf = ""; // the phone the list came from
+
+    /// <summary>
+    /// The phone's texts, loaded again (it does on every link). The open conversation, a new
+    /// message being written and texts still going out all stay as they are.
+    /// </summary>
+    void LoadTexts(List<SmsItem> texts)
+    {
+        if (_textsOf != _phoneId)
+        {
+            if (_textsOf.Length > 0) // another phone: nothing of the last one's stays
+            {
+                ConvList.SelectedItem = null;
+                ResetThread();
+                _drafts.Clear();
+                _draftTo = "";
+                _convs.Clear();
+                _sending.Clear();
+                _readUpTo.Clear();
+            }
+            _textsOf = _phoneId;
+        }
+        var now = DateTime.Now;
+        var open = ConvList.SelectedItem as Conversation;
+        var fromPhone = texts.GroupBy(t => KeyOf(t.Address)).ToDictionary(g => g.Key, g => g.ToList());
+        var known = _convs.ToDictionary(c => c.Key);
+
+        foreach (var (key, items) in fromPhone)
+        {
+            if (!known.TryGetValue(key, out var conv)) _convs.Add(conv = new Conversation { Key = key });
+            conv.Address = items[^1].Address;
+            conv.Display = NameFor(conv.Address);
+            SetTexts(conv, items);
+            // a reload must not forget what's unread
+            if (conv.Items.Any(i => i.Read != null))
+                conv.Unread = UnreadIn(conv.Items, _readUpTo.GetValueOrDefault(key), now);
+        }
+        foreach (var conv in known.Values.Where(c => !fromPhone.ContainsKey(c.Key)))
+        {
+            SetTexts(conv, new());
+            if (conv.Items.Count == 0) _convs.Remove(conv); // gone from the phone
+        }
+        // newest first, moved in place so the open one stays picked
+        var order = _convs.OrderByDescending(c => c.LastTime).ToList();
+        for (int i = 0; i < order.Count; i++)
+            if (_convs.IndexOf(order[i]) is var at && at != i) _convs.Move(at, i);
+
+        if (open != null && _convs.Contains(open))
+        {
+            if (!ReferenceEquals(ConvList.SelectedItem, open)) ConvList.SelectedItem = open;
+            ThreadTitle.Text = open.Display;
+            ThreadSub.Text = open.Display == open.Address ? "" : open.Address;
+            if (!TextsOut.Same(_thread, open.Items))
+            {
+                _thread.Clear();
+                foreach (var s in open.Items) _thread.Add(s);
+                if (_thread.Count > 0) ThreadList.ScrollIntoView(_thread[^1]);
+            }
+            if (Watching(PageSms)) MarkRead(open);
+        }
+        RefreshEmptyStates();
+
+        void SetTexts(Conversation conv, List<SmsItem> items)
+        {
+            var merged = TextsOut.Merge(items, conv.Items, now);
+            if (TextsOut.Same(merged, conv.Items))
+            {
+                for (int i = 0; i < merged.Count; i++) conv.Items[i].Read = merged[i].Read;
+            }
+            else
+            {
+                conv.Items.Clear();
+                conv.Items.AddRange(merged);
+            }
+            if (conv.Items.Count == 0) return;
+            conv.Last = conv.Items[^1].Body.Replace('\n', ' ');
+            conv.LastTime = conv.Items[^1].Time;
+        }
     }
 
     // ------------------------------------------------------------------ calls

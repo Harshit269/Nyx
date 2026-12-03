@@ -881,7 +881,7 @@ class LinkService : Service() {
             "get_calls" -> if (need(android.Manifest.permission.READ_CALL_LOG, "calls"))
                 send(JSONObject().put("t", "calls").put("items", readCalls(c.optInt("limit", 60).coerceIn(1, 200))))
             "send_sms" -> if (need(android.Manifest.permission.SEND_SMS, "send_sms"))
-                sendSms(c.getString("to"), c.getString("body"))
+                sendSms(c.getString("to"), c.getString("body"), c.optString("id"))
             "dial" -> if (need(android.Manifest.permission.CALL_PHONE, "calls")) dial(c.getString("number"))
             "answer" -> if (need(android.Manifest.permission.ANSWER_PHONE_CALLS, "calls")) telecom().acceptRingingCall()
             "hangup" -> if (Build.VERSION.SDK_INT >= 28) {
@@ -922,7 +922,7 @@ class LinkService : Service() {
     }
 
     @Suppress("DEPRECATION")
-    private fun sendSms(to: String, body: String) {
+    private fun sendSms(to: String, body: String, id: String) {
         try {
             val sm: SmsManager = if (Build.VERSION.SDK_INT >= 31) {
                 getSystemService(SmsManager::class.java)
@@ -930,11 +930,14 @@ class LinkService : Service() {
                 SmsManager.getDefault()
             }
             val parts = sm.divideMessage(body)
-            sm.sendMultipartTextMessage(to, null, parts, null, null)
-            send(JSONObject().put("t", "sms_sent").put("ok", true).put("to", to))
+            if (id.isEmpty()) { // an older Nyx on the laptop wants its answer right away
+                sm.sendMultipartTextMessage(to, null, parts, null, null)
+                send(JSONObject().put("t", "sms_sent").put("ok", true).put("to", to))
+            } else sm.sendMultipartTextMessage(to, null, parts, SmsSent.expect(this, id, to, parts.size), null)
         } catch (e: Exception) {
+            SmsSent.forget(id)
             send(
-                JSONObject().put("t", "sms_sent").put("ok", false).put("to", to)
+                JSONObject().put("t", "sms_sent").put("ok", false).put("to", to).put("id", id)
                     .put("msg", e.message ?: e.javaClass.simpleName)
             )
         }
