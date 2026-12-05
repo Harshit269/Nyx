@@ -620,7 +620,7 @@
                                                 </Button>
                                                 <StackPanel Margin="42,8,12,0" VerticalAlignment="Top" SizeChanged="NotifText_SizeChanged">
                                                     <TextBlock x:Name="Head" Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock x:Name="Body" Text="{Binding Text}" Style="{StaticResource Sub}" TextWrapping="Wrap" MaxHeight="42"
+                                                    <TextBlock x:Name="Body" Text="{Binding Body}" Style="{StaticResource Sub}" TextWrapping="Wrap" MaxHeight="42"
                                                                TextTrimming="CharacterEllipsis" LineHeight="21" Margin="0,4,0,0"/>
                                                 </StackPanel>
                                             </DockPanel>

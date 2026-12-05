@@ -13,3 +13,18 @@ public class MessageRowTests
         Assert.DoesNotContain('\n', new MessageRow { Last = "a\nb" }.Last);
     }
 }
+
+public class NotifBodyTests
+{
+    [Xunit.Fact]
+    public void A_card_shows_the_newest_and_everything_once_opened()
+    {
+        var n = new PhoneBridge.NotifItem { Text = "xd", Full = "did u finish\nno\nxd" };
+        Xunit.Assert.Equal("xd", n.Body);
+        n.Expanded = true;
+        Xunit.Assert.Equal("did u finish\nno\nxd", n.Body);
+        Xunit.Assert.Equal("xd", PhoneBridge.MessageRow.From(n).Last); // pop-ups and the Overview: the new one
+        var plain = new PhoneBridge.NotifItem { Text = "hello", Expanded = true };
+        Xunit.Assert.Equal("hello", plain.Body);
+    }
+}

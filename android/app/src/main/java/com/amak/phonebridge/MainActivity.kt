@@ -1268,6 +1268,14 @@ class MainActivity : Activity() {
                 })
                 true
             }
+            // a screen reader says what holding it does
+            r.accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(v: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(v, info)
+                    info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                        android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, "Put on Home"))
+                }
+            }
             if (s.id == "mic") micButton = rowTitle(r)
             r
         })

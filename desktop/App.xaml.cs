@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -72,7 +72,7 @@ public partial class App : Application
         AppPrefs.FixStartPath();
 
         // anything that would otherwise kill the app silently is written down first
-        AppDomain.CurrentDomain.UnhandledException += (_, a) => Log("unhandled", a.ExceptionObject as Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, a) => { Log("unhandled", a.ExceptionObject as Exception); if (a.IsTerminating) TrayIcon.RemoveBeforeCrash(); };
         TaskScheduler.UnobservedTaskException += (_, a) => { Log("unobserved task", a.Exception); a.SetObserved(); };
         DispatcherUnhandledException += OnUiException;
 

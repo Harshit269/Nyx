@@ -91,7 +91,7 @@ public class NotifItem : Observable
 {
     bool _expanded, _long;
     /// <summary>Opened with Read more.</summary>
-    public bool Expanded { get => _expanded; set { _expanded = value; Raise(); } }
+    public bool Expanded { get => _expanded; set { _expanded = value; Raise(); Raise(nameof(Body)); } }
     /// <summary>There's more than its card shows.</summary>
     public bool Long { get => _long; set { if (_long == value) return; _long = value; Raise(); } }
 
@@ -100,7 +100,12 @@ public class NotifItem : Observable
     /// <summary>The phone app's package name (com.whatsapp...), for switching an app off.</summary>
     public string Pkg { get; set; } = "";
     public string Title { get; set; } = "";
+    /// <summary>The newest part: what pop-ups and the Overview show.</summary>
     public string Text { get; set; } = "";
+    /// <summary>All of it, when there's more than the newest (a chat's unread messages, an inbox's emails).</summary>
+    public string Full { get; set; } = "";
+    /// <summary>What the card shows: the newest, and everything once opened.</summary>
+    public string Body => _expanded && Full.Length > 0 ? Full : Text;
     public DateTime Time { get; set; }
     /// <summary>The notification has its own "Mark as read" button, which Nyx can press on the phone.</summary>
     public bool CanRead { get; set; }

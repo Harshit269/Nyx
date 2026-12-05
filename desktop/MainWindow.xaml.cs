@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using System.Windows;
@@ -581,8 +581,35 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------ connection
 
+    /// <summary>
+    /// Buttons and switches whose label is two lines of text (or a picture and a word) get that
+    /// text as their name, so a screen reader says what they are: "Allow control from the phone".
+    /// </summary>
+    internal static void NameForReaders(DependencyObject root)
+    {
+        foreach (var c in LogicalChildren(root).OfType<System.Windows.Controls.Primitives.ButtonBase>())
+        {
+            if (!string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetName(c)) || c.Content is string) continue;
+            var words = LogicalChildren(c).OfType<TextBlock>().Select(t => t.Text?.Trim() ?? "").Where(t => t.Length > 0).ToList();
+            if (words.Count == 0) continue;
+            System.Windows.Automation.AutomationProperties.SetName(c, words[0]);
+            if (words.Count > 1 && string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetHelpText(c)))
+                System.Windows.Automation.AutomationProperties.SetHelpText(c, string.Join(" ", words.Skip(1)));
+        }
+    }
+
+    static IEnumerable<DependencyObject> LogicalChildren(DependencyObject d)
+    {
+        foreach (var c in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>())
+        {
+            yield return c;
+            foreach (var g in LogicalChildren(c)) yield return g;
+        }
+    }
+
     async void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        NameForReaders(this);
         MovePuck();
         Enter(_pages[NavList.SelectedIndex]);
         if (!_demo) _lan.Start();
@@ -738,7 +765,7 @@ public partial class MainWindow : Window
     // ------------------------------------------------------------------ tray
 
     public const int PageSmsIndex = PageSms, PageCallIndex = PageCall, PageNotificationsIndex = PageNotifications, PageScreenIndex = PageScreen;
-    System.Windows.Forms.NotifyIcon? _tray;
+    TrayIcon? _tray;
     TrayFlyout? _flyout;
     DateTime _flyoutClosedAt;
     bool _quitting, _btOn, _wifiOn;
@@ -749,15 +776,16 @@ public partial class MainWindow : Window
     void SetUpTray()
     {
         if (_tray != null) return;
-        _tray = new System.Windows.Forms.NotifyIcon { Text = "Nyx", Visible = true };
-        try { _tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { }
+        System.Drawing.Icon? icon = null;
+        try { icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!); } catch { }
+        _tray = new TrayIcon("Nyx", icon);
 
         // one click: the phone panel, straight away (waiting out the double-click time felt slow)
-        _tray.MouseClick += (_, e) =>
+        _tray.MouseClick += button =>
         {
             // In Windows 11's hidden-icons menu the first click closes the menu, so the icon never
             // hears the second click of a double-click. Nyx listens for it itself for a moment.
-            if (e.Button == System.Windows.Forms.MouseButtons.Left)
+            if (button == System.Windows.Forms.MouseButtons.Left)
                 Dispatcher.Invoke(() =>
                 {
                     if (!TrayClickIsInOverflow()) { ToggleFlyout(); return; }
@@ -789,7 +817,7 @@ public partial class MainWindow : Window
                     wait.Tick += (_, _) => { wait.Stop(); if (!doubled && !SecondClick.Caught) ToggleFlyout(); };
                     wait.Start();
                 });
-            else if (e.Button == System.Windows.Forms.MouseButtons.Right) Dispatcher.Invoke(() => TrayMenuNow().Show());
+            else if (button == System.Windows.Forms.MouseButtons.Right) Dispatcher.Invoke(() => TrayMenuNow().Show());
         };
         // build the panel once while idle, so its code and layout are loaded before the first click
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, () =>
@@ -797,9 +825,9 @@ public partial class MainWindow : Window
             try { new TrayFlyout(this, FlyoutNow()).Close(); } catch { }
         });
         // double-click: the first click already opened the panel; swap it for Nyx itself
-        _tray.MouseDoubleClick += (_, e) =>
+        _tray.MouseDoubleClick += button =>
         {
-            if (e.Button != System.Windows.Forms.MouseButtons.Left) return;
+            if (button != System.Windows.Forms.MouseButtons.Left) return;
             Dispatcher.Invoke(() => { _flyout?.Dismiss(); ShowFromTray(-1); });
         };
     }
@@ -969,7 +997,7 @@ public partial class MainWindow : Window
     {
         _closing = true;
         _flyout?.Close();
-        if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; }
+        if (_tray != null) { _tray.Dispose(); _tray = null; }
         _iphone.Dispose();
         _userDisconnected = true;
         ThemeManager.Changed -= SyncThemeControls;
@@ -1634,7 +1662,7 @@ public partial class MainWindow : Window
             case "notif":
                 var item = new NotifItem
                 {
-                    Id = S(m, "id"), App = S(m, "app"), Pkg = S(m, "pkg"), Title = S(m, "title"), Text = S(m, "text"), Time = TimeOf(m),
+                    Id = S(m, "id"), App = S(m, "app"), Pkg = S(m, "pkg"), Title = S(m, "title"), Text = S(m, "text"), Full = S(m, "full"), Time = TimeOf(m),
                     CanRead = B(m, "canRead")
                 };
                 if (NotifApps.IsMuted(item.Pkg)) break; // switched off in Settings (an older phone app may still send it)
@@ -2215,18 +2243,18 @@ public partial class MainWindow : Window
         if (sender is not StackPanel { DataContext: NotifItem n } p || p.ActualWidth <= 0) return;
         var head = (TextBlock)p.Children[0];
         var body = (TextBlock)p.Children[1];
-        Size Full(TextBlock like, double width, TextWrapping wrap)
+        Size Full(TextBlock like, double width, TextWrapping wrap, string? text = null)
         {
             var t = new TextBlock
             {
-                Text = like.Text, FontFamily = like.FontFamily, FontSize = like.FontSize, FontWeight = like.FontWeight,
+                Text = text ?? like.Text, FontFamily = like.FontFamily, FontSize = like.FontSize, FontWeight = like.FontWeight,
                 LineHeight = like.LineHeight, TextWrapping = wrap
             };
             t.Measure(new Size(width, double.PositiveInfinity));
             return t.DesiredSize;
         }
         n.Long = Full(head, double.PositiveInfinity, TextWrapping.NoWrap).Width > p.ActualWidth + 0.5 ||
-                 Full(body, p.ActualWidth, TextWrapping.Wrap).Height > 42.5;
+                 (n.Full.Length > 0 && n.Full != n.Text) || Full(body, p.ActualWidth, TextWrapping.Wrap, n.Text).Height > 42.5;
     }
 
     /// <summary>Presses the notification's own "Mark as read" on the phone; the phone then clears it.</summary>

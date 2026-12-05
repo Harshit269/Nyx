@@ -81,9 +81,16 @@ class NotifListener : NotificationListenerService() {
         val ex = n.extras ?: return null
         // a player's controls (Spotify, YouTube): Now playing shows those, and every song would be another one
         if (ex.containsKey(Notification.EXTRA_MEDIA_SESSION) || n.category == Notification.CATEGORY_TRANSPORT) return null
-        val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
-        val body = (ex.getCharSequence(Notification.EXTRA_BIG_TEXT)
-            ?: ex.getCharSequence(Notification.EXTRA_TEXT))?.toString() ?: ""
+        // a chat (WhatsApp, Telegram, Messages) keeps its unread messages in a list; the plain text is only the newest
+        val chat = chatLines(ex) // (all of them, oldest first; the newest)
+        val title = (if (chat != null) ex.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE) else null)?.toString()?.takeIf { it.isNotBlank() }
+            ?: ex.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+        val lines = ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map { it.toString() } // an inbox: several emails
+        // the newest on its own, for pop-ups and short lists; all of it as "full" when there's more
+        val full = chat?.first?.takeIf { chat.first != chat.second } ?: lines?.takeIf { it.size > 1 }?.let { NotifText.lines(it) } ?: ""
+        val body = chat?.second
+            ?: (ex.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: ex.getCharSequence(Notification.EXTRA_TEXT))?.toString()
+            ?: full
         if (title.isEmpty() && body.isEmpty()) return null
         val app = try {
             packageManager.getApplicationLabel(
@@ -100,14 +107,32 @@ class NotifListener : NotificationListenerService() {
             .put("app", app)
             .put("title", title)
             .put("text", body)
+            .put("full", full)
             .put("time", sbn.postTime)
+    }
+
+    /** A conversation's messages as lines, "Sender: text" in a group; null when it isn't one. */
+    private fun chatLines(ex: android.os.Bundle): Pair<String, String>? {
+        @Suppress("DEPRECATION")
+        val list = ex.getParcelableArray(Notification.EXTRA_MESSAGES) ?: return null
+        val group = ex.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
+        val msgs = list.mapNotNull { it as? android.os.Bundle }.mapNotNull { b ->
+            val text = b.getCharSequence("text")?.toString() ?: return@mapNotNull null
+            val who = if (android.os.Build.VERSION.SDK_INT >= 28)
+                (if (android.os.Build.VERSION.SDK_INT >= 33) b.getParcelable("sender_person", android.app.Person::class.java)
+                 else @Suppress("DEPRECATION") b.getParcelable<android.app.Person>("sender_person"))?.name?.toString()
+            else null
+            (who ?: b.getCharSequence("sender")?.toString() ?: "") to text
+        }
+        val all = NotifText.chat(msgs, group).ifEmpty { return null }
+        return all to NotifText.chat(msgs.takeLast(1), group)
     }
 
     /** Counts a real arrival (not a re-post of the same thing); true when it counted. */
     private fun count(sbn: StatusBarNotification): Boolean {
         val j = toJson(sbn) ?: return false
         val quiet = (sbn.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0
-        return TodayCount.add(this, sbn.key, j.optString("title") + "\u0000" + j.optString("text"), quiet, sbn.postTime)
+        return TodayCount.add(this, sbn.key, j.optString("title") + "\u0000" + j.optString("full").ifEmpty { j.optString("text") }, quiet, sbn.postTime)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
