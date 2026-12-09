@@ -39,6 +39,17 @@ class NotifListener : NotificationListenerService() {
         LinkService.instance?.let { svc -> sendActive(svc); MediaWatch.start(svc) } // media sessions need this access too
     }
 
+    /** Do Not Disturb went on or off: the laptop can go quiet with it (its Focus). */
+    override fun onInterruptionFilterChanged(interruptionFilter: Int) {
+        LinkService.instance?.send(dnd())
+    }
+
+    /** Whether the phone is on Do Not Disturb (any kind: priority only, alarms only, total silence). */
+    fun dnd(): JSONObject {
+        val f = try { currentInterruptionFilter } catch (e: Exception) { INTERRUPTION_FILTER_UNKNOWN }
+        return JSONObject().put("t", "phone_dnd").put("on", f == INTERRUPTION_FILTER_PRIORITY || f == INTERRUPTION_FILTER_ALARMS || f == INTERRUPTION_FILTER_NONE)
+    }
+
     override fun onListenerDisconnected() {
         instance = null
     }
@@ -57,6 +68,7 @@ class NotifListener : NotificationListenerService() {
         // the full list, so the laptop can drop anything that left the shade while it was away
         svc.send(JSONObject().put("t", "notif_sync").put("ids", ids))
         svc.send(TodayCount.json(svc))
+        svc.send(dnd())
     }
 
     /** The apps with a notification up right now (name by package), for the laptop's app list. */

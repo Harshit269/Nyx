@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Net.Sockets;
@@ -9,19 +9,24 @@ namespace PhoneBridge;
 
 /// <summary>
 /// The phone as a second screen. Windows extends the desktop onto an extra display (a
-/// virtual one, from a virtual display driver); Nyx captures that display, compresses each
-/// frame to JPEG, encrypts it and streams it to the phone over Wi-Fi. Taps and drags on the
-/// phone come back over Nyx's link as mouse input on that display.
+/// virtual one, from a virtual display driver); Nyx captures that display, compresses it as
+/// H.264 video (JPEG pictures for phone apps from before 1.10), encrypts it and streams it to
+/// the phone over Wi-Fi. Fingers on the phone come back over Nyx's link as touch on that display.
 ///
-/// Stream format, per frame: 4-byte big-endian length, then a 12-byte nonce and the
-/// AES-256-GCM ciphertext with its 16-byte tag. The key is fresh for every session and only
-/// ever travels inside Nyx's own encrypted link.
+/// Stream format, per message: 4-byte big-endian length, then a 12-byte nonce and the
+/// AES-256-GCM ciphertext with its 16-byte tag. With video the plain text is one byte (1: a
+/// picture of video, 0: "still here", nothing changed) and the data; with JPEG it's the picture.
+/// The key is fresh for every session and only ever travels inside Nyx's own encrypted link.
 /// </summary>
 public sealed class SecondScreen : IDisposable
 {
     public const int MaxWidth = 1920;          // wider frames cost bandwidth the phone can't show anyway
-    const int FrameMs = 50;                    // about 20 frames a second
+    const int FrameMs = 50;                    // JPEG: about 20 pictures a second
+    const int VideoFps = 30;                   // video: 30 a second, and only when something changed
     const long JpegQuality = 65;
+
+    /// <summary>Send H.264 video (the phone said it can play it) rather than JPEG pictures.</summary>
+    public bool Video { get; set; }
 
     readonly byte[] _key;
     readonly CancellationTokenSource _stop = new();
@@ -108,8 +113,10 @@ public sealed class SecondScreen : IDisposable
             var net = tcp.GetStream();
             Status?.Invoke("On your phone: " + target.Name + ", " + target.Bounds.Width + "×" + target.Bounds.Height);
 
+            // what's opened from the phone appears on the phone (Windows would put it on the main screen)
+            _ = Task.Factory.StartNew(Follow, _stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             // capture on a thread of its own (no awaits inside), aware of each monitor's real pixels
-            await Task.Factory.StartNew(() => Pump(net), _stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            await Task.Factory.StartNew(() => { if (Video) PumpVideo(net); else Pump(net); }, _stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
@@ -178,6 +185,149 @@ public sealed class SecondScreen : IDisposable
         }
     }
 
+    /// <summary>
+    /// Video: the display grabbed into one reused buffer, compared with the last picture (a
+    /// still screen costs almost nothing), and only changes encoded and sent.
+    /// </summary>
+    void PumpVideo(NetworkStream net)
+    {
+        using var _ = PerMonitorDpi();
+        var b = _bounds;
+        // wider than the phone can use: scaled down while grabbing
+        int w = b.Width, h = b.Height;
+        if (w > MaxWidth) { h = (int)Math.Round(h * (double)MaxWidth / w); w = MaxWidth; }
+        (w, h) = H264Encoder.Fit(w, h);
+        using var grab = new ScreenGrab(w, h);
+        // straight from the graphics card when it can (same size, no scaling), else copied out on a timer
+        DesktopDup? dup = null;
+        int dupFailures = 0;
+        if (w == b.Width && h == b.Height)
+            try { dup = new DesktopDup(b); }
+            catch (Exception ex) { Diag.Log("second screen: the quick grab isn't available here (" + ex.Message + "), using the steady one"); }
+        using var enc = new H264Encoder(w, h, dup != null ? 60 : VideoFps, Math.Clamp(w * h * 8, 2_000_000, 16_000_000));
+        Diag.Log("second screen: " + w + "x" + h + (dup != null ? ", straight from the graphics card, up to 60 a second" : ", up to " + VideoFps + " a second"));
+        var last = new byte[w * h * 4];
+        bool first = true;
+        var lastSent = DateTime.UtcNow;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        long sent = 0, frames = 0, spent = 0, lastChange = 0, lastFrameAt = -1000;
+
+        while (!_stop.IsCancellationRequested)
+        {
+            long started = clock.ElapsedMilliseconds;
+            bool got;
+            if (dup != null)
+            {
+                // waits for the display to change (the pointer moving counts): no polling
+                int hr = dup.Next(first ? 0 : 100, grab);
+                if (hr == 0) got = true;
+                else if (hr == DesktopDup.Timeout && !first) got = false;
+                else
+                {
+                    // the lock screen, a resize, a full-screen game: start the duplication again, or fall back
+                    dup.Dispose(); dup = null;
+                    if (++dupFailures <= 5)
+                    {
+                        _stop.Token.WaitHandle.WaitOne(300);
+                        try { dup = new DesktopDup(b); } catch { }
+                    }
+                    if (dup == null) Diag.Log("second screen: the quick grab stopped (0x" + hr.ToString("X8") + "), using the steady one");
+                    continue;
+                }
+                if (got) DrawCursorOn(grab.Dc, b, w, h);
+            }
+            else
+            {
+                grab.Grab(b);
+                DrawCursorOn(grab.Dc, b, w, h);
+                got = true;
+            }
+
+            bool changed = got && (first || !grab.Pixels.SequenceEqual(last));
+            if (changed)
+            {
+                grab.Pixels.CopyTo(last);
+                var au = enc.Encode(grab.Bits, grab.Stride);
+                if (au.Length > 0) { Send(net, 1, au); sent += au.Length; frames++; lastSent = DateTime.UtcNow; }
+                first = false;
+                lastChange = clock.ElapsedMilliseconds;
+            }
+            else if (DateTime.UtcNow - lastSent > TimeSpan.FromSeconds(2))
+            {
+                Send(net, 0, Array.Empty<byte>()); // still here, nothing changed
+                lastSent = DateTime.UtcNow;
+            }
+            spent += clock.ElapsedMilliseconds - started;
+            if (frames > 0 && frames % 300 == 0 && changed)
+                Diag.Log($"second screen: {frames} pictures, {sent / frames / 1024} KB each, {spent / Math.Max(1, frames)} ms of work a picture");
+
+            long now = clock.ElapsedMilliseconds;
+            if (dup != null)
+            {
+                // at most 60 a second: a burst of changes doesn't flood the Wi-Fi
+                if (changed) { int gap = 16 - (int)(now - lastFrameAt); lastFrameAt = now; if (gap > 0) _stop.Token.WaitHandle.WaitOne(gap); }
+                continue;
+            }
+            // the steady way: still for a second and nobody touching it, look ten times a second instead of thirty
+            bool quiet = now - lastChange > 1000 && Environment.TickCount64 - Interlocked.Read(ref _touchedAt) > 1000;
+            int wait = (quiet ? 100 : 1000 / VideoFps) - (int)(now - started);
+            if (wait > 0) _stop.Token.WaitHandle.WaitOne(wait);
+        }
+        dup?.Dispose();
+    }
+
+    long _touchedAt;
+    long _expectUntil;
+
+    /// <summary>A new window in the next while is the phone's: an app opened from its Apps, or a tap on its screen.</summary>
+    public void Expect(TimeSpan forHowLong)
+    {
+        long until = Environment.TickCount64 + (long)forHowLong.TotalMilliseconds;
+        long was;
+        do { was = Interlocked.Read(ref _expectUntil); if (was >= until) return; }
+        while (Interlocked.CompareExchange(ref _expectUntil, until, was) != was);
+    }
+
+    /// <summary>
+    /// Watches for new app windows. One that opens while the phone is expecting it (just after
+    /// a tap there, or an app opened from it) and lands on another screen is moved onto the
+    /// phone's, the way a window opens on the monitor you started it from.
+    /// </summary>
+    void Follow()
+    {
+        var known = new HashSet<long>();
+        try { foreach (var w in ListWindows(_bounds)) known.Add(w.Id); } catch { }
+        while (!_stop.IsCancellationRequested)
+        {
+            _stop.Token.WaitHandle.WaitOne(250);
+            try
+            {
+                var now = ListWindows(_bounds);
+                bool expecting = Environment.TickCount64 < Interlocked.Read(ref _expectUntil);
+                foreach (var w in now)
+                {
+                    if (!known.Add(w.Id) || w.OnPhone || !expecting) continue;
+                    if (string.Equals(w.Exe, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) continue; // Nyx's own window stays put
+                    if (MoveWindow(w.Id, _bounds, toPhone: true)) Diag.Log("second screen: moved a window opened from the phone onto it");
+                }
+                known.IntersectWith(now.Select(w => w.Id));
+            }
+            catch (Exception ex) { Diag.Log("second screen: follow: " + ex.Message); }
+        }
+    }
+
+    void Send(NetworkStream net, byte kind, byte[] data)
+    {
+        var plain = new byte[1 + data.Length];
+        plain[0] = kind;
+        data.CopyTo(plain, 1);
+        byte[] sealedFrame = Seal(_key, Interlocked.Increment(ref _counter), plain);
+        var len = new byte[4];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(len, sealedFrame.Length);
+        net.Write(len);
+        net.Write(sealedFrame);
+    }
+
     /// <summary>nonce (4 zero bytes + 8-byte counter) ‖ ciphertext ‖ tag. A counter never repeats under one key.</summary>
     public static byte[] Seal(byte[] key, long counter, byte[] plain)
     {
@@ -221,6 +371,7 @@ public sealed class SecondScreen : IDisposable
     public void Touch(string action, double x, double y, double amount)
     {
         if (!Running) return;
+        Interlocked.Exchange(ref _touchedAt, Environment.TickCount64);
         using var _ = PerMonitorDpi();
         var p = Map(_bounds, x, y);
         // Windows has one mouse pointer. A touch borrows it for a moment, then it goes back to
@@ -271,6 +422,13 @@ public sealed class SecondScreen : IDisposable
     public void Fingers(string action, int changed, IReadOnlyList<(int Id, double X, double Y)> fingers)
     {
         if (!Running) return;
+        Interlocked.Exchange(ref _touchedAt, Environment.TickCount64); // something's about to change: look often
+        if (action == "down") Expect(TimeSpan.FromSeconds(4)); // a tap that opens something opens it here
+        lock (_down) FingersLocked(action, changed, fingers);
+    }
+
+    void FingersLocked(string action, int changed, IReadOnlyList<(int Id, double X, double Y)> fingers)
+    {
         var valid = fingers.Where(f => f.Id is >= 0 and < 10).GroupBy(f => f.Id).Select(g => g.First()).ToList();
         if (!TouchReady())
         {
@@ -305,6 +463,11 @@ public sealed class SecondScreen : IDisposable
 
     /// <summary>Lifts any finger still down (the session ended mid-touch).</summary>
     void LiftAll()
+    {
+        lock (_down) LiftAllLocked();
+    }
+
+    void LiftAllLocked()
     {
         if (_down.Count == 0 || _touchReady != 1) return;
         using var _ = PerMonitorDpi();
@@ -436,7 +599,7 @@ public sealed class SecondScreen : IDisposable
 
     // ------------------------------------------------------------ windows
 
-    public sealed record WindowItem(long Id, string Title, bool OnPhone);
+    public sealed record WindowItem(long Id, string Title, bool OnPhone, string Exe = "");
 
     /// <summary>
     /// The laptop's open app windows (what Alt+Tab shows), and whether each sits on the
@@ -467,10 +630,28 @@ public sealed class SecondScreen : IDisposable
             if (pid == self && title != "Nyx") return true; // Nyx's own pop-ups
             GetWindowRect(h, out var r);
             var centre = new Point((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
-            list.Add(new WindowItem(h.ToInt64(), title.Length > 80 ? title[..80] + "…" : title, phone.Contains(centre)));
+            list.Add(new WindowItem(h.ToInt64(), title.Length > 80 ? title[..80] + "…" : title, phone.Contains(centre), ExeOf(pid)));
             return true;
         }
     }
+
+    /// <summary>Where a process's program file is ("" if Windows won't say, as for some system processes).</summary>
+    static string ExeOf(uint pid)
+    {
+        IntPtr h = OpenProcess(0x1000 /* QUERY_LIMITED_INFORMATION */, false, pid);
+        if (h == IntPtr.Zero) return "";
+        try
+        {
+            var sb = new System.Text.StringBuilder(1024);
+            int n = sb.Capacity;
+            return QueryFullProcessImageName(h, 0, sb, ref n) ? sb.ToString() : "";
+        }
+        finally { CloseHandle(h); }
+    }
+
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, System.Text.StringBuilder name, ref int size);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
 
     /// <summary>Moves a window onto the phone's display (or back to the main screen) and maximises it there.</summary>
     public static bool MoveWindow(long id, Rectangle phone, bool toPhone)
@@ -553,6 +734,23 @@ public sealed class SecondScreen : IDisposable
         var hdc = g.GetHdc();
         try { DrawIconEx(hdc, ci.ptScreenPos.X - b.Left - hx, ci.ptScreenPos.Y - b.Top - hy, ci.hCursor, 0, 0, 0, IntPtr.Zero, 3); }
         finally { g.ReleaseHdc(hdc); }
+    }
+
+    /// <summary>The pointer, when it's on this display, drawn into the grabbed picture (scaled like it).</summary>
+    static void DrawCursorOn(IntPtr dc, Rectangle b, int w, int h)
+    {
+        var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        if (!GetCursorInfo(ref ci) || (ci.flags & 1) == 0) return;
+        if (!b.Contains(ci.ptScreenPos.X, ci.ptScreenPos.Y)) return;
+        int hx = 0, hy = 0;
+        if (GetIconInfo(ci.hCursor, out var ii))
+        {
+            hx = ii.xHotspot; hy = ii.yHotspot;
+            if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
+            if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
+        }
+        int x = (int)((ci.ptScreenPos.X - b.Left) * (double)w / b.Width), y = (int)((ci.ptScreenPos.Y - b.Top) * (double)h / b.Height);
+        DrawIconEx(dc, x - hx, y - hy, ci.hCursor, 0, 0, 0, IntPtr.Zero, 3);
     }
 
     static void Mouse(uint flags, int data = 0)

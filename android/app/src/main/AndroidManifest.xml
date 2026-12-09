@@ -149,6 +149,17 @@
             </intent-filter>
         </service>
 
+        <service
+            android:name=".FocusTile"
+            android:exported="true"
+            android:icon="@drawable/ic_focus"
+            android:label="Laptop focus"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- the laptop on the home screen; only Android and Nyx itself can send to it -->
         <receiver
             android:name=".NyxWidget"

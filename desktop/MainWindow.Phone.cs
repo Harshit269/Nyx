@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json.Nodes;
@@ -51,6 +51,7 @@ public partial class MainWindow
         InitPhotos();
         InitShots();
         InitLaptop();
+        InitFocus();
     }
 
     /// <summary>Asked for right after the phone links.</summary>
@@ -59,6 +60,7 @@ public partial class MainWindow
         await AskMedia();
         if (LaptopMediaBox.IsChecked == true) _pcMedia.Resend();
         RequestPhotos();
+        SendFocus();
     }
 
     /// <summary>Returns true when the message was one of these features'.</summary>
@@ -70,7 +72,7 @@ public partial class MainWindow
             case "get_pc_media": if (LaptopMediaBox.IsChecked == true) _pcMedia.Resend(); return true; // switched on again there
             case "pc_media_cmd": _ = _pcMedia.CommandAsync(S(m, "cmd"), RemoteInput.Int(m, "pos")); return true; // the phone's controls for this laptop's music
         }
-        if (LaptopMessage(t, m)) return true;
+        if (LaptopMessage(t, m) || FocusMessage(t, m)) return true;
         bool handled = false;
         PhotoMessage(t, m, ref handled);
         ShotMessage(t, m, ref handled);
@@ -82,6 +84,7 @@ public partial class MainWindow
         ShowMedia(new JsonObject { ["none"] = true });
         PhotosGone();
         LaptopGone();
+        FocusPhoneGone();
     }
 
     /// <summary>A received file that answers a photo request. True when it was one.</summary>

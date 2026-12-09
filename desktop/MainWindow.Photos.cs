@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json.Nodes;
@@ -99,7 +99,7 @@ public partial class MainWindow
         while (_photos.Count > 60) _photos.RemoveAt(_photos.Count - 1);
         PhotoState();
         if (!Watching(PagePictures)) _nav[PagePictures].Count++;
-        if (p.Shot && ShotPopupsBox.IsChecked == true)
+        if (p.Shot && ShotPopupsBox.IsChecked == true && !HeldForFocus("Screenshots"))
             ToastWindow.Show("Screenshot from your phone", "Click to open it on the laptop.", () => Dispatcher.InvokeAsync(() => FetchPhoto(p, "open")), 8);
     }
 

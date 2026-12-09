@@ -1,4 +1,4 @@
-package com.amak.phonebridge
+﻿package com.amak.phonebridge
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -85,6 +85,7 @@ class MainActivity : Activity() {
     private lateinit var heroGo: TextView
     private lateinit var heroDetail: TextView
     private lateinit var bridgeSwitch: PillSwitch
+    private lateinit var heroTop: View
 
     private lateinit var setupTile: LinearLayout
     private lateinit var requestsTile: LinearLayout
@@ -98,6 +99,12 @@ class MainActivity : Activity() {
     private val controlTiles = mutableListOf<View>()
     private lateinit var wakeTile: View
     private lateinit var findTile: View
+    private lateinit var focusTitle: TextView
+    private lateinit var focusSub: TextView
+    private lateinit var focusChips: LinearLayout
+    private var focusSetNow: TextView? = null
+    private var focusSetTimes: TextView? = null
+    private var focusSetDnd: TextView? = null
     private lateinit var laptopResult: TextView
 
     private lateinit var wallThumb: ImageView
@@ -137,7 +144,7 @@ class MainActivity : Activity() {
         val home = page(listOf(header(), update(), approval(), setup(), requests()), emptyList(), emptyList(), homeBox)
         val tools = page(listOf(title("Tools"), text("Hold a tool to put it on Home.", 13f, P.text2)), toolGroups(), listOf(0, 1, 0, 1))
         val settings = page(listOf(title("Settings")),
-            listOf(looks(), sharing(), music(), picture(), quick(), pairing(), updateSettings()), listOf(0, 0, 0, 1, 1, 1, 1),
+            listOf(looks(), sharing(), music(), focusSettings(), picture(), quick(), pairing(), updateSettings()), listOf(0, 0, 0, 0, 1, 1, 1, 1),
             text("Nyx " + versionName() + "\nNo account and no Nyx server. Your messages, calls, photos and files go only between this phone and your laptop. " +
                 "Online, Nyx asks GitHub for updates and YouTube for a video's picture; the laptop asks LRCLIB for lyrics. You can switch off the first two here.",
                 12f, P.text2).also { it.gravity = Gravity.CENTER })
@@ -950,6 +957,7 @@ class MainActivity : Activity() {
         sw.setOnClickListener { toggleBridge() }
         top.addView(sw, LinearLayout.LayoutParams(-2, dp(48)))
         t.addView(top)
+        heroTop = top
         heroWord = DotTextView(this, 5f)
         heroWord.fit = true
         heroWord.color = P.ink
@@ -1068,6 +1076,7 @@ class MainActivity : Activity() {
     private fun renderPc() {
         if (!::statsTile.isInitialized) return
         val s = if (LinkService.linkKind.isEmpty()) null else PcState.state
+        renderFocus()
         ((findTile as LinearLayout).getChildAt(1) as TextView).let {
             it.text = if (PcState.ringing) "Stop ringing" else "Find laptop"
             it.setTextColor(if (PcState.ringing) P.red else P.text2)
@@ -1215,10 +1224,222 @@ class MainActivity : Activity() {
             }
             t.addView(r, margins(top = if (n == 0) 14 else 18))
         }
+        t.addView(focusRow(), margins(top = 20))
         laptopResult = text("", 13f, P.text2)
         laptopResult.visibility = View.GONE
         t.addView(laptopResult, margins(top = 12))
         return t
+    }
+
+    /** Focus on the laptop: nothing from this phone pops up there for a while. */
+    private fun focusRow(): View {
+        val r = LinearLayout(this)
+        r.orientation = LinearLayout.HORIZONTAL
+        r.gravity = Gravity.CENTER_VERTICAL
+        r.background = rounded(P.tile2, 0, 20)
+        r.setPadding(dp(16), dp(10), dp(8), dp(10))
+        val i = ImageView(this)
+        i.setImageResource(R.drawable.ic_focus)
+        i.imageTintList = ColorStateList.valueOf(P.ink)
+        r.addView(i, LinearLayout.LayoutParams(dp(20), dp(20)).also { it.marginEnd = dp(12) })
+        val words = LinearLayout(this)
+        words.orientation = LinearLayout.VERTICAL
+        focusTitle = text("Focus", 15f, P.ink)
+        focusSub = text("", 12f, P.text2)
+        focusTitle.maxLines = 1; focusSub.maxLines = 2
+        words.addView(focusTitle)
+        words.addView(focusSub)
+        r.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
+        focusChips = LinearLayout(this)
+        focusChips.orientation = LinearLayout.HORIZONTAL
+        r.addView(focusChips)
+        // the row itself opens the dial: any length, or until you end it
+        r.isClickable = true
+        r.background = RippleDrawable(ColorStateList.valueOf(P.line), rounded(P.tile2, 0, 20), null)
+        r.setOnClickListener { focusSheet() }
+        words.contentDescription = "Focus. Opens the timer."
+        renderFocus()
+        return r
+    }
+
+    private fun renderFocus() {
+        if (!::focusChips.isInitialized) return
+        val f = PcState.focus
+        focusChips.removeAllViews()
+        fun chip(label: String, say: String, run: () -> Unit) {
+            val b = button(label, primary = false, small = true)
+            b.contentDescription = say
+            b.background = RippleDrawable(ColorStateList.valueOf(P.line), rounded(P.tile, P.line, 18), null)
+            b.setOnClickListener { if (LinkService.linkKind.isEmpty()) toast("The laptop isn't linked right now.") else run() }
+            focusChips.addView(b, LinearLayout.LayoutParams(-2, dp(36)).also { it.marginStart = dp(6) })
+        }
+        if (!f.on) {
+            focusTitle.text = "Focus"
+            focusSub.text = "No pop-ups from this phone on the laptop. Hold a time to change it."
+            for ((which, m) in listOf(0 to FocusTimes.first(this), 1 to FocusTimes.second(this))) {
+                chip(FocusTimes.short(m), "Focus for " + FocusDial.label(m)) { PcState.setFocus(true, m) }
+                focusChips.getChildAt(focusChips.childCount - 1).setOnLongClickListener { focusSheet(editing = which); true }
+            }
+            chip("More", "Choose how long") { focusSheet() }
+        } else {
+            focusTitle.text = when {
+                f.byPhone -> "Focus with Do Not Disturb"
+                f.until > 0 -> "Focus until " + untilText(f.until)
+                else -> "Focus on"
+            }
+            focusSub.text = (if (f.held == 0) "Nothing has come in yet" else if (f.held == 1) "1 pop-up held back on the laptop" else "${f.held} pop-ups held back on the laptop") +
+                (if (f.byPhone) " · ends with Do Not Disturb" else "")
+            if (!f.byPhone) chip("End", "End focus") { PcState.setFocus(false) }
+        }
+        focusTitle.setTextColor(if (f.on) P.red else P.ink)
+        renderFocusSettings()
+        // like the controls above: faded while no laptop is linked
+        (focusChips.parent as? View)?.alpha = if (LinkService.linkKind.isEmpty()) 0.38f else 1f
+    }
+
+    /** Focus in Settings: start it (with the dial), the Home buttons' lengths, and Do Not Disturb. */
+    private fun focusSettings(): View {
+        val now = row(R.drawable.ic_focus, "Focus", "No pop-ups from this phone on the laptop") { focusSheet() }
+        focusSetNow = valueOf(now, "")
+        val times = row(R.drawable.ic_sliders, "Home buttons", "Hold one on Home to change it, too") {
+            val sheet = tile()
+            sheet.addView(caption("Home buttons"))
+            sheet.addView(text("The two Focus lengths on Home. Tap one to change it.", 13f, P.text2), margins(top = 6, bottom = 6))
+            for (which in 0..1) {
+                if (which > 0) sheet.addView(divider())
+                val m = if (which == 0) FocusTimes.first(this) else FocusTimes.second(this)
+                sheet.addView(row(R.drawable.ic_focus, "Button ${which + 1}", "") { openSheet?.dismiss(); focusSheet(editing = which) }.also { valueOf(it, FocusDial.label(m)) })
+            }
+            showSheet(sheet)
+        }
+        focusSetTimes = valueOf(times, "")
+        val dnd = row(R.drawable.ic_moon, "With Do Not Disturb", "The laptop goes quiet while this phone is on it") {
+            val f = PcState.focus
+            if (LinkService.instance?.send(org.json.JSONObject().put("t", "focus_follow").put("on", !f.follow)) == null || LinkService.linkKind.isEmpty())
+                toast("The laptop isn't linked right now: it keeps this setting.")
+        }
+        focusSetDnd = valueOf(dnd, "")
+        renderFocusSettings()
+        return group("Focus", listOf(now, times, dnd))
+    }
+
+    /** "5:40 PM" today, "Sun 9:00 AM" on another day. */
+    private fun untilText(ms: Long): String {
+        val time = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(ms))
+        return if (android.text.format.DateUtils.isToday(ms)) time
+        else java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault()).format(java.util.Date(ms)) + " " + time
+    }
+
+    private fun renderFocusSettings() {
+        val f = PcState.focus
+        focusSetNow?.text = when {
+            LinkService.linkKind.isEmpty() -> ""
+            !f.on -> "Start"
+            f.until > 0 -> "Until " + untilText(f.until)
+            else -> "On"
+        }
+        focusSetTimes?.text = FocusTimes.short(FocusTimes.first(this)) + " · " + FocusTimes.short(FocusTimes.second(this))
+        focusSetDnd?.text = if (LinkService.linkKind.isEmpty()) "" else if (f.follow) "On" else "Off"
+    }
+
+    /**
+     * Focus, with the dial: drag round it for how long (or pick a length), then Start. With
+     * [editing] set it changes one of the two Home buttons' lengths instead.
+     */
+    private fun focusSheet(editing: Int? = null) {
+        val f = PcState.focus
+        val sheet = tile()
+        sheet.addView(caption(if (editing != null) "Home button ${editing + 1}" else "Focus"))
+        val sub = text(if (editing != null) "Pick the length this button starts." else
+            "For a while, nothing from this phone pops up on the laptop. It all waits there, and one summary says what came in. Calls still ring.", 13f, P.text2)
+        sheet.addView(sub, margins(top = 6))
+
+        // on already: say until when, with End
+        if (editing == null && f.on) {
+            val now = text(when {
+                f.byPhone -> "On now, with this phone's Do Not Disturb"
+                f.until > 0 -> "On until " + untilText(f.until)
+                else -> "On until you end it"
+            }, 15f, P.red)
+            sheet.addView(now, margins(top = 14))
+        }
+
+        val start = if (editing != null) (if (editing == 0) FocusTimes.first(this) else FocusTimes.second(this)) else FocusTimes.first(this)
+        val dial = FocusDial(this)
+        dial.ink = P.ink; dial.off = P.dotOff; dial.red = P.red
+        dial.minutes = start
+        val big = DotTextView(this, 4.6f)
+        big.color = P.ink
+        val unit = text("", 12f, P.text2)
+        unit.gravity = Gravity.CENTER
+        val ends = text("", 13f, P.text2)
+        ends.gravity = Gravity.CENTER
+        val centre = LinearLayout(this)
+        centre.orientation = LinearLayout.VERTICAL
+        centre.gravity = Gravity.CENTER_HORIZONTAL
+        centre.addView(big, LinearLayout.LayoutParams(-2, -2))
+        centre.addView(unit, margins(top = 10))
+        centre.addView(ends, margins(top = 2))
+        val face = FrameLayout(this)
+        face.addView(dial, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        face.addView(centre, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        sheet.addView(face, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(12) })
+
+        val go = button("", primary = true)
+        fun show(m: Int) {
+            big.text = FocusDial.big(m)
+            unit.text = if (m < 60) "MINUTES" else "HOURS"
+            ends.text = if (editing != null) FocusDial.label(m) else "until " + untilText(System.currentTimeMillis() + m * 60_000L)
+            go.text = if (editing != null) "Save: " + FocusDial.label(m) else "Focus for " + FocusDial.label(m)
+            go.contentDescription = go.text
+        }
+        dial.onChange = { show(it) }
+        show(start)
+
+        // a few lengths in one tap
+        val presets = LinearLayout(this)
+        presets.orientation = LinearLayout.HORIZONTAL
+        presets.gravity = Gravity.CENTER
+        for (m in listOf(15, 30, 60, 120, 240, 480, 1440)) {
+            val b = button(if (m == 1440) "24 h" else FocusTimes.short(m), primary = false, small = true)
+            b.background = RippleDrawable(ColorStateList.valueOf(P.line), rounded(P.tile, P.line, 18), null)
+            b.setOnClickListener { dial.minutes = m; show(m); b.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK) }
+            presets.addView(b, LinearLayout.LayoutParams(-2, dp(36)).also { it.marginStart = dp(3); it.marginEnd = dp(3) })
+        }
+        val presetScroll = android.widget.HorizontalScrollView(this)
+        presetScroll.isHorizontalScrollBarEnabled = false
+        presetScroll.addView(presets)
+        sheet.addView(presetScroll, LinearLayout.LayoutParams(-2, -2).also { it.topMargin = dp(14); it.gravity = Gravity.CENTER_HORIZONTAL })
+
+        go.setOnClickListener {
+            if (editing != null) {
+                FocusTimes.set(this, editing, dial.minutes)
+                renderFocus()
+                openSheet?.dismiss()
+                toast("Home button ${editing + 1}: " + FocusDial.label(dial.minutes))
+                return@setOnClickListener
+            }
+            if (!PcState.setFocus(true, dial.minutes)) { toast("The laptop isn't linked right now."); return@setOnClickListener }
+            openSheet?.dismiss()
+            toast("Focus for " + FocusDial.label(dial.minutes) + ". Nothing from this phone pops up on the laptop.")
+        }
+        sheet.addView(go, LinearLayout.LayoutParams(-1, dp(52)).also { it.topMargin = dp(16) })
+        if (editing == null) {
+            val forever = button("Until I end it", primary = false)
+            forever.setOnClickListener {
+                if (!PcState.setFocus(true, 0)) { toast("The laptop isn't linked right now."); return@setOnClickListener }
+                openSheet?.dismiss()
+                toast("Focus until you end it.")
+            }
+            sheet.addView(forever, LinearLayout.LayoutParams(-1, dp(48)).also { it.topMargin = dp(8) })
+            if (f.on && !f.byPhone) {
+                val end = button("End focus", primary = false)
+                end.setTextColor(P.red)
+                end.setOnClickListener { PcState.setFocus(false); openSheet?.dismiss() }
+                sheet.addView(end, LinearLayout.LayoutParams(-1, dp(48)).also { it.topMargin = dp(8) })
+            }
+        }
+        showSheet(sheet)
     }
 
     // --------------------------------------------------------------- shortcuts
@@ -1233,6 +1454,7 @@ class MainActivity : Activity() {
         Shortcut("files", "Send files", R.drawable.ic_send, "To Downloads/Nyx on the laptop", "Share", false) { pickFiles() },
         Shortcut("lock", "Lock", R.drawable.ic_lock, "Locks the laptop", "Control", false) { onControl("lock", "Lock") },
         Shortcut("find", "Find laptop", R.drawable.ic_bell, "It rings out loud, even when muted", "Control", false) { findLaptop() },
+        Shortcut("focus", "Laptop focus", R.drawable.ic_focus, "No pop-ups from this phone, for as long as you choose", "Control", false) { focusSheet() },
         Shortcut("clip", "Send clipboard", R.drawable.ic_clip, "What you copied last", "Share", false) { sendClipboard() },
         Shortcut("browse", "Laptop files", R.drawable.ic_folder, "Look in folders you chose there", "Share", true) { open(FilesActivity::class.java) },
         Shortcut("shots", "Screenshots", R.drawable.ic_image, "The laptop's newest ones", "Share", true) { open(ShotsActivity::class.java) },
@@ -1475,14 +1697,15 @@ class MainActivity : Activity() {
     /** Ways to reach Nyx without opening it. These only add buttons; the features themselves are on Home and in Tools. */
     private fun quick(): View = group("Use without opening Nyx", listOf(
         row(R.drawable.ic_home, "Home screen widget", "Lock, sleep, Mousepad and music") { addWidget() }.also { valueOf(it, "Add") },
-        row(R.drawable.ic_grid, "Quick settings buttons", "Lock, Mousepad, Find laptop, clipboard") { tilesSheet() }.also { valueOf(it, "Add") }))
+        row(R.drawable.ic_grid, "Quick settings buttons", "Lock, Mousepad, Find laptop, Focus, clipboard") { tilesSheet() }.also { valueOf(it, "Add") }))
 
     private fun tilesSheet() {
         val sheet = tile()
         sheet.addView(caption("Add to quick settings"))
         sheet.addView(text("Each puts a button where you swipe down for Wi-Fi and Bluetooth. You don't need them: everything here is on Home or in Tools too.", 13f, P.text2), margins(top = 8, bottom = 6))
         for ((i, x) in listOf(Triple("Lock laptop", R.drawable.ic_lock, LockTile::class.java), Triple("Mousepad", R.drawable.ic_touchpad, PadTile::class.java),
-            Triple("Find laptop", R.drawable.ic_bell, FindTile::class.java), Triple("Send clipboard", R.drawable.ic_clip, ClipTile::class.java)).withIndex()) {
+            Triple("Find laptop", R.drawable.ic_bell, FindTile::class.java), Triple("Laptop focus", R.drawable.ic_focus, FocusTile::class.java),
+            Triple("Send clipboard", R.drawable.ic_clip, ClipTile::class.java)).withIndex()) {
             if (i > 0) sheet.addView(divider())
             sheet.addView(row(x.second, x.first, "") { addTile(x.third, x.first, if (x.third == ClipTile::class.java) R.drawable.ic_stat_nyx else x.second) }.also { valueOf(it, "Add") })
         }
@@ -1771,6 +1994,8 @@ class MainActivity : Activity() {
         val canControl = linked.isNotEmpty() && cur?.second?.optBoolean("control", true) != false
         for (b in controlTiles) b.alpha = if (canControl) 1f else 0.38f
         wakeTile.alpha = if (cur != null) 1f else 0.38f
+        if (::focusChips.isInitialized) (focusChips.parent as? View)?.alpha = if (linked.isNotEmpty()) 1f else 0.38f
+        renderFocusSettings()
 
         val log = cur?.second?.optJSONArray("power_log")
         // this runs every second: only rebuild the list when it would look different
@@ -1880,7 +2105,8 @@ class MainActivity : Activity() {
             setupTile.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
         }
 
-        bridgeSwitch.set(bridgeRunning())
+        // off, the tile's own Turn on button says it all: no second switch and "Off" above it
+        showBridge(bridgeRunning())
         renderLaptop()
         LaptopMedia.state?.let { musicSeek.pos = it.now() }
         PcState.watch(true, tab == 0 && statsTile.isShown && !editing && statsTile.getGlobalVisibleRect(android.graphics.Rect()))
@@ -2313,11 +2539,16 @@ class MainActivity : Activity() {
 
     private fun bridgeRunning(): Boolean = LinkService.instance != null
 
+    private fun showBridge(on: Boolean) {
+        bridgeSwitch.set(on)
+        heroTop.visibility = if (on) View.VISIBLE else View.GONE
+    }
+
     private fun toggleBridge() {
         if (bridgeRunning()) {
             stopService(Intent(this, LinkService::class.java))
             BridgeRestart.remember(this, false)
-            bridgeSwitch.set(false)
+            showBridge(false)
             return
         }
         if (Build.VERSION.SDK_INT >= 31 &&
@@ -2330,10 +2561,10 @@ class MainActivity : Activity() {
             startForegroundService(Intent(this, LinkService::class.java))
         } catch (e: Exception) {
             toast("Android didn't let the bridge start: " + (e.message ?: e.javaClass.simpleName))
-            bridgeSwitch.set(false)
+            showBridge(false)
             return
         }
         BridgeRestart.remember(this, true)
-        bridgeSwitch.set(true)
+        showBridge(true)
     }
 }

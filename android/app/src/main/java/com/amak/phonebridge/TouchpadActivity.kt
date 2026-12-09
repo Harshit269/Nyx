@@ -403,10 +403,11 @@ class TouchpadActivity : Activity() {
             if (busy || s == null) return
             val t = s.toString()
             if (t == SENTINEL) return
-            if (!t.startsWith(SENTINEL)) {
+            if (!t.contains(SENTINEL)) {
                 backspace() // the invisible character was deleted
             } else {
-                val parts = t.substring(SENTINEL.length).split('\n')
+                // the cursor can land before the invisible character: what's typed is everything else
+                val parts = t.replace(SENTINEL, "").split('\n')
                 parts.forEachIndexed { i, part ->
                     for (piece in part.chunked(500)) send(JSONObject().put("t", "type").put("text", piece))
                     typedText.append(part)

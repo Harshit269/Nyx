@@ -815,7 +815,7 @@ class LinkService : Service() {
             "pc_media" -> LaptopMedia.update(this, c) // what plays on the laptop, for the card and Android's media controls
             "shot_new" -> ShotPop.onMessage(this, c)
             "shots", "shot", "shot_trash_done" -> ShotsActivity.onMessage(c) // the laptop's screenshots, while that screen is open
-            "pc_state", "pc_find" -> PcState.onMessage(c)
+            "pc_state", "pc_find", "focus" -> PcState.onMessage(c)
             "lyrics" -> PlayerActivity.onMessage(c)
             "pc_files", "pc_file_no" -> FilesActivity.onMessage(c)
             "remote_off" -> { PcState.onMessage(c); TouchpadActivity.refused(); ControllerActivity.refused() }
@@ -841,7 +841,8 @@ class LinkService : Service() {
             // second screen: a fresh key for one session, only ever sent inside this link
             "screen_offer" -> {
                 val key = LinkCipher.unb64(c.getString("key"))
-                if (key.size == 32) ScreenActivity.offer(this, key, if (c.has("sound")) c.optBoolean("sound") else null)
+                if (key.size == 32) ScreenActivity.offer(this, key, if (c.has("sound")) c.optBoolean("sound") else null,
+                    video = c.optString("video") == "h264", w = c.optInt("w"), h = c.optInt("h"))
             }
             "screen_sound" -> ScreenActivity.soundFromLaptop(c.optBoolean("on"))
             "screen_stop" -> ScreenActivity.stopFromLaptop(null)
@@ -894,6 +895,8 @@ class LinkService : Service() {
             "audio_here" -> AudioCapture.current?.toLaptop = c.optBoolean("laptop", true)
             "cam_error" -> CameraActivity.stopFromLaptop(c.optString("msg").take(300))
             "screen_windows" -> c.optJSONArray("items")?.let { ScreenActivity.windows(it) }
+            "screen_apps" -> c.optJSONArray("items")?.let { ScreenActivity.apps(it) }
+            "screen_launched" -> ScreenActivity.launched(c.optBoolean("ok"), c.optString("name"))
             "screen_error" -> ScreenActivity.stopFromLaptop(c.optString("msg").take(300))
             "get_notifs" -> {
                 val nl = NotifListener.instance

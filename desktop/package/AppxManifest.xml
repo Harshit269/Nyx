@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <!-- Gives Nyx a package identity so Windows lets it own the Bluetooth
      hands-free link (call audio on the laptop). Registered loose, for your own
      PC only, by register-package.ps1. Needs Developer Mode. -->
@@ -9,7 +9,7 @@
          xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
          xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
          IgnorableNamespaces="uap rescap desktop desktop6 uap3">
-  <Identity Name="AMAk.Nyx" Publisher="CN=NyxDev" Version="1.9.1.0" ProcessorArchitecture="x64" />
+  <Identity Name="AMAk.Nyx" Publisher="CN=NyxDev" Version="1.10.0.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Nyx</DisplayName>
     <PublisherDisplayName>Nyx</PublisherDisplayName>

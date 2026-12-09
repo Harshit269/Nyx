@@ -21,7 +21,7 @@ public sealed class TrayIcon : IDisposable
 
     readonly HwndSource _window;
     readonly System.Drawing.Icon? _icon;
-    readonly string _tip;
+    string _tip;
     readonly int _taskbarCreated;
     bool _byGuid, _shown, _afterDouble;
 
@@ -119,6 +119,16 @@ public sealed class TrayIcon : IDisposable
             Show();
         }
         return IntPtr.Zero;
+    }
+
+    /// <summary>The words shown when you point at the icon.</summary>
+    public void SetTip(string tip)
+    {
+        if (tip == _tip) return;
+        _tip = tip;
+        if (!_shown) return;
+        var d = Data(_byGuid);
+        Shell_NotifyIcon(NIM_MODIFY, ref d);
     }
 
     public void Dispose()

@@ -77,7 +77,10 @@ public partial class MainWindow : Window
 
         _client.MessageReceived += msg =>
         {
-            if (RemoteInput.Is(msg["t"]?.ToString())) RemoteFromPhone(msg);
+            string? t = msg["t"]?.ToString();
+            if (RemoteInput.Is(t)) RemoteFromPhone(msg);
+            // fingers on the second screen go to Windows straight from the link, never waiting on the window
+            else if (t == "screen_fingers") ScreenFingers(msg);
             else Dispatcher.InvokeAsync(() => OnMessage(msg));
         };
         _client.Disconnected += () => Dispatcher.InvokeAsync(() => OnDisconnected());
@@ -615,6 +618,16 @@ public partial class MainWindow : Window
         if (!_demo) _lan.Start();
         SetUpTray();
         SetUpIphone();
+        // the last session never ended (Nyx was closed by force, or crashed): tidy up after it now
+        if (AppPrefs.Get("screenOn", false) && !_demo)
+        {
+            AppPrefs.Set("screenOn", false);
+            _ = Task.Run(() =>
+            {
+                var t = SecondScreen.FindTarget();
+                if (t != null && SecondScreen.IsVirtual(t.Device)) { SecondScreen.Tidy(t); Diag.Log("second screen: tidied up after a session that didn't end"); }
+            });
+        }
         // heartbeat: the phone drops a link that goes quiet for 75 s, which is how it notices
         // this laptop went to sleep without closing the connection
         var heartbeat = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
@@ -918,6 +931,8 @@ public partial class MainWindow : Window
     TrayMenu TrayMenuNow() => _trayMenu ??= new TrayMenu(new (string, Geometry?, bool, Action)?[]
     {
         ("Open Nyx", (Geometry)FindResource("IconGrid"), false, () => ShowFromTray(-1)),
+        _focus.On && !_focus.ByPhone ? ("End focus", (Geometry)FindResource("IconMoon"), false, EndFocus)
+            : ("Focus for " + FocusDialControl.Label(FocusQuick(1)), (Geometry)FindResource("IconMoon"), false, () => StartFocus(TimeSpan.FromMinutes(FocusQuick(1)))),
         ("Send files…", (Geometry)FindResource("IconUpload"), false, PickAndSendFiles),
         ("Find phone", (Geometry)FindResource("IconBell"), false, RingFromTray),
         null,
@@ -996,6 +1011,13 @@ public partial class MainWindow : Window
     void Window_Closed(object? sender, EventArgs e)
     {
         _closing = true;
+        // quitting mid-session: windows back and the invisible screen off first, as when it ends
+        if (_screen?.Running == true && _screenTarget != null)
+        {
+            _screen.Stop();
+            SecondScreen.Tidy(_screenTarget);
+            AppPrefs.Set("screenOn", false);
+        }
         _flyout?.Close();
         if (_tray != null) { _tray.Dispose(); _tray = null; }
         _iphone.Dispose();
@@ -1628,7 +1650,7 @@ public partial class MainWindow : Window
                 if (!(Watching(PageSms) && ReferenceEquals(ConvList.SelectedItem, into)))
                 {
                     into.Unread++;
-                    ToastWindow.Show(NameFor(sms.Address), sms.Body, from: "Messages");
+                    if (!HeldForFocus("Messages")) ToastWindow.Show(NameFor(sms.Address), sms.Body, from: "Messages");
                 }
                 RefreshEmptyStates();
                 break;
@@ -1803,7 +1825,7 @@ public partial class MainWindow : Window
                 if (_screen?.Running != true) await OfferSecondScreen();
                 break;
             case "screen_ready":
-                if (m["port"] is JsonNode pp && int.TryParse(pp.ToString(), out int sport)) _ = StartSecondScreen(sport);
+                if (m["port"] is JsonNode pp && int.TryParse(pp.ToString(), out int sport)) _ = StartSecondScreen(sport, S(m, "video") == "h264");
                 break;
             case "screen_audio": // the phone wants this laptop's sound too
                 if (m["port"] is JsonNode lp && int.TryParse(lp.ToString(), out int lport)) _ = StartScreenSound(lport, S(m, "key"));
@@ -1814,16 +1836,6 @@ public partial class MainWindow : Window
             case "screen_touch":
                 _screen?.Touch(S(m, "a"), D(m, "x"), D(m, "y"), D(m, "d"));
                 break;
-            case "screen_fingers": // real touch: every finger on the phone's glass
-                if (_screen != null && m["p"] is JsonArray pts)
-                {
-                    var fingers = new List<(int, double, double)>();
-                    foreach (var pt in pts.OfType<JsonArray>().Take(10))
-                        try { fingers.Add((pt[0]!.GetValue<int>(), pt[1]!.GetValue<double>(), pt[2]!.GetValue<double>())); } catch { }
-                    int changed = m["i"] is JsonNode ci && int.TryParse(ci.ToString(), out int cv) ? cv : -1;
-                    _screen.Fingers(S(m, "a"), changed, fingers);
-                }
-                break;
             case "screen_windows": // the phone's Windows button: what can be brought over
                 if (_screen?.Running == true && _screenTarget != null)
                 {
@@ -1833,8 +1845,28 @@ public partial class MainWindow : Window
                     {
                         ["t"] = "screen_windows",
                         ["items"] = new JsonArray(wins.Select(w => (JsonNode)new JsonObject
-                            { ["id"] = w.Id, ["title"] = w.Title, ["here"] = w.OnPhone }).ToArray())
+                            { ["id"] = w.Id, ["title"] = w.Title, ["here"] = w.OnPhone, ["icon"] = w.Exe.Length > 0 ? LaptopApps.IconForExe(w.Exe) : "" }).ToArray())
                     });
+                }
+                break;
+            case "screen_apps": // the phone's Apps: what can be opened straight onto it
+                if (_screen?.Running == true && ShotsTrusted)
+                {
+                    var apps = await Task.Run(LaptopApps.List);
+                    await _client.SendAsync(new JsonObject
+                    {
+                        ["t"] = "screen_apps",
+                        ["items"] = new JsonArray(apps.Select(a => (JsonNode)new JsonObject { ["id"] = a.Id, ["name"] = a.Name, ["icon"] = a.Icon }).ToArray())
+                    });
+                }
+                break;
+            case "screen_launch":
+                // only an app from the list Nyx made: the phone can't name anything else to run
+                if (_screen?.Running == true && ShotsTrusted && m["id"] is JsonNode aid && int.TryParse(aid.ToString(), out int appId) && LaptopApps.Find(appId) is { } app)
+                {
+                    _screen.Expect(TimeSpan.FromSeconds(15)); // its window comes over when it opens
+                    bool opened = await Task.Run(() => LaptopApps.Launch(app));
+                    await _client.TrySendAsync(new JsonObject { ["t"] = "screen_launched", ["id"] = appId, ["ok"] = opened, ["name"] = app.Name });
                 }
                 break;
             case "screen_move":
@@ -2316,7 +2348,11 @@ public partial class MainWindow : Window
         if (!old) AnimateIn(NotifList, item);
         // no pop-up when that app is open in front of you (you're already reading it there)
         if (!old && !Watching(PageNotifications) && !Watching(PageHome) && !Quiet.AppInFront(item.App))
-            ToastWindow.Show(item.Title, item.Text, from: item.App);
+        {
+            // Focus: no pop-up; a new one is counted for the summary (an update to one isn't)
+            if (_focus.On) { if (!had) HeldForFocus(item.App); }
+            else ToastWindow.Show(item.Title, item.Text, from: item.App);
+        }
     }
 
     // ------------------------------------------------------------ iPhone (beta)
@@ -3114,6 +3150,15 @@ public partial class MainWindow : Window
 
     void ScrcpyPath_LostFocus(object sender, RoutedEventArgs e) => RefreshMirror();
 
+    bool _changingScrcpy;
+
+    void ScrcpyChange_Click(object sender, RoutedEventArgs e)
+    {
+        _changingScrcpy = true;
+        RefreshMirror();
+        ScrcpyPath.Focus();
+    }
+
     /// <summary>Shows where scrcpy was found, or offers to install it.</summary>
     void RefreshMirror()
     {
@@ -3126,11 +3171,15 @@ public partial class MainWindow : Window
         {
             ScrcpyPath.Text = found;
             InstallScrcpyBtn.Visibility = Visibility.Collapsed;
-            ScrcpyState.Text = "Found scrcpy. Pick USB or Wi-Fi below.";
+            ScrcpyPick.Visibility = _changingScrcpy ? Visibility.Visible : Visibility.Collapsed;
+            ScrcpyChange.Visibility = _changingScrcpy ? Visibility.Collapsed : Visibility.Visible;
+            ScrcpyState.Text = "scrcpy is ready. Pick USB or Wi-Fi below.";
         }
         else
         {
             InstallScrcpyBtn.Visibility = Visibility.Visible;
+            ScrcpyPick.Visibility = Visibility.Visible;
+            ScrcpyChange.Visibility = Visibility.Collapsed;
             if (!_gettingScrcpy)
                 ScrcpyState.Text = "scrcpy isn't on this laptop yet. It's free and open source: Download gets it from its official " +
                                    "GitHub page (11 MB), checks it and sets it up. Or Browse to a scrcpy.exe you already have.";
@@ -3196,13 +3245,28 @@ public partial class MainWindow : Window
         {
             ["t"] = "screen_offer", ["key"] = Convert.ToBase64String(_screen.Key),
             ["w"] = _screenTarget!.Bounds.Width, ["h"] = _screenTarget.Bounds.Height,
-            ["sound"] = ScreenSoundBox.IsChecked == true
+            ["sound"] = ScreenSoundBox.IsChecked == true,
+            // smooth video when this PC can make it; the phone says whether it can play it
+            ["video"] = H264Encoder.Available ? "h264" : "jpeg" 
         });
     }
 
-    async Task StartSecondScreen(int port)
+    /// <summary>Real touch: every finger on the phone's glass. On the link's own thread.</summary>
+    void ScreenFingers(JsonObject m)
+    {
+        var screen = _screen;
+        if (screen == null || m["p"] is not JsonArray pts) return;
+        var fingers = new List<(int, double, double)>();
+        foreach (var pt in pts.OfType<JsonArray>().Take(10))
+            try { fingers.Add((pt[0]!.GetValue<int>(), pt[1]!.GetValue<double>(), pt[2]!.GetValue<double>())); } catch { }
+        int changed = m["i"] is JsonNode ci && int.TryParse(ci.ToString(), out int cv) ? cv : -1;
+        try { screen.Fingers(S(m, "a"), changed, fingers); } catch (Exception ex) { Diag.Log("second screen: touch: " + ex.Message); }
+    }
+
+    async Task StartSecondScreen(int port, bool video)
     {
         var s = _screen;
+        if (s != null) s.Video = video && H264Encoder.Available;
         string ip = PhoneIpBox.Text.Trim();
         if (s == null || s.Running || _screenTarget == null || port is <= 0 or > 65535 || !InputCheck.IsIPv4(ip)) return;
         s.Status += text => Dispatcher.BeginInvoke(() => SecondScreenState.Text = text);
@@ -3212,11 +3276,14 @@ public partial class MainWindow : Window
             _sound?.Stop();
             // windows and pointer back on the laptop, virtual screen off: nothing lost out of sight
             SecondScreen.Tidy(target);
+            AppPrefs.Set("screenOn", false);
             Diag.Log("second screen: ended");
             Dispatcher.BeginInvoke(RefreshSecondScreenAfterEnd);
         };
         ExtendBtn.Content = "Stop";
-        Diag.Log("second screen: started");
+        Diag.Log("second screen: started (" + (s.Video ? "video" : "pictures") + ")");
+        AppPrefs.Set("screenOn", true); // cleared when it ends; still set at the next start means it never did
+        _ = Task.Run(LaptopApps.List); // ready before the phone's Apps is opened
         var b = _screenTarget.Bounds; // relative to this screen, which starts at 0,0
         string edge = b.X > 0 ? "right" : b.Right <= 0 ? "left" : b.Y < 0 ? "top" : "bottom";
         ToastWindow.Show("Your phone is now a second screen",

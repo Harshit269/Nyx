@@ -29,6 +29,15 @@ object PcState {
 
     @Volatile var state: State? = null
         private set
+
+    /** The laptop's Focus: nothing from this phone pops up there. [until] 0: until it's ended. */
+    data class Focus(val on: Boolean = false, val until: Long = 0, val byPhone: Boolean = false, val held: Int = 0, val follow: Boolean = true)
+
+    fun parseFocus(o: JSONObject) = Focus(o.optBoolean("on"), o.optLong("until", 0).coerceAtLeast(0), o.optBoolean("byPhone"), o.optInt("held").coerceIn(0, 100000),
+        o.optBoolean("follow", true))
+
+    @Volatile var focus = Focus()
+        private set
     /** Find laptop is ringing it right now. */
     @Volatile var ringing = false
         private set
@@ -61,7 +70,7 @@ object PcState {
     /** The laptop linked while a screen was already looking. */
     fun linked() = main.post { if (watching) { main.removeCallbacks(again); again.run() } }
 
-    fun gone() = main.post { state = null; ringing = false; onChange?.invoke() }
+    fun gone() = main.post { state = null; ringing = false; focus = Focus(); onChange?.invoke(); FocusTile.refresh() }
 
     fun onMessage(o: JSONObject) {
         when (o.optString("t")) {
@@ -73,6 +82,7 @@ object PcState {
                 if (ringing) main.postDelayed(quiet, 31_000) // it stops by itself, also when the link drops meanwhile
                 onChange?.invoke()
             }
+            "focus" -> { val f = parseFocus(o); main.post { focus = f; onChange?.invoke(); FocusTile.refresh() } }
             "remote_off" -> main.post { ringing = false; main.removeCallbacks(noAnswer); onRefused?.invoke(); onChange?.invoke() }
         }
     }
@@ -106,6 +116,14 @@ object PcState {
     var onSilent: (() -> Unit)? = null
     private val noAnswer = Runnable { onSilent?.invoke() }
     private val quiet = Runnable { ringing = false; onChange?.invoke() }
+
+    /** Starts the laptop's Focus for [mins] minutes (0: until it's ended), or ends it. False when it isn't linked. */
+    fun setFocus(on: Boolean, mins: Int = 60): Boolean {
+        val svc = LinkService.instance
+        if (svc == null || LinkService.linkKind.isEmpty()) return false
+        svc.send(JSONObject().put("t", "focus_set").put("on", on).put("mins", mins))
+        return true
+    }
 
     /** Rings the laptop out loud (30 seconds at most), or stops it. False when it isn't linked. */
     fun find(on: Boolean): Boolean {

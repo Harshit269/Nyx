@@ -4,7 +4,7 @@ Your Android phone and your Windows laptop, linked. Nyx is named after Pluto's s
 moon: the laptop is the planet, the phone is its moon.
 
 No account, no cloud. The phone and the laptop talk to each other directly, over your
-own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.9.1**.
+own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.10.0**.
 
 | On the laptop | On the phone |
 |---|---|

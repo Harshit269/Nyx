@@ -208,6 +208,14 @@
     .beam .still img { border-radius: 16px; border: 1px solid var(--line2); }
     .beam .still .ph { width: 20%; } .beam .still .lp { width: 64%; }
   }
+  /* the same still pictures when the dots can't be drawn (the page opened as a file, or a picture failed to load) */
+  .beam.flat { height: auto; padding: 136px 0 0; }
+  .beam.flat .pin { position: relative; height: auto; overflow: visible; }
+  .beam.flat canvas, .beam.flat .foot { display: none; }
+  .beam.flat .cap { position: static; }
+  .beam.flat .still { display: flex; gap: 18px; justify-content: center; align-items: center; margin: 40px auto 0; max-width: 900px; padding: 0 16px; }
+  .beam.flat .still img { border-radius: 16px; border: 1px solid var(--line2); }
+  .beam.flat .still .ph { width: 20%; } .beam.flat .still .lp { width: 64%; }
 
   /* sections */
   section { padding: 136px 0 0; }
@@ -313,6 +321,7 @@
   .tabs button { position: relative; z-index: 1; background: none; border: 0; padding: 10px 18px; border-radius: 99px; font: 400 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mute); transition: color .25s; }
   .tabs button:hover { color: var(--ink); }
   .tabs button[aria-selected="true"] { color: var(--bg); }
+  @media (max-width: 440px) { .tabs { display: flex; } .tabs button { flex: 1 1 auto; padding: 10px 3px; letter-spacing: 0; font-size: 11px; } }
   .tabs .puck { position: absolute; top: 4px; bottom: 4px; left: 4px; border-radius: 99px; background: var(--ink); transition: transform .5s var(--spring), width .5s var(--spring); }
   .screens { position: relative; aspect-ratio: 1440 / 844; }
   .screens .shot { position: absolute; inset: 0; opacity: 0; transform: scale(1.04); transition: opacity .7s ease, transform 1s var(--ease); }
@@ -460,7 +469,7 @@
 
 <header>
   <div class="wrap">
-    <a class="logo" href="#">NYX<span class="reddot"></span></a><span class="ver">v1.9.1</span>
+    <a class="logo" href="#">NYX<span class="reddot"></span></a><span class="ver">v1.10.0</span>
     <nav>
       <a class="hide-sm" href="#features">Features</a>
       <a class="hide-sm" href="#how">How it works</a>
@@ -477,7 +486,7 @@
   <div class="hero">
     <canvas id="field" aria-hidden="true"></canvas>
     <div class="wrap">
-      <a class="kicker mono" href="#remote"><span class="pulse"></span>New in 1.9 — your phone is a remote for your laptop <span class="arr">→</span></a>
+      <a class="kicker mono" href="#features"><span class="pulse"></span>New in 1.10 — Focus, and a rebuilt second screen <span class="arr">→</span></a>
       <h1 id="headline" aria-label="Your phone, on your laptop">Your phone,<br>on your laptop</h1>
       <p class="lead fade-up" style="--d:.9s">Notifications, texts, calls, your phone's screen, camera and sound: your <b>Android phone</b>, right on your <b>Windows laptop</b>. Direct over your own Wi-Fi or a USB cable, encrypted. No account, no cloud.</p>
       <div class="ctas fade-up" style="--d:1.05s">
@@ -488,7 +497,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
           Get the Android app</a>
       </div>
-      <div class="meta mono fade-up" style="--d:1.2s"><span>Windows 10 / 11</span><span>Android 8+</span><span class="js-version">Version 1.9.1</span><span>Free · MIT</span></div>
+      <div class="meta mono fade-up" style="--d:1.2s"><span>Windows 10 / 11</span><span>Android 8+</span><span class="js-version">Version 1.10.0</span><span>Free · MIT</span></div>
 
       <div class="stage fade-up" style="--d:1.3s" id="stage">
         <div class="frame dots laptop" id="laptop"><img class="dk" src="img/overview-dark.webp" width="1440" height="844" alt="Nyx on Windows: the Overview page with the phone, what's playing, notifications and quick actions"><img class="lt" src="img/overview-light.webp" width="1440" height="844" alt="Nyx on Windows: the Overview page with the phone, what's playing, notifications and quick actions"></div>
@@ -513,7 +522,7 @@
 
   <section id="remote">
     <div class="wrap">
-      <div class="head rise"><div class="idx mono"><b>01</b> / New in 1.9</div><div><h2>Your phone, the remote</h2><p class="sub">The laptop's music, volume and brightness in your hand. Go on, drag them: the laptop listens.</p></div></div>
+      <div class="head rise"><div class="idx mono"><b>01</b> / Remote</div><div><h2>Your phone, the remote</h2><p class="sub">The laptop's music, volume and brightness in your hand. Go on, drag them: the laptop listens.</p></div></div>
       <div class="remote rise" id="remoteDemo">
         <div class="card dots lap"><div class="screen"><img class="dk" src="img/overview-dark.webp" width="1440" height="844" alt="" loading="lazy"><img class="lt" src="img/overview-light.webp" width="1440" height="844" alt="" loading="lazy"><span class="ring"></span><span class="ring"></span><div class="bar" aria-hidden="true"><span>Volume</span><i></i></div></div></div>
         <div class="ctl">
@@ -545,7 +554,7 @@
         <div class="card rise tilt" style="--d:.04s"><span class="mono tagline">Stay in touch</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9 M13.73 21a2 2 0 0 1-3.46 0"/></svg></div><h3>Notifications</h3><p>Everything in your phone's shade, cleared the moment it's cleared there. Nothing pops up over your games.</p></div>
         <div class="card rise tilt" style="--d:.08s"><span class="mono tagline">Stay in touch</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div><h3>Texts</h3><p>Read and reply to SMS with a real keyboard, start new conversations, mark everything read.</p></div>
         <div class="card rise tilt" style="--d:.04s"><span class="mono tagline">Stay in touch</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></div><h3>Calls</h3><p>Answer, decline and dial from the laptop, and talk through its mic and speakers.</p></div>
-        <div class="card rise tilt" style="--d:.08s"><span class="mono tagline">Screen</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M8 21h8 M12 17v4"/></svg></div><h3>Second screen</h3><p>Extend your desktop onto the phone like a small monitor, with real touch and scrolling.</p></div>
+        <div class="card rise tilt" style="--d:.08s"><span class="mono tagline">Screen</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M8 21h8 M12 17v4"/></svg></div><h3>Second screen</h3><p>Extend your desktop onto the phone like a small monitor: smooth video, real touch, a keyboard, and any laptop app opened right there.</p></div>
         <div class="card wide rise tilt" style="--d:.04s"><span class="mono tagline">Media</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg></div><h3>Music, both ways</h3><p>Control your phone's music from the laptop, and the laptop's from your phone, with covers, a seek bar and lyrics lit up as they're sung.</p></div>
         <div class="card wide rise tilt" style="--d:.08s"><span class="mono tagline">Media</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z M21 15l-5-5L5 21"/></svg></div><h3>Photos and screenshots</h3><p>Every album on your phone: camera, screenshots, WhatsApp and the rest. Open, copy, share or delete a picture (the phone asks first). Select part of the laptop's screen with a hotkey, and share it from the phone.</p></div>
         <div class="card rise tilt" style="--d:.04s"><span class="mono tagline">Camera &amp; sound</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z M16 10.5l6-3.5v10l-6-3.5"/></svg></div><h3>Webcam</h3><p>Your phone's camera in Meet, Zoom or Teams, ultra-wide included.</p></div>
@@ -560,6 +569,7 @@
         <li><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div><div><b>Laptop files</b>Look in the folders you choose and save copies to the phone. Off until you turn it on, and nothing can be changed.</div></li>
         <li><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2 M9 3h6v3H9z M9 12h6 M9 16h4"/></svg></div><div><b>Shared clipboard</b>Copy on one, paste on the other, both ways. Passwords from your password manager stay put.</div></li>
         <li><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7 M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></div><div><b>Open links on the other device</b>Right-click any link in Chrome, Vivaldi, Edge or Brave and pick Open link on phone. On the phone, share a page to Nyx and it opens in the laptop's browser.</div></li>
+        <li><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg></div><div><b>Focus</b>Set how long on a dial, and nothing from the phone pops up on the laptop. It all waits in the list, and one summary at the end says what came in. It can follow the phone's Do Not Disturb, and calls still come through.</div></li>
         <li><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.35-4.35"/></svg></div><div><b>Find your phone</b>Ring it at full volume from the laptop, even when it's on silent.</div></li>
         <li><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h15a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z M22 11v2 M6 10v4 M10 10v4"/></svg></div><div><b>Your phone at a glance</b>Battery, charging, signal and your wallpaper on the laptop, plus a Today count of notifications. The laptop can also lock itself when you walk away with your phone.</div></li>
         <li><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h5v8H3V5z M14 3h5a2 2 0 0 1 2 2v3h-7V3z M14 12h7v7a2 2 0 0 1-2 2h-5v-9z M3 15h7v6H5a2 2 0 0 1-2-2v-4z"/></svg></div><div><b>Your own home page</b>Move and resize every widget, take away what you don't need, and add a clock, your phone's battery or its newest photos.</div></li>
@@ -592,12 +602,14 @@
       <div class="tabs rise" role="tablist" aria-label="Screens">
         <span class="puck" aria-hidden="true"></span>
         <button role="tab" aria-selected="true" data-i="0">Overview</button>
-        <button role="tab" aria-selected="false" data-i="1">Texts</button>
-        <button role="tab" aria-selected="false" data-i="2">Photos</button>
-        <button role="tab" aria-selected="false" data-i="3">Calls</button>
+        <button role="tab" aria-selected="false" data-i="1">Notifications</button>
+        <button role="tab" aria-selected="false" data-i="2">Texts</button>
+        <button role="tab" aria-selected="false" data-i="3">Photos</button>
+        <button role="tab" aria-selected="false" data-i="4">Calls</button>
       </div>
       <div class="frame dots screens zoom" id="screens">
         <div class="shot on" data-cap="Overview. Your phone, what it plays, its notifications and one-tap actions. Arrange it as you like."><img class="dk" src="img/overview-dark.webp" width="1440" height="844" alt="Overview page" loading="lazy"><img class="lt" src="img/overview-light.webp" width="1440" height="844" alt="Overview page" loading="lazy"></div>
+        <div class="shot" data-cap="Notifications. Everything from your phone as it lands; dismiss one here and it clears there too. Focus holds them quietly."><img class="dk" src="img/notifications-dark.webp" width="1440" height="844" alt="Notifications from the phone, in two columns" loading="lazy"><img class="lt" src="img/notifications-light.webp" width="1440" height="844" alt="Notifications from the phone, in two columns" loading="lazy"></div>
         <div class="shot" data-cap="Texts. Drafts per conversation, and you see when a text is sent."><img class="dk" src="img/messages-dark.webp" width="1440" height="844" alt="Texts: conversations and an open thread" loading="lazy"><img class="lt" src="img/messages-light.webp" width="1440" height="844" alt="Texts: conversations and an open thread" loading="lazy"></div>
         <div class="shot" data-cap="Photos. Every album on your phone; open, copy, share or delete."><img class="dk" src="img/photos-dark.webp" width="1440" height="844" alt="Photos: albums" loading="lazy"><img class="lt" src="img/photos-light.webp" width="1440" height="844" alt="Photos: albums" loading="lazy"></div>
         <div class="shot" data-cap="Calls. A dial pad, recent people, and call sound on the laptop."><img class="dk" src="img/calls-dark.webp" width="1440" height="844" alt="Calls: dial pad and recent people" loading="lazy"><img class="lt" src="img/calls-light.webp" width="1440" height="844" alt="Calls: dial pad and recent people" loading="lazy"></div>
@@ -1193,7 +1205,7 @@
     var lc = Math.max(8, Math.floor(lp.w / step)), lr = Math.max(5, Math.floor(lp.h / step));
     var pc = Math.max(6, Math.floor(ph.w / (step * 0.8))), pr = Math.max(10, Math.floor(ph.h / (step * 0.8)));
     var Ls = sample(imgL, lc, lr), Ps = sample(imgP, pc, pr);
-    if (!Ls || !Ps) { parts = []; return; }
+    if (!Ls || !Ps) { flat(); return; }
     // phone dots, in reading order (top row first) so the screen leaves top-down
     var src = [];
     for (var y = 0; y < pr; y++) for (var x = 0; x < pc; x++) src.push({ x: ph.x + (x + 0.5) * ph.w / pc, y: ph.y + (y + 0.5) * ph.h / pr, v: Ps[y * pc + x], u: y / pr });
@@ -1283,7 +1295,10 @@
   var queued = false;
   function soon() { if (!queued) { queued = true; requestAnimationFrame(function () { queued = false; draw(); }); } }
   function loaded() { if (++ready === 2) { colours(); layout(); } }
+  // no dots possible: show the two pictures side by side instead of an empty screen
+  function flat() { parts = []; ph = null; sec.classList.add("flat"); }
   imgP.onload = imgL.onload = loaded;
+  imgP.onerror = imgL.onerror = flat;
   imgP.src = "img/phone-home-dark.webp"; imgL.src = "img/overview-dark.webp";
   addEventListener("scroll", soon, { passive: true });
   addEventListener("resize", function () { if (ready === 2) layout(); });

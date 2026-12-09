@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -42,6 +42,38 @@ public partial class TrayFlyout : Window
         NotifLabel.Text = s.Unread > 0 ? "Notifications · " + s.Unread : "Notifications";
         Recent.ItemsSource = s.Recent;
         RecentCap.Visibility = Recent.Visibility = s.Recent.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        FillFocus();
+    }
+
+    /// <summary>Off: quick lengths to start it. On: what's left, and End.</summary>
+    void FillFocus()
+    {
+        var f = _main.FocusNow;
+        FocusChips.Children.Clear();
+        if (!f.On)
+        {
+            FocusTitle.Text = "Focus";
+            FocusSub.Text = "No pop-ups from your phone";
+            foreach (int m in new[] { MainWindow.FocusQuick(0), MainWindow.FocusQuick(1) })
+                FocusChips.Children.Add(Chip(m < 60 || m % 60 != 0 ? m + " min" : m / 60 + " h", "Focus for " + FocusDialControl.Label(m), () => _main.StartFocus(TimeSpan.FromMinutes(m))));
+            FocusChips.Children.Add(Chip("…", "Choose how long", () => { Dismiss(); _main.OpenFocusPicker(); }));
+        }
+        else
+        {
+            FocusTitle.Text = f.Label();
+            int held = f.HeldCount;
+            FocusSub.Text = (f.Left() is { Length: > 0 } left ? left + " · " : "") + (held == 0 ? "nothing yet" : held + " held back");
+            if (!f.ByPhone) FocusChips.Children.Add(Chip("End", "End focus", _main.EndFocus));
+        }
+    }
+
+    Button Chip(string label, string name, Action run)
+    {
+        var b = new Button { Content = label, Height = 30, Padding = new Thickness(10, 0, 10, 0), Margin = new Thickness(4, 0, 0, 0), Tag = "14" };
+        b.SetResourceReference(StyleProperty, "BtnQuiet");
+        System.Windows.Automation.AutomationProperties.SetName(b, name);
+        b.Click += (_, _) => { run(); FillFocus(); };
+        return b;
     }
 
     /// <summary>Bottom-right, just above the taskbar (or by it, wherever the taskbar is).</summary>

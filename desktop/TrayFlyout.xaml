@@ -1,4 +1,4 @@
-<Window x:Class="PhoneBridge.TrayFlyout"
+﻿<Window x:Class="PhoneBridge.TrayFlyout"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:PhoneBridge"
@@ -97,6 +97,18 @@
                     </StackPanel>
                 </Button>
             </UniformGrid>
+
+            <!-- Focus: how long, or how long is left -->
+            <Border x:Name="FocusRow" Margin="0,8,0,0" CornerRadius="14" Background="{DynamicResource Tile2}" Padding="14,8,8,8">
+                <DockPanel>
+                    <StackPanel x:Name="FocusChips" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"/>
+                    <local:LineIcon Data="{StaticResource IconMoon}" Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="FocusTitle" Text="Focus" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="FocusSub" Style="{StaticResource Sub}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
 
             <!-- recent people -->
             <TextBlock x:Name="RecentCap" Text="Recent" Style="{StaticResource Cap}" Margin="0,18,0,4"/>
