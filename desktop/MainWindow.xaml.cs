@@ -81,9 +81,16 @@ public partial class MainWindow : Window
             if (RemoteInput.Is(t)) RemoteFromPhone(msg);
             // fingers on the second screen go to Windows straight from the link, never waiting on the window
             else if (t == "screen_fingers") ScreenFingers(msg);
-            else Dispatcher.InvokeAsync(() => OnMessage(msg));
+            else
+            {
+                // After input and drawing, so a big file arriving never freezes the window. And only so many
+                // wait at once: past that the phone is made to wait (this is the link's own thread).
+                _inbox.Wait(5000);
+                Dispatcher.InvokeAsync(() => { try { OnMessage(msg); } finally { try { _inbox.Release(); } catch (SemaphoreFullException) { } } },
+                    System.Windows.Threading.DispatcherPriority.Background);
+            }
         };
-        _client.Disconnected += () => Dispatcher.InvokeAsync(() => OnDisconnected());
+        _client.Disconnected += () => Dispatcher.InvokeAsync(() => OnDisconnected(), System.Windows.Threading.DispatcherPriority.Background); // after what arrived before it
 
         ThemeManager.Changed += SyncThemeControls;
         ThemeManager.Posing += OnThemePosing;
@@ -130,7 +137,7 @@ public partial class MainWindow : Window
         InitPhoneExtras();
         InitUpdates();
         MirrorSoundBox.IsChecked = AppPrefs.Get("mirrorSound", true);
-        WifiAdbBox.IsChecked = AppPrefs.Get("wifiAdb", true);
+        WifiAdbBox.IsChecked = AppPrefs.Get("wifiAdb", false); // it opens the phone's debugging port on the Wi-Fi: yours to choose
         var v = typeof(MainWindow).Assembly.GetName().Version;
         VersionText.Text = v == null ? "Nyx" : v.Build > 0 ? $"Nyx {v.Major}.{v.Minor}.{v.Build}" : $"Nyx {v.Major}.{v.Minor}";
         if (v != null) VersionDots.Text = $"V{v.Major}.{v.Minor}"; // the big dotted badge, never stale again
@@ -565,15 +572,21 @@ public partial class MainWindow : Window
             var st = (ScaleTransform)halo.RenderTransform;
             if (!on || !Theme.Motion)
             {
+                halo.Tag = null;
                 halo.BeginAnimation(OpacityProperty, null); halo.Opacity = 0;
                 st.BeginAnimation(ScaleTransform.ScaleXProperty, null);
                 st.BeginAnimation(ScaleTransform.ScaleYProperty, null);
                 return;
             }
-            var grow = new DoubleAnimation(1, 2.6, TimeSpan.FromSeconds(1.8)) { RepeatBehavior = RepeatBehavior.Forever, EasingFunction = Out };
+            // three beats when a phone links, then still: one that never stopped kept the laptop redrawing all day
+            if (halo.Tag != null) return;
+            halo.Tag = "linked";
+            halo.Opacity = 0;
+            var beats = new RepeatBehavior(3);
+            var grow = new DoubleAnimation(1, 2.6, TimeSpan.FromSeconds(1.8)) { RepeatBehavior = beats, EasingFunction = Out, FillBehavior = FillBehavior.Stop };
             st.BeginAnimation(ScaleTransform.ScaleXProperty, grow);
             st.BeginAnimation(ScaleTransform.ScaleYProperty, grow);
-            halo.BeginAnimation(OpacityProperty, new DoubleAnimation(0.45, 0, TimeSpan.FromSeconds(1.8)) { RepeatBehavior = RepeatBehavior.Forever });
+            halo.BeginAnimation(OpacityProperty, new DoubleAnimation(0.45, 0, TimeSpan.FromSeconds(1.8)) { RepeatBehavior = beats, FillBehavior = FillBehavior.Stop });
         }
         if (dot != null)
         {
@@ -616,8 +629,10 @@ public partial class MainWindow : Window
         MovePuck();
         Enter(_pages[NavList.SelectedIndex]);
         if (!_demo) _lan.Start();
+        _ = Task.Run(() => FileTransfer.CleanLeftovers());
         SetUpTray();
         SetUpIphone();
+        SetUpIsland();
         // the last session never ended (Nyx was closed by force, or crashed): tidy up after it now
         if (AppPrefs.Get("screenOn", false) && !_demo)
         {
@@ -934,7 +949,8 @@ public partial class MainWindow : Window
         _focus.On && !_focus.ByPhone ? ("End focus", (Geometry)FindResource("IconMoon"), false, EndFocus)
             : ("Focus for " + FocusDialControl.Label(FocusQuick(1)), (Geometry)FindResource("IconMoon"), false, () => StartFocus(TimeSpan.FromMinutes(FocusQuick(1)))),
         ("Send files…", (Geometry)FindResource("IconUpload"), false, PickAndSendFiles),
-        ("Find phone", (Geometry)FindResource("IconBell"), false, RingFromTray),
+        ("Find phone", (Geometry)FindResource("IconBell"), false, () => RingFromTray()),
+        IslandTrayItem(),
         null,
         ("Quit Nyx", (Geometry)FindResource("IconPower"), true, QuitFromTray),
     });
@@ -987,9 +1003,11 @@ public partial class MainWindow : Window
         Close();
     }
 
-    public void RingFromTray()
+    /// <returns>True when the phone rings now.</returns>
+    public bool RingFromTray()
     {
-        if (!_ringing) FindPhone_Click(this, new RoutedEventArgs());
+        if (!_ringing) ToggleRing();
+        return _ringing;
     }
 
     bool _toldAboutTray;
@@ -1027,6 +1045,7 @@ public partial class MainWindow : Window
         _themeReady.Stop();
         _lan.Dispose();
         _client.Close();
+        FileTransfer.AbortAll(); // nothing half-received stays in Downloads
         _pump.Dispose();
         _padMade?.Dispose();
         CloseCallWindow();
@@ -1061,6 +1080,7 @@ public partial class MainWindow : Window
         Pulse(null, StatusDot, state == "busy");
         DeviceTitle.Text = title;
         LinkKind.Text = kind.Length > 0 ? "· " + kind : "";
+        IslandPhone();
     }
 
     /// <param name="state">off, busy or on</param>
@@ -1080,6 +1100,7 @@ public partial class MainWindow : Window
         PhoneScreen.Opacity = state == "on" ? 1 : 0.4; // the phone picture dims while it's away
         if (state == "on" && _client.Kind.Length > 0) _linkKind = _client.Kind;
         RefreshPill();
+        RefreshPaired();
         ConnectBtn.Content = state switch { "on" => "Disconnect", "busy" => "Cancel", _ => "Connect" };
         ConnectBtn.Style = Theme.StyleOf(state == "off" ? "BtnInk" : "Btn");
         ConnectBtn.Tag = "20";
@@ -1176,6 +1197,8 @@ public partial class MainWindow : Window
         BatteryText.ToolTip = charging ? "Charging" : saver ? "Battery saver is on" : pct >= 0 && pct <= 15 ? "Battery low" : null;
         if (_linkKind.Length > 0)
             LinkKind.Text = "· " + _linkKind + (pct >= 0 ? " · " + pct + "%" : "");
+        (_phonePct, _phoneCharging) = (pct, charging);
+        IslandPhone();
     }
 
     /// <summary>
@@ -1392,6 +1415,7 @@ public partial class MainWindow : Window
 
     // seen-but-failed phones are left alone for a while, so a forged beacon can't keep the laptop busy
     readonly Dictionary<string, DateTime> _lanBackoff = new();
+    readonly SemaphoreSlim _inbox = new(300, 300);
 
     async void OnPhoneSeen(string phoneId, System.Net.IPEndPoint at, string name)
     {
@@ -1400,6 +1424,7 @@ public partial class MainWindow : Window
         if (_lanBackoff.TryGetValue(phoneId, out var until) && DateTime.UtcNow < until) return;
         if (_client.IsConnected && _client.Kind == "Wi-Fi") return;
         if (_client.Kind == "USB" && LinkPrefer == "usb") return; // you chose the cable
+        if (_client.IsConnected && (_sendingFiles || FileTransfer.Receiving)) return; // a file is on its way: move over once it's done
         var pair = PairStore.Find(phoneId);
         if (pair == null) return;
         // already on Bluetooth: move over to the faster Wi-Fi link
@@ -1408,7 +1433,10 @@ public partial class MainWindow : Window
         {
             if (!_client.IsConnected) SetConn("busy", pair.Name, "Found your phone on Wi-Fi. Linking...");
             // the Bluetooth link (if any) stays up until the Wi-Fi link has proved itself
+            bool wanted = !_userDisconnected;
             await _client.ConnectLanAsync(at, pair);
+            FileTransfer.AbortAll(); // anything that began on the old link can't finish on this one
+            if (_autoPaused || _closing || (wanted && _userDisconnected)) { _client.Close(); LinkGone(); SetConn("off", "No phone connected", "Disconnected."); return; } // you pressed Disconnect meanwhile
             _linkKind = "Wi-Fi";
             _userDisconnected = false;
             _lanBackoff.Remove(phoneId);
@@ -1550,11 +1578,12 @@ public partial class MainWindow : Window
                 if (_client.Kind == "Bluetooth" && _phoneId.Length > 0 && (PairStore.Find(_phoneId) == null || !phoneKnowsUs))
                 {
                     var pair = PairStore.Pair(_phoneId, S(m, "device"));
-                    await _client.SendAsync(new JsonObject
+                    bool told = await _client.TrySendAsync(new JsonObject
                     {
                         ["t"] = "pair", ["laptop"] = PairStore.LaptopId,
                         ["name"] = Environment.MachineName, ["secret"] = pair.Secret
                     });
+                    if (!told) PairStore.Forget(pair.Id); // it never heard: start over next time
                     RefreshPaired();
                 }
                 var (macs, bcasts) = LanDiscovery.WakeInfo();
@@ -1684,7 +1713,8 @@ public partial class MainWindow : Window
             case "notif":
                 var item = new NotifItem
                 {
-                    Id = S(m, "id"), App = S(m, "app"), Pkg = S(m, "pkg"), Title = S(m, "title"), Text = S(m, "text"), Full = S(m, "full"), Time = TimeOf(m),
+                    // no real notification is longer than this, and laying out a huge one would freeze the window
+                    Id = S(m, "id"), App = Short(S(m, "app"), 100), Pkg = S(m, "pkg"), Title = Short(S(m, "title"), 400), Text = Short(S(m, "text"), 4000), Full = Short(S(m, "full"), 20000), Time = TimeOf(m),
                     CanRead = B(m, "canRead")
                 };
                 if (NotifApps.IsMuted(item.Pkg)) break; // switched off in Settings (an older phone app may still send it)
@@ -1950,16 +1980,19 @@ public partial class MainWindow : Window
         await RefreshWakeSetup();
     }
 
+    public sealed record PairedRow(PairedPhone Phone, string Name, string Now);
+
     void RefreshPaired()
     {
         var phones = PairStore.Phones;
-        PairedList.ItemsSource = phones;
+        // two can share a name (the app installed again pairs anew): say which one is here now
+        PairedList.ItemsSource = phones.Select(p => new PairedRow(p, p.Name, _client.IsConnected && p.Id == _phoneId ? "Linked now" : "")).ToList();
         PairedEmpty.Visibility = phones.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void ForgetPhone_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not PairedPhone p) return;
+        if ((sender as FrameworkElement)?.DataContext is not PairedRow { Phone: var p }) return;
         PairStore.Forget(p.Id);
         if (_phoneId == p.Id && _client.IsConnected) // whatever it's linked over, cable and Bluetooth included
         {
@@ -2328,6 +2361,8 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Adds one notification (from the Android phone or the iPhone) to the list.</summary>
+    static string Short(string s, int most) => s.Length <= most ? s : s[..(char.IsHighSurrogate(s[most - 1]) ? most - 1 : most)] + "…";
+
     void AddNotification(NotifItem item, bool old)
     {
         if (!old) Diag.Log("notification from " + item.App); // the app only, never the text
@@ -2735,13 +2770,17 @@ public partial class MainWindow : Window
     void QuickMirror_Click(object sender, RoutedEventArgs e) => Go(PageScreen);
 
     /// <summary>Rings the phone loudly, even on silent, until it's found (or 30 seconds pass).</summary>
-    async void FindPhone_Click(object sender, RoutedEventArgs e)
+    void FindPhone_Click(object sender, RoutedEventArgs e) => ToggleRing();
+
+    /// <returns>False when it couldn't (it said why).</returns>
+    bool ToggleRing()
     {
-        if (!_client.IsConnected) { ToastWindow.Show("Phone not connected", "Nyx can ring your phone once it's connected."); return; }
-        if (_phoneProto < PhoneProto) { ToastWindow.Show("Update Nyx on your phone", "Find phone needs the latest Nyx-phone.apk."); return; }
+        if (!_client.IsConnected) { ToastWindow.Show("Phone not connected", "Nyx can ring your phone once it's connected."); return false; }
+        if (_phoneProto < PhoneProto) { ToastWindow.Show("Update Nyx on your phone", "Find phone needs the latest Nyx-phone.apk."); return false; }
         _ringing = !_ringing;
-        await _client.SendAsync(_ringing ? "ring" : "ring_stop");
+        _ = _client.SendAsync(_ringing ? "ring" : "ring_stop");
         FindPhoneText.Text = _ringing ? "Stop ringing" : "Find phone";
+        return true;
     }
 
     bool _ringing;
@@ -3275,10 +3314,14 @@ public partial class MainWindow : Window
         {
             _sound?.Stop();
             // windows and pointer back on the laptop, virtual screen off: nothing lost out of sight
-            SecondScreen.Tidy(target);
-            AppPrefs.Set("screenOn", false);
-            Diag.Log("second screen: ended");
-            Dispatcher.BeginInvoke(RefreshSecondScreenAfterEnd);
+            // (off this thread: Windows can take seconds to switch a screen off)
+            _ = Task.Run(() =>
+            {
+                SecondScreen.Tidy(target);
+                AppPrefs.Set("screenOn", false);
+                Diag.Log("second screen: ended");
+                Dispatcher.BeginInvoke(RefreshSecondScreenAfterEnd);
+            });
         };
         ExtendBtn.Content = "Stop";
         Diag.Log("second screen: started (" + (s.Video ? "video" : "pictures") + ")");

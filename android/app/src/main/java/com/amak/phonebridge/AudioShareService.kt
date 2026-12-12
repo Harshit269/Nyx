@@ -130,6 +130,7 @@ class AudioShareService : Service() {
 class AudioStartActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) return // Android's question is already up: its answer comes here
         AudioShareService.cancelOffer(this)
         if (Build.VERSION.SDK_INT < 29) {
             android.widget.Toast.makeText(this, "Needs Android 10 or newer.", android.widget.Toast.LENGTH_LONG).show()

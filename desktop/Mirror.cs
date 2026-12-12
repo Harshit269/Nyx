@@ -100,6 +100,8 @@ public static class Mirror
     /// Whether a mirror window is open. A scrcpy left running with no window (its phone went
     /// away mid-start) would otherwise block every new mirror with "already open": it's ended.
     /// </summary>
+    static readonly HashSet<int> Started = new();
+
     public static bool AnyOpen()
     {
         bool open = false;
@@ -109,7 +111,13 @@ public static class Mirror
             {
                 p.Refresh();
                 if (p.MainWindowHandle != IntPtr.Zero) open = true;
-                else if (DateTime.Now - p.StartTime > TimeSpan.FromSeconds(20)) { p.Kill(); Diag.Log("mirror: ended a scrcpy with no window"); }
+                else if (DateTime.Now - p.StartTime > TimeSpan.FromSeconds(20))
+                {
+                    // only one Nyx started: yours may be recording with no window on purpose
+                    lock (Started) if (!Started.Contains(p.Id)) continue;
+                    p.Kill();
+                    Diag.Log("mirror: ended a scrcpy with no window");
+                }
                 else open = true; // still starting up
             }
             catch { }
@@ -133,6 +141,8 @@ public static class Mirror
         Process p;
         try { p = Process.Start(psi)!; }
         catch (Exception ex) { return new Result(false, true, -1, ex.Message); }
+        bool mirror = Path.GetFileNameWithoutExtension(file).Equals("scrcpy", StringComparison.OrdinalIgnoreCase);
+        if (mirror) lock (Started) Started.Add(p.Id);
 
         var output = new System.Text.StringBuilder();
         void Add(string? line) { if (line != null) lock (output) { if (output.Length < 8000) output.AppendLine(line); } }
@@ -148,7 +158,10 @@ public static class Mirror
         if (exited) p.WaitForExit(); // flush the output readers
         string text;
         lock (output) text = output.ToString();
-        return new Result(true, exited, exited ? p.ExitCode : 0, text);
+        int code = exited ? p.ExitCode : 0;
+        if (!exited && !mirror) try { p.Kill(); } catch { } // an adb that never answered isn't left behind
+        if (exited || !mirror) p.Dispose();
+        return new Result(true, exited, code, text);
     }
 
     /// <summary>

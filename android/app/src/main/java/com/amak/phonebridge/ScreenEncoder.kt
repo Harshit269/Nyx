@@ -54,7 +54,8 @@ class ScreenEncoder {
                         setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10)
                         // a still screen still sends a frame now and then, so the laptop's picture settles sharp
                         setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000)
-                        if (Build.VERSION.SDK_INT >= 29) setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
+                        if (Build.VERSION.SDK_INT >= 29) setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
+
                         setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
                         setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
                     }
@@ -91,12 +92,14 @@ class ScreenEncoder {
         val info = MediaCodec.BufferInfo()
         var config: ByteArray? = null
         var from: MediaCodec? = null
+        var wrong = 0
         try {
             while (alive()) {
                 releaseRetired()
                 val c = codec ?: break
                 if (c !== from) { from = c; config = null } // a new encoder sends its own size info first
-                val i = try { c.dequeueOutputBuffer(info, 100_000) } catch (e: Exception) { continue }
+                // (one error is a change of size; one after another means Android took the encoder away)
+                val i = try { c.dequeueOutputBuffer(info, 100_000).also { wrong = 0 } } catch (e: Exception) { if (++wrong > 40) break; Thread.sleep(10); continue }
                 if (i < 0) continue
                 val data: ByteArray? = try {
                     val buf = c.getOutputBuffer(i)

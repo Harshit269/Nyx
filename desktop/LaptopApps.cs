@@ -31,6 +31,7 @@ public static class LaptopApps
             t.SetApartmentState(ApartmentState.STA);
             t.Start();
             t.Join(TimeSpan.FromSeconds(20));
+            if (found.Count == 0) return _cache ?? found; // Windows didn't answer in time: ask again next time, don't believe there are none
             _cache = found;
             _cachedAt = DateTime.UtcNow;
             return found;
@@ -84,8 +85,8 @@ public static class LaptopApps
     {
         try
         {
-            using var p = Process.Start(new ProcessStartInfo("explorer.exe", "\"shell:AppsFolder\\" + app.Parsing + "\"") { UseShellExecute = false });
-            Diag.Log("second screen: opened an app from the phone");
+            using var p = Process.Start(new ProcessStartInfo(Sys.Explorer, "\"shell:AppsFolder\\" + app.Parsing + "\"") { UseShellExecute = false });
+            Diag.Log("apps: opened an app");
             return true;
         }
         catch (Exception ex) { Diag.Log("apps: couldn't open: " + ex.Message); return false; }

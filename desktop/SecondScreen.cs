@@ -200,7 +200,7 @@ public sealed class SecondScreen : IDisposable
         using var grab = new ScreenGrab(w, h);
         // straight from the graphics card when it can (same size, no scaling), else copied out on a timer
         DesktopDup? dup = null;
-        int dupFailures = 0;
+        int dupFailures = 0, dupGood = 0;
         if (w == b.Width && h == b.Height)
             try { dup = new DesktopDup(b); }
             catch (Exception ex) { Diag.Log("second screen: the quick grab isn't available here (" + ex.Message + "), using the steady one"); }
@@ -220,12 +220,13 @@ public sealed class SecondScreen : IDisposable
             {
                 // waits for the display to change (the pointer moving counts): no polling
                 int hr = dup.Next(first ? 0 : 100, grab);
-                if (hr == 0) got = true;
+                if (hr == 0) { got = true; if (++dupGood > 200) dupFailures = 0; } // it has worked for a while: forget earlier trouble
                 else if (hr == DesktopDup.Timeout && !first) got = false;
                 else
                 {
                     // the lock screen, a resize, a full-screen game: start the duplication again, or fall back
                     dup.Dispose(); dup = null;
+                    dupGood = 0;
                     if (++dupFailures <= 5)
                     {
                         _stop.Token.WaitHandle.WaitOne(300);
@@ -341,10 +342,12 @@ public sealed class SecondScreen : IDisposable
     }
 
     TcpClient? _tcp;
+    volatile bool _mouseDown;
 
     public void Stop()
     {
         try { LiftAll(); } catch { }
+        if (_mouseDown) { _mouseDown = false; try { Mouse(MOUSEEVENTF_LEFTUP); GoHome(); } catch { } } // the link died mid-press
         if (!_stop.IsCancellationRequested) _stop.Cancel();
         try { _tcp?.Close(); } catch { } // unblocks a write the phone stopped reading
         Running = false;
@@ -381,8 +384,8 @@ public sealed class SecondScreen : IDisposable
         switch (action)
         {
             case "move": SetCursorPos(p.X, p.Y); break;
-            case "down": SetCursorPos(p.X, p.Y); Mouse(MOUSEEVENTF_LEFTDOWN); break;
-            case "up": SetCursorPos(p.X, p.Y); Mouse(MOUSEEVENTF_LEFTUP); GoHome(); break;
+            case "down": SetCursorPos(p.X, p.Y); _mouseDown = true; Mouse(MOUSEEVENTF_LEFTDOWN); break;
+            case "up": SetCursorPos(p.X, p.Y); Mouse(MOUSEEVENTF_LEFTUP); _mouseDown = false; GoHome(); break;
             case "click": SetCursorPos(p.X, p.Y); Mouse(MOUSEEVENTF_LEFTDOWN); Mouse(MOUSEEVENTF_LEFTUP); GoHome(); break;
             case "right": SetCursorPos(p.X, p.Y); Mouse(MOUSEEVENTF_RIGHTDOWN); Mouse(MOUSEEVENTF_RIGHTUP); GoHome(); break;
             case "scroll":

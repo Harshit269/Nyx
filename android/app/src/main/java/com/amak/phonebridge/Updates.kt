@@ -317,10 +317,11 @@ object Updates {
                     @Suppress("DEPRECATION")
                     val ask = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                               else i.getParcelableExtra(Intent.EXTRA_INTENT)
-                    try { c.startActivity(ask!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    catch (e: Exception) { say("Android couldn't show its question. Open Nyx and try again.", false) }
-                    // the question is up: pressing Update again is fine if it was dismissed
-                    say("Tap Update in Android's question.", false)
+                    try {
+                        c.startActivity(ask!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        // the question is up: pressing Update again is fine if it was dismissed
+                        say("Tap Update in Android's question.", false)
+                    } catch (e: Exception) { say("Android couldn't show its question. Open Nyx and try again.", false) }
                 }
                 PackageInstaller.STATUS_SUCCESS -> say("", false)
                 PackageInstaller.STATUS_FAILURE_ABORTED -> say("Not updated: cancelled.", false)

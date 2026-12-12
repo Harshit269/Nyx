@@ -127,10 +127,16 @@ class LinkService : Service() {
             .addAction(Notification.Action.Builder(
                 android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_nyx), "Send clipboard", clipPi).build())
             .build()
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        } else {
-            startForeground(1, n)
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            } else {
+                startForeground(1, n)
+            }
+        } catch (e: Exception) {
+            // Android won't have it just now: stop quietly rather than crash at every restart of the phone
+            android.util.Log.w("Nyx", "bridge: " + e.javaClass.simpleName)
+            stopSelf()
         }
 
         val f = IntentFilter()
@@ -195,6 +201,9 @@ class LinkService : Service() {
 
     // ------------------------------------------------------------------ link
 
+    /** The first [n] of a list from the laptop: these are kept, and read often. */
+    private fun few(a: JSONArray?, n: Int) = JSONArray().also { for (i in 0 until minOf(a?.length() ?: 0, n)) it.put(a!!.opt(i)) }
+
     private fun acceptLoop() {
         while (running) {
             try {
@@ -205,6 +214,11 @@ class LinkService : Service() {
                     continue
                 }
                 if (link == null) status = "waiting for laptop"
+                // Bluetooth isn't allowed: the link still works over Wi-Fi and the cable
+                if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    Thread.sleep(5000)
+                    continue
+                }
                 val srv = adapter.listenUsingRfcommWithServiceRecord("Nyx", APP_UUID)
                 btServer = srv
                 val s = srv.accept()
@@ -224,6 +238,8 @@ class LinkService : Service() {
                     }
                 }
             } catch (e: Exception) {
+                try { btServer?.close() } catch (x: Exception) {}
+                btServer = null
                 if (running) {
                     status = "error: " + (e.message ?: e.javaClass.simpleName)
                     try { Thread.sleep(2000) } catch (ie: InterruptedException) {}
@@ -593,7 +609,7 @@ class LinkService : Service() {
                 val line = l.cipher?.open(raw) ?: raw
                 try {
                     handleCommand(JSONObject(line), l)
-                } catch (e: Exception) {
+                } catch (e: Throwable) { // (a broken message can also run Android out of stack or memory)
                     send(JSONObject().put("t", "error").put("msg", e.message ?: e.javaClass.simpleName))
                 }
             }
@@ -797,8 +813,8 @@ class LinkService : Service() {
                     Pairing.setCurrent(this, id)
                     Pairing.update(this, id, JSONObject()
                         .put("name", c.optString("name", "Laptop"))
-                        .put("macs", c.optJSONArray("macs") ?: JSONArray())
-                        .put("bcast", c.optJSONArray("bcast") ?: JSONArray())
+                        .put("macs", few(c.optJSONArray("macs"), 8))
+                        .put("bcast", few(c.optJSONArray("bcast"), 16))
                         .put("control", c.optBoolean("control", true))
                         .put("linked_since", System.currentTimeMillis()))
                     emit(JSONObject().put("t", "link").put("kind", l.kind))
@@ -912,7 +928,7 @@ class LinkService : Service() {
             "pc_result" -> emit(c)
             "power_log" -> {
                 if (linkLaptop.isNotEmpty())
-                    Pairing.update(this, linkLaptop, JSONObject().put("power_log", c.optJSONArray("items") ?: JSONArray()))
+                    Pairing.update(this, linkLaptop, JSONObject().put("power_log", few(c.optJSONArray("items"), 200)))
                 emit(c)
             }
             "ping" -> send(JSONObject().put("t", "pong"))

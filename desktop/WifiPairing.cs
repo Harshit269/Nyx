@@ -95,8 +95,10 @@ public sealed class WifiPairing : IDisposable
         if (line == null) return false;
         var o = JsonNode.Parse(line) as JsonObject;
         if (o?["t"]?.ToString() != "nyx_pair_ok") return false;
-        if (_disposed) return false; // cancelled meanwhile: its secret is wiped, never save that
-        PairStore.Add(PhoneId, PhoneName, Convert.ToBase64String(_secret));
+        var secret = (byte[])_secret.Clone();
+        if (_disposed || secret.All(b => b == 0)) return false; // cancelled meanwhile: its secret is wiped, never save that
+        PairStore.Add(PhoneId, PhoneName, Convert.ToBase64String(secret));
+        CryptographicOperations.ZeroMemory(secret);
         return true;
     }
 

@@ -727,6 +727,7 @@
                             </DockPanel>
                             <Grid>
                                 <ListBox x:Name="ConvList" Padding="8,0,8,10" ItemContainerStyle="{StaticResource RowItem}"
+                                         ScrollViewer.CanContentScroll="True" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                                          SelectionChanged="ConvList_SelectionChanged" AutomationProperties.Name="Conversations">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate>
@@ -1271,6 +1272,7 @@
                         <WrapPanel>
                             <RadioButton x:Name="TabGeneral" Style="{StaticResource Pill}" Content="General" GroupName="SettingsTab" Checked="SettingsTab_Checked" IsChecked="True"/>
                             <RadioButton x:Name="TabHome" Style="{StaticResource Pill}" Content="Home" GroupName="SettingsTab" Checked="SettingsTab_Checked"/>
+                            <RadioButton x:Name="TabIsland" Style="{StaticResource Pill}" Content="Island" GroupName="SettingsTab" Checked="IslandTab_Checked" Unchecked="IslandTab_Unchecked"/>
                             <RadioButton x:Name="TabNotifs" Style="{StaticResource Pill}" Content="Notifications" GroupName="SettingsTab" Checked="SettingsTab_Checked"/>
                             <RadioButton x:Name="TabSharing" Style="{StaticResource Pill}" Content="Sharing" GroupName="SettingsTab" Checked="SettingsTab_Checked"/>
                             <RadioButton x:Name="TabShots" Style="{StaticResource Pill}" Content="Screenshots" GroupName="SettingsTab" Checked="SettingsTab_Checked"/>
@@ -1380,6 +1382,126 @@
                                     <StackPanel>
                                         <TextBlock Text="Widgets" Style="{StaticResource H2}"/>
                                         <StackPanel x:Name="HomeSwitches"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+
+                            <StackPanel Visibility="{Binding IsChecked, ElementName=TabIsland, Converter={StaticResource Shown}}">
+                                <Border Style="{StaticResource TileBox}" Margin="6">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Style="{StaticResource BtnInk}" Content="Open it" Padding="16,0" Height="34"
+                                                    VerticalAlignment="Center" Click="IslandPeekTry_Click" IsEnabled="{Binding IsChecked, ElementName=IslandOnBox}"/>
+                                            <StackPanel>
+                                                <TextBlock Text="Dynamic island" Style="{StaticResource H2}"/>
+                                                <TextBlock Style="{StaticResource Sub}" Margin="0,4,16,0" TextWrapping="Wrap"
+                                                           Text="A thin bar at the top of your screen that opens into your tiles: music, a timer, your clipboard, apps and folders. Works while Nyx is in the tray too."/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <CheckBox x:Name="IslandOnBox" Margin="0,16,0,0" Click="IslandOn_Click">
+                                            <StackPanel>
+                                                <TextBlock Text="Show the island" TextWrapping="Wrap"/>
+                                                <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="On the main screen, while Nyx is running."/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <StackPanel x:Name="IslandOptions">
+                                            <CheckBox x:Name="IslandHoverBox" Margin="0,18,0,0" Click="IslandOption_Click">
+                                                <StackPanel>
+                                                    <TextBlock Text="Open it when you point at it" TextWrapping="Wrap"/>
+                                                    <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Otherwise it opens when you press it."/>
+                                                </StackPanel>
+                                            </CheckBox>
+                                            <DockPanel Margin="0,18,0,0">
+                                                <Border DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0" Background="{DynamicResource Tile2}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="20" Padding="4">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <RadioButton x:Name="IslandBar" Style="{StaticResource Pill}" Content="Thin bar" GroupName="IslandClosed" Click="IslandOption_Click"/>
+                                                        <RadioButton x:Name="IslandPill" Style="{StaticResource Pill}" Content="Pill" GroupName="IslandClosed" Click="IslandOption_Click"/>
+                                                        <RadioButton x:Name="IslandTuck" Style="{StaticResource Pill}" Content="Hidden" GroupName="IslandClosed" Click="IslandOption_Click"/>
+                                                    </StackPanel>
+                                                </Border>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="When it's closed" TextWrapping="Wrap"/>
+                                                    <TextBlock x:Name="IslandClosedSub" Style="{StaticResource Sub}" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <CheckBox x:Name="IslandLyricsBox" Margin="0,18,0,0" Click="IslandOption_Click">
+                                                <StackPanel>
+                                                    <TextBlock Text="Lyrics at the top" TextWrapping="Wrap"/>
+                                                    <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="The line being sung, while a song plays on this laptop. Nyx asks LRCLIB for the lyrics, as the lyrics player does."/>
+                                                </StackPanel>
+                                            </CheckBox>
+                                            <CheckBox x:Name="IslandLyricsBarBox" Margin="28,14,0,0" Click="IslandOption_Click" IsEnabled="{Binding IsChecked, ElementName=IslandLyricsBox}">
+                                                <StackPanel>
+                                                    <TextBlock Text="Over the thin bar too" TextWrapping="Wrap"/>
+                                                    <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="The bar opens up into the line, and back to a bar between songs."/>
+                                                </StackPanel>
+                                            </CheckBox>
+                                            <CheckBox x:Name="IslandWavesBox" Margin="0,18,0,0" Click="IslandOption_Click">
+                                                <StackPanel>
+                                                    <TextBlock Text="Sound lines beside it" TextWrapping="Wrap"/>
+                                                    <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Thin lines hang from the top of the screen on both sides while music plays, moving with it. Clicks go straight through them."/>
+                                                </StackPanel>
+                                            </CheckBox>
+                                            <CheckBox x:Name="IslandPeekBox" Margin="0,18,0,0" Click="IslandOption_Click">
+                                                <StackPanel>
+                                                    <TextBlock Text="Show news in the pill" TextWrapping="Wrap"/>
+                                                    <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="For a moment: a new song, the timer ending, your phone linking."/>
+                                                </StackPanel>
+                                            </CheckBox>
+                                            <CheckBox x:Name="IslandFullBox" Margin="0,18,0,0" Click="IslandOption_Click">
+                                                <StackPanel>
+                                                    <TextBlock Text="Hide it during games and full-screen video" TextWrapping="Wrap"/>
+                                                    <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="It comes back as soon as they're not full screen."/>
+                                                </StackPanel>
+                                            </CheckBox>
+                                            <DockPanel Margin="0,20,0,0">
+                                                <Button x:Name="IslandSizeReset" DockPanel.Dock="Right" Style="{StaticResource BtnQuiet}" Content="100%" Height="30" Padding="10,0" Margin="12,0,0,0"
+                                                        VerticalAlignment="Center" Click="IslandSizeReset_Click" ToolTip="Back to the normal size"/>
+                                                <StackPanel DockPanel.Dock="Left" Width="150" VerticalAlignment="Center">
+                                                    <TextBlock Text="Size"/>
+                                                    <TextBlock Style="{StaticResource Sub}" Text="The pill and its tiles."/>
+                                                </StackPanel>
+                                                <Border x:Name="IslandSizeHost" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,20,0,0">
+                                                <Button DockPanel.Dock="Right" Style="{StaticResource BtnQuiet}" Content="Back to the middle" Height="30" Padding="12,0" Margin="12,0,0,0"
+                                                        VerticalAlignment="Center" Click="IslandMiddle_Click"/>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="Place"/>
+                                                    <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="Hold the island for 3 seconds, then drag it along the top of the screen."/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,20,0,0">
+                                                <StackPanel DockPanel.Dock="Left" Width="150" VerticalAlignment="Top" Margin="0,4,0,0">
+                                                    <TextBlock Text="Colour"/>
+                                                    <TextBlock Style="{StaticResource Sub}" Text="The island itself." TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <StackPanel x:Name="IslandColourHost" Margin="12,0,0,0"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,18,0,0">
+                                                <StackPanel DockPanel.Dock="Left" Width="150" VerticalAlignment="Top" Margin="0,4,0,0">
+                                                    <TextBlock Text="Accent"/>
+                                                    <TextBlock Style="{StaticResource Sub}" Text="Progress, the timer, today." TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <StackPanel x:Name="IslandAccentHost" Margin="12,0,0,0"/>
+                                            </DockPanel>
+                                            <DockPanel Margin="0,18,0,0" IsEnabled="{Binding IsChecked, ElementName=IslandWavesBox}">
+                                                <StackPanel DockPanel.Dock="Left" Width="150" VerticalAlignment="Top" Margin="0,4,0,0">
+                                                    <TextBlock Text="Sound lines"/>
+                                                    <TextBlock Style="{StaticResource Sub}" Text="Beside it, while music plays." TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <StackPanel x:Name="IslandWavesHost" Margin="12,0,0,0"/>
+                                            </DockPanel>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource TileBox}" Margin="6">
+                                    <StackPanel>
+                                        <TextBlock Text="What's in it" Style="{StaticResource H2}"/>
+                                        <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                                   Text="The same tiles as the island, and changes show there straight away. Drag a tile to move it. Drop an app on a folder to put it in. × takes a tile out, and the corner arrow makes a widget bigger or smaller. Open a folder to name it and pick its apps."/>
+                                        <Border x:Name="IslandEditorHost" Margin="0,18,0,0" HorizontalAlignment="Left" Background="#000000" CornerRadius="26"
+                                                BorderBrush="{DynamicResource Line}" BorderThickness="1"/>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -1566,6 +1688,15 @@
                                         </CheckBox>
                                     </StackPanel>
                                 </Border>
+                                <Border Style="{StaticResource TileBox}" Margin="6">
+                                    <StackPanel>
+                                        <TextBlock Text="Lyrics looks" Style="{StaticResource H2}"/>
+                                        <TextBlock Style="{StaticResource Sub}" Margin="0,6,0,0" TextWrapping="Wrap"
+                                                   Text="The looks on the bar beside the lyrics. List is always there. In the lyrics: 1 to 6 switch looks, F11 goes full screen."/>
+                                        <!-- one switch per look, made in code (MainWindow.Phone.cs) -->
+                                        <StackPanel x:Name="LyricsLooksList" Margin="0,6,0,0"/>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
 
                             <StackPanel Visibility="{Binding IsChecked, ElementName=TabShots, Converter={StaticResource Shown}}">
@@ -1665,6 +1796,7 @@
                                                     <DockPanel Margin="0,4">
                                                         <Button DockPanel.Dock="Right" Content="Forget" Style="{StaticResource BtnQuiet}" Height="30"
                                                                 Click="ForgetPhone_Click" Tag="15"/>
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Now}" Style="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                                         <local:LineIcon Data="{StaticResource IconSmartphone}" Width="15" Height="15" Margin="0,0,10,0"/>
                                                         <TextBlock Text="{Binding Name}" VerticalAlignment="Center" FontWeight="SemiBold"/>
                                                     </DockPanel>

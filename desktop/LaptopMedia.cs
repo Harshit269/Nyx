@@ -30,9 +30,11 @@ public sealed class LaptopMedia : IDisposable
         if (_mgr != null) { await SendAsync(force: true); return; }
         try
         {
-            _mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            _mgr.CurrentSessionChanged += (_, _) => Later();
-            _mgr.SessionsChanged += (_, _) => Later();
+            var mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            if (!Enabled) return; // switched off while Windows was answering
+            _mgr = mgr;
+            _mgr.CurrentSessionChanged += OnSessions;
+            _mgr.SessionsChanged += OnSessions;
             Pick();
             await SendAsync(force: true);
         }
@@ -83,6 +85,7 @@ public sealed class LaptopMedia : IDisposable
         }
     }
 
+    void OnSessions(GlobalSystemMediaTransportControlsSessionManager m, object e) => Later();
     void OnProps(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs e) => Later();
     void OnPlayback(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs e) => Later();
 
@@ -252,6 +255,13 @@ public sealed class LaptopMedia : IDisposable
 
     public void Dispose()
     {
+        Enabled = false; // it says nothing more
+        _debounce?.Cancel();
+        if (_mgr != null)
+        {
+            _mgr.CurrentSessionChanged -= OnSessions;
+            _mgr.SessionsChanged -= OnSessions;
+        }
         if (_session != null)
         {
             _session.MediaPropertiesChanged -= OnProps;

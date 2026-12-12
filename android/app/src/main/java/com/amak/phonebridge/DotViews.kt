@@ -89,7 +89,8 @@ class DotTextView(c: Context, private val dotDp: Float) : View(c) {
     }
 
     companion object {
-        private val GLYPHS: Map<Char, List<String>> = buildMap {
+        /** 5x7 letters, shared with the lyrics' Dots look. */
+        internal val GLYPHS: Map<Char, List<String>> = buildMap {
             put(' ', List(7) { "000" })
             """
 A 01110 10001 10001 11111 10001 10001 10001
@@ -132,6 +133,13 @@ Z 11111 00001 00010 00100 01000 10000 11111
 . 00000 00000 00000 00000 00000 01100 01100
 - 00000 00000 00000 11111 00000 00000 00000
 % 11000 11001 00010 00100 01000 10011 00011
+, 00000 00000 00000 00000 01100 00100 01000
+' 01100 00100 01000 00000 00000 00000 00000
+! 00100 00100 00100 00100 00100 00000 00100
+? 01110 10001 00001 00010 00100 00000 00100
+& 01100 10010 10100 01000 10101 10010 01101
+( 00010 00100 01000 01000 01000 00100 00010
+) 01000 00100 00010 00010 00010 00100 01000
 """.trim().lines().forEach { line ->
                 val parts = line.trim().split(' ').filter { it.isNotEmpty() }
                 put(parts[0][0], parts.drop(1))

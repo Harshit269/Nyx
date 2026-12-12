@@ -14,9 +14,9 @@ import android.widget.Toast
 class ShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val uris = urisOf(intent)
+        val uris = try { urisOf(intent) } catch (e: Exception) { emptyList() } // another app may put anything in it
         val svc = LinkService.instance
-        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
+        val text = try { intent.getCharSequenceExtra(Intent.EXTRA_TEXT) } catch (e: Exception) { null }
         val link = if (uris.isEmpty()) Links.find(text?.toString()) else null
         when {
             // a shared web link opens in the laptop's browser
@@ -32,12 +32,19 @@ class ShareActivity : Activity() {
             svc == null || LinkService.linkKind.isEmpty() -> toast("Your laptop isn't linked. Open Nyx and turn Bridge on, with the laptop on the same Wi-Fi.")
             else -> {
                 if (uris.size > 50) android.widget.Toast.makeText(this, "The first 50 are sent. Send the rest after.", android.widget.Toast.LENGTH_LONG).show()
-                val files = uris.take(50).mapNotNull { FileShare.open(this, it) }
-                if (files.isEmpty()) toast("Couldn't open that file.")
-                else {
-                    svc.sendFiles(files)
-                    toast(if (files.size == 1) "Sending ${files[0].name} to your laptop" else "Sending ${files.size} files to your laptop")
+                // opening one from a cloud drive can take a while: not on the screen's own thread
+                kotlin.concurrent.thread(name = "share") {
+                    val files = uris.take(50).mapNotNull { FileShare.open(this, it) }
+                    runOnUiThread {
+                        if (files.isEmpty()) toast("Couldn't open that file.")
+                        else {
+                            svc.sendFiles(files)
+                            toast(if (files.size == 1) "Sending ${files[0].name} to your laptop" else "Sending ${files.size} files to your laptop")
+                        }
+                        finish() // (only now: Nyx may read them while this is open)
+                    }
                 }
+                return
             }
         }
         finish()

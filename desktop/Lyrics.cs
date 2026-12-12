@@ -62,7 +62,8 @@ public sealed class Lyrics
         using var r = await Http.GetAsync(Api + what, stop);
         if (r.StatusCode == HttpStatusCode.NotFound) return null;
         r.EnsureSuccessStatusCode();
-        return JsonNode.Parse(await r.Content.ReadAsStringAsync(stop));
+        var text = await r.Content.ReadAsStringAsync(stop);
+        return await Task.Run(() => JsonNode.Parse(text), stop); // a search can be megabytes: not on the window's thread
     }
 
     // ------------------------------------------------------------------ which song

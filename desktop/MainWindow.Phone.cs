@@ -18,7 +18,7 @@ public partial class MainWindow
     readonly PhoneMedia _media = new();
     readonly LaptopMedia _pcMedia = new();
     bool _mediaPlaying;
-    string _coverFor = "";
+    string _coverFor = "", _coverShown = "";
 
     void InitPhoneExtras()
     {
@@ -37,6 +37,7 @@ public partial class MainWindow
             };
             v.Closed += () => { if (LyricsBtn.IsVisible) LyricsBtn.Focus(); };
         }
+        FillLyricsLooks();
         LyricsPane.Switch += () => OpenLyrics(false);
         _lyricsCard.Switch += () => OpenLyrics(true);
         _media.Command += cmd => Dispatcher.InvokeAsync(() => SendMediaCmd(cmd));
@@ -120,6 +121,7 @@ public partial class MainWindow
                 : "Music and videos playing on your phone show here.";
             MediaApp.Text = "";
             ShowCover(null);
+            _coverShown = "";
             _coverFor = "";
             MediaButtons.IsEnabled = false;
             LyricsBtn.Visibility = Visibility.Collapsed;
@@ -141,9 +143,10 @@ public partial class MainWindow
         if (b64.Length is > 0 and < 400_000)
         {
             try { art = Convert.FromBase64String(b64); } catch { art = null; }
-            ShowCover(PhoneMedia.Picture(b64));
+            // the same picture comes with every play, pause and seek: only a new one is worth redrawing (and re-blurring)
+            if (b64 != _coverShown) { _coverShown = b64; ShowCover(PhoneMedia.Picture(b64)); }
         }
-        else if (_coverFor != S(m, "app") + "|" + title + "|" + artist) ShowCover(null); // a new song with no cover: not the last one's
+        else if (_coverFor != S(m, "app") + "|" + title + "|" + artist) { _coverShown = ""; ShowCover(null); } // a new song with no cover: not the last one's
         _coverFor = S(m, "app") + "|" + title + "|" + artist;
         MediaButtons.IsEnabled = true;
         // songs, not videos
@@ -163,6 +166,25 @@ public partial class MainWindow
     static long Ms(JsonObject m, string k) => m[k] is JsonValue v && v.TryGetValue(out long n) && n is >= 0 and <= 86_400_000 ? n : -1;
 
     readonly LyricsView _lyricsCard = new(small: true);
+
+    /// <summary>Settings: a switch for each look that can go on the lyrics bar.</summary>
+    void FillLyricsLooks()
+    {
+        var on = LyricsView.Shown();
+        var boxes = new List<(LyricsView.LookKind Kind, CheckBox Box)>();
+        foreach (var (kind, name, _) in LyricsView.Looks)
+        {
+            if (kind == LyricsView.LookKind.List) continue;
+            var parts = name.Split(':', 2);
+            var text = new StackPanel();
+            text.Children.Add(new TextBlock { Text = parts[0], TextWrapping = TextWrapping.Wrap });
+            text.Children.Add(new TextBlock { Text = parts.Length > 1 ? char.ToUpper(parts[1].Trim()[0]) + parts[1].Trim()[1..] + "." : "", Style = (Style)FindResource("Sub") });
+            var box = new CheckBox { Content = text, IsChecked = on.Contains(kind), Margin = new Thickness(0, 14, 0, 0) };
+            box.Click += (_, _) => LyricsView.SetShown(boxes.Where(b => b.Box.IsChecked == true).Select(b => b.Kind));
+            boxes.Add((kind, box));
+            LyricsLooksList.Children.Add(box);
+        }
+    }
 
     /// <summary>The microphone opens the size used last; each has a button for the other.</summary>
     void Lyrics_Click(object sender, RoutedEventArgs e) => OpenLyrics(AppPrefs.Get("lyricsWhole", false));

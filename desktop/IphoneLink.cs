@@ -200,7 +200,7 @@ public sealed class IphoneLink : IDisposable
 
     void Publish(Ancs.NotificationAnswer n)
     {
-        _events.TryGetValue(n.Uid, out var ev);
+        if (!_events.TryGetValue(n.Uid, out var ev)) return; // cleared on the iPhone meanwhile
         string bundle = n.Values.GetValueOrDefault(Ancs.Attr.AppIdentifier, "");
         string sub = n.Values.GetValueOrDefault(Ancs.Attr.Subtitle, "");
         string msg = n.Values.GetValueOrDefault(Ancs.Attr.Message, "");
@@ -245,6 +245,8 @@ public sealed class IphoneLink : IDisposable
                 if (!_busy || _sent != mine) return Task.CompletedTask;
                 _busy = false;
                 _assembler.Reset();
+                // an app whose name never came: show what's waiting without it
+                foreach (var w in _waitingForApp.Values.ToList()) { _waitingForApp.Remove(w.Uid); Publish(w); }
             }
             return PumpAsync();
         });

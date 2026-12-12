@@ -535,7 +535,7 @@ class ScreenActivity : Activity() {
     private fun loading(text: String) = TextView(this).apply { this.text = text; setTextColor(0x99FFFFFF.toInt()); textSize = 14f; gravity = Gravity.CENTER }
 
     private fun icon(b64: String): Bitmap? = try {
-        if (b64.isEmpty()) null else Base64.decode(b64, Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        ShotsActivity.decode(b64, 400_000, 256)
     } catch (e: Exception) { null }
 
     // ---- Apps
@@ -846,6 +846,10 @@ class ScreenActivity : Activity() {
                     if (!v.push(plain.copyOfRange(1, plain.size))) break
                     continue
                 }
+                opts.inJustDecodeBounds = true
+                BitmapFactory.decodeByteArray(plain, 0, plain.size, opts)
+                if (opts.outWidth !in 1..8192 || opts.outHeight !in 1..8192) continue // not a screen
+                opts.inJustDecodeBounds = false
                 val bmp = BitmapFactory.decodeByteArray(plain, 0, plain.size, opts) ?: continue
                 main.post {
                     if (!running) { bmp.recycle(); return@post }
@@ -1097,8 +1101,21 @@ class ScreenActivity : Activity() {
         when {
             panel != null -> closePanel()
             typing -> toggleKeyboard()
+            // a drag from the screen's edge is also Android's back: once is easily an accident
+            running && android.os.SystemClock.uptimeMillis() - backAt > 2500 -> {
+                backAt = android.os.SystemClock.uptimeMillis()
+                android.widget.Toast.makeText(this, "Back once more ends the second screen", android.widget.Toast.LENGTH_SHORT).show()
+            }
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
+    }
+
+    private var backAt = -10_000L
+
+    /** Left, or the phone locked: Android takes the picture away, so end it properly (the laptop gets its windows back). */
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) finish()
     }
 
     override fun onDestroy() {

@@ -20,7 +20,7 @@ public partial class MainWindow
         RefreshFocusQuick();
         // runs out by itself: look every few seconds (cheap, and only while it's on)
         _focusTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        _focusTimer.Tick += (_, _) => FocusChanged();
+        _focusTimer.Tick += (_, _) => { if (_focus.On) RefreshFocus(); else FocusChanged(); }; // (saved, and told to the phone, only when it changes)
         FocusChanged();
     }
 

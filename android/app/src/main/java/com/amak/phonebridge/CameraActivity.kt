@@ -137,14 +137,16 @@ class CameraActivity : Activity() {
 
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         zoomPill = pill("0.5×", 0xB3000000.toInt()) { toggleZoom() }.also { it.visibility = View.GONE }
-        bar.addView(zoomPill, LinearLayout.LayoutParams(-2, -2).also { it.marginEnd = 24 })
-        bar.addView(pill("Flip", 0xB3000000.toInt()) { flip() })
+        val d = resources.displayMetrics.density
+        fun cell() = LinearLayout.LayoutParams(0, (44 * d).toInt(), 1f).also { it.marginStart = (4 * d).toInt(); it.marginEnd = (4 * d).toInt() }
+        bar.addView(zoomPill, cell())
+        bar.addView(pill("Flip", 0xB3000000.toInt()) { flip() }, cell())
         // the phone's microphone too, for a whole webcam: camera and voice
         micPill = pill(if (MicService.running) "Mic on" else "Mic off", 0xB3000000.toInt()) { toggleMic() }
-        bar.addView(micPill, LinearLayout.LayoutParams(-2, -2).also { it.marginStart = 24 })
-        bar.addView(pill("Stop", 0xCCD71921.toInt()) { finish() }, LinearLayout.LayoutParams(-2, -2).also { it.marginStart = 24 })
+        bar.addView(micPill, cell())
+        bar.addView(pill("Stop", 0xCCD71921.toInt()) { finish() }, cell())
         controls = bar
-        root.addView(bar, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).also { it.bottomMargin = 96 })
+        root.addView(bar, FrameLayout.LayoutParams(minOf(resources.displayMetrics.widthPixels - (16 * d).toInt(), (400 * d).toInt()), -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).also { it.bottomMargin = (34 * d).toInt() })
         setContentView(root)
 
         // the preview keeps the camera's 16:9 shape (upright on a portrait screen: 9:16)
@@ -170,8 +172,12 @@ class CameraActivity : Activity() {
     }
 
     private fun pill(text: String, colour: Int, onClick: () -> Unit) = TextView(this).apply {
-        this.text = text; setTextColor(Color.WHITE); textSize = 15f
-        setPadding(54, 26, 54, 26)
+        this.text = text; setTextColor(Color.WHITE); textSize = 15f; maxLines = 1
+        // four of these share one row, on small phones and with large text too
+        val d = resources.displayMetrics.density
+        setAutoSizeTextTypeUniformWithConfiguration(9, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+        gravity = Gravity.CENTER
+        setPadding((10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt(), (8 * d).toInt())
         background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 80f; setColor(colour) }
         setOnClickListener { onClick() }
     }

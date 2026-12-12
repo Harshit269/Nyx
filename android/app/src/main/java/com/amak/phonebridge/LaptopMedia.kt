@@ -51,7 +51,7 @@ object LaptopMedia {
             if (!Music.laptopHere(app) || o.optBoolean("none") || o.optString("title").isEmpty()) { clear(app); return@post }
             val was = state
             val keepArt = state?.let { it.title == o.optString("title") && it.artist == o.optString("artist") } == true
-            val art = o.optString("art").takeIf { it.isNotEmpty() && it.length < 400_000 }?.let { ShotsActivity.decode(it, 400_000) } ?: if (keepArt) state?.art else null
+            val art = o.optString("art").takeIf { it.isNotEmpty() && it.length < 400_000 }?.let { ShotsActivity.decode(it, 400_000, 1024) } ?: if (keepArt) state?.art else null
             state = State(o.optString("title").take(200), o.optString("artist").take(200), o.optString("app").take(60),
                 o.optBoolean("playing"), o.optBoolean("canNext"), o.optBoolean("canPrev"), art,
                 o.optLong("dur").coerceIn(0, 86_400_000),

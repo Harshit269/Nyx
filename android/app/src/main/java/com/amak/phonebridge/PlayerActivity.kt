@@ -56,6 +56,8 @@ class PlayerActivity : Activity() {
     private lateinit var scroll: ScrollView
     private lateinit var words: LinearLayout
     private lateinit var say: TextView
+    private lateinit var stage: LyricStage
+    private var coverAccent: Int? = null
 
     private var song = ""
     private var artShown: Bitmap? = null
@@ -94,6 +96,7 @@ class PlayerActivity : Activity() {
 
     /** On its side there is no height for lyrics under everything else: they get their own half. */
     private fun build() {
+        sheet = null // the old screen's looks went with it
         val side = resources.configuration.screenHeightDp < 480
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
@@ -105,6 +108,13 @@ class PlayerActivity : Activity() {
         val shade = View(this)
         shade.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x66000000, 0xB3000000.toInt(), 0xF2000000.toInt()))
         root.addView(shade, FrameLayout.LayoutParams(-1, -1))
+        // a drawn look covers the whole screen (its edges are the screen's); its words go where the list would be
+        stage = LyricStage(this)
+        stage.now = { LaptopMedia.state?.takeIf { it.length > 0 }?.now() ?: -1 }
+        stage.playing = { LaptopMedia.state?.playing == true }
+        stage.length = { LaptopMedia.state?.length ?: 0 }
+        stage.onSeek = { ms -> if (LaptopMedia.state?.canSeek == true) { touchedAt = 0; LaptopMedia.seek(ms); follow() } }
+        root.addView(stage, FrameLayout.LayoutParams(-1, -1))
 
         val page = LinearLayout(this)
         page.orientation = LinearLayout.VERTICAL
@@ -128,6 +138,14 @@ class PlayerActivity : Activity() {
         names.addView(title)
         names.addView(artist)
         head.addView(names, LinearLayout.LayoutParams(0, -2, 1f).also { it.marginStart = dp(16) })
+        // the looks, as on the laptop: which one, its colour and the edges' glow
+        val looks = ImageView(this)
+        looks.setImageResource(R.drawable.ic_looks)
+        looks.scaleType = ImageView.ScaleType.CENTER
+        looks.contentDescription = "Lyrics looks"
+        looks.background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, round(Color.WHITE, 24))
+        looks.setOnClickListener { pickLook(it) }
+        head.addView(looks, LinearLayout.LayoutParams(dp(48), dp(48)))
         val close = label("✕", 18f, ink, false)
         close.gravity = Gravity.CENTER
         close.contentDescription = "Close"
@@ -154,6 +172,7 @@ class PlayerActivity : Activity() {
         say = label("", 16f, dim, false)
         say.gravity = Gravity.CENTER
         middle.addView(say, FrameLayout.LayoutParams(-1, -1))
+        useLook()
         if (side) page.addView(middle, LinearLayout.LayoutParams(0, -1, 1.2f).also { it.marginStart = dp(28) })
         else page.addView(middle, LinearLayout.LayoutParams(-1, 0, 1f).also { it.topMargin = dp(20); it.bottomMargin = dp(12) })
 
@@ -180,6 +199,13 @@ class PlayerActivity : Activity() {
         controls.addView(btns, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(14) })
         root.addView(page, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
+        middle.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            // the middle's place on the screen, for the look's words
+            val at = IntArray(2); val rootAt = IntArray(2)
+            v.getLocationInWindow(at); root.getLocationInWindow(rootAt)
+            val x = (at[0] - rootAt[0]).toFloat(); val y = (at[1] - rootAt[1]).toFloat()
+            stage.area = android.graphics.RectF(x, y, x + v.width, y + v.height)
+        }
         // the words keep the screen awake only while they're moving
     }
 
@@ -212,10 +238,12 @@ class PlayerActivity : Activity() {
                 art.setImageBitmap(s.art)
                 // tiny and stretched is a soft blur that costs nothing
                 back.setImageBitmap(softBlur(s.art))
+                coverAccent = LyricLooks.accentOf(s.art)
             } else {
                 art.scaleType = ImageView.ScaleType.CENTER
                 art.setImageResource(R.drawable.ic_music)
                 back.setImageDrawable(null)
+                coverAccent = null
             }
         }
         play.setImageResource(if (s.playing) R.drawable.ic_pause else R.drawable.ic_play)
@@ -226,13 +254,165 @@ class PlayerActivity : Activity() {
         total.text = if (s.length > 0) clock(s.length) else ""
         if (s.playing) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        stage.cover = s.art
+        stage.title = s.title
+        stage.artist = s.artist
+        stage.accent = accent()
+        stage.invalidate()
         val key = s.title + "\n" + s.artist
         if (key != song) { song = key; ask() }
         follow()
     }
 
+    private fun accent() = when (LyricLooks.colour(this)) { "red" -> LyricLooks.RED; "white" -> 0xFFF2F2F2.toInt(); "custom" -> LyricLooks.custom(this); else -> coverAccent ?: LyricLooks.RED }
+
+    /** Words without times can't be drawn as they're sung: say so in a drawn look, and point at the list. */
+    private fun untimedNote() {
+        val l = lyrics ?: return
+        if (!l.timed && LyricLooks.look(this) != "list") tell("These lyrics aren't timed, so they're shown as a list.")
+        else if (say.text.startsWith("These lyrics aren't timed")) tell("")
+    }
+
+    /** The list, or one of the drawn looks in its place. */
+    private fun useLook() {
+        val k = LyricLooks.look(this)
+        val list = k == "list" || lyrics?.timed == false // words without times can only be read
+        scroll.visibility = if (list) View.VISIBLE else View.GONE
+        stage.visibility = if (list) View.GONE else View.VISIBLE
+        stage.look = if (list) "stage" else k
+        // Glow shows the cover big: the small one at the top would only repeat it
+        art.visibility = if (k == "glow" && !list) View.GONE else View.VISIBLE
+        stage.lyrics = lyrics
+        stage.glow = LyricLooks.glow(this) / 100f
+        stage.accent = accent()
+        untimedNote()
+    }
+
+    private var sheet: View? = null
+
+    /** The looks, as a sheet from the bottom: a tile for each, the colour, and the edges' glow. */
+    private fun pickLook(anchor: View, animate: Boolean = true) {
+        if (sheet != null) return
+        val root = window.decorView.findViewById<FrameLayout>(android.R.id.content).getChildAt(0) as FrameLayout
+        val scrim = FrameLayout(this)
+        scrim.setBackgroundColor(0x99000000.toInt())
+        scrim.setOnClickListener { closeLooks() }
+        val panel = LinearLayout(this)
+        panel.orientation = LinearLayout.VERTICAL
+        panel.setPadding(dp(22), dp(22), dp(22), dp(28))
+        panel.background = GradientDrawable().also { it.setColor(0xFF121212.toInt()); it.cornerRadii = floatArrayOf(dp(28).toFloat(), dp(28).toFloat(), dp(28).toFloat(), dp(28).toFloat(), 0f, 0f, 0f, 0f) }
+        panel.isClickable = true
+        val head = DotTextView(this, 2.6f)
+        head.text = "LOOKS"
+        head.color = Color.WHITE
+        panel.addView(head, LinearLayout.LayoutParams(-2, -2))
+
+        // a tile for each look: its name and a line about it; the one in use is lit
+        val grid = android.widget.GridLayout(this)
+        grid.columnCount = 2
+        val now = LyricLooks.look(this)
+        for (k in LyricLooks.ALL) {
+            val parts = LyricLooks.name(k).split(": ", limit = 2)
+            val tile = LinearLayout(this)
+            tile.orientation = LinearLayout.VERTICAL
+            tile.setPadding(dp(16), dp(14), dp(16), dp(14))
+            val on = k == now
+            tile.background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), round(if (on) Color.WHITE else 0xFF1E1E1E.toInt(), 18), null)
+            tile.addView(label(parts[0], 16f, if (on) Color.BLACK else ink, true))
+            tile.addView(label(parts.getOrElse(1) { "" }, 12.5f, if (on) 0xB3000000.toInt() else dim, false))
+            tile.contentDescription = parts[0] + " look" + if (on) ", in use" else ""
+            tile.setOnClickListener { LyricLooks.setLook(this, k); useLook(); closeLooks() }
+            val lp = android.widget.GridLayout.LayoutParams(android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED), android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f))
+            lp.width = 0
+            lp.setMargins(dp(4), dp(4), dp(4), dp(4))
+            grid.addView(tile, lp)
+        }
+        panel.addView(grid, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(16) })
+
+        // colour: the cover's, red or white, as circles
+        panel.addView(label("Colour", 13f, dim, false), LinearLayout.LayoutParams(-2, -2).also { it.topMargin = dp(20); it.marginStart = dp(4) })
+        val colours = LinearLayout(this)
+        colours.gravity = Gravity.CENTER_VERTICAL
+        for ((k, fill) in listOf("cover" to (coverAccent ?: LyricLooks.RED), "red" to LyricLooks.RED, "white" to 0xFFF2F2F2.toInt(), "custom" to LyricLooks.custom(this))) {
+            val chosen = LyricLooks.colour(this) == k
+            val dot = View(this)
+            dot.background = GradientDrawable().also { g ->
+                g.shape = GradientDrawable.OVAL
+                // custom: a ring of every colour round the one picked
+                if (k == "custom") { g.gradientType = GradientDrawable.SWEEP_GRADIENT; g.colors = IntArray(7) { Color.HSVToColor(floatArrayOf(it * 60f % 360, 0.75f, 1f)) } } else g.setColor(fill)
+                if (chosen) g.setStroke(dp(3), Color.WHITE)
+            }
+            dot.contentDescription = when (k) { "cover" -> "The cover's colour"; "red" -> "Red"; "white" -> "White"; else -> "Pick your own colour" } + if (chosen) ", chosen" else ""
+            dot.setOnClickListener { LyricLooks.setColour(this, k); useLook(); closeLooks(); pickLook(anchor, animate = false) }
+            colours.addView(dot, LinearLayout.LayoutParams(dp(40), dp(40)).also { it.marginEnd = dp(14) })
+
+        }
+        panel.addView(colours, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10); it.marginStart = dp(4) })
+        // custom: eight ready colours, and a strip of every colour
+        if (LyricLooks.colour(this) == "custom") {
+            val picks = LinearLayout(this)
+            picks.gravity = Gravity.CENTER_VERTICAL
+            for (hex in listOf(0xFFEB2F37, 0xFFFF7A1A, 0xFFFFC83D, 0xFF3DD68C, 0xFF2EC4D6, 0xFF5B8CFF, 0xFF9B6BFF, 0xFFFF5FB4)) {
+                val col = hex.toInt()
+                val dot = View(this)
+                dot.background = GradientDrawable().also { g -> g.shape = GradientDrawable.OVAL; g.setColor(col); if (LyricLooks.custom(this) == col) g.setStroke(dp(2), Color.WHITE) }
+                dot.contentDescription = "Colour"
+                dot.setOnClickListener { LyricLooks.setCustom(this, col); useLook(); closeLooks(); pickLook(anchor, animate = false) }
+                // round, whatever the screen's width: a fixed size, with the room shared out between them
+                if (picks.childCount > 0) picks.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                picks.addView(dot, LinearLayout.LayoutParams(dp(32), dp(32)))
+            }
+            panel.addView(picks, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(16); it.marginStart = dp(4); it.marginEnd = dp(4) })
+            val hue = HueBar(this)
+            hue.show(LyricLooks.custom(this))
+            hue.contentDescription = "Pick a colour"
+            hue.onPick = { col -> LyricLooks.setCustom(this, col); useLook() }
+            panel.addView(hue, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10); it.marginStart = dp(4); it.marginEnd = dp(4) })
+        }
+
+        // the edges' glow: a row of choices, the chosen one lit
+        panel.addView(label("Edge glow", 13f, dim, false), LinearLayout.LayoutParams(-2, -2).also { it.topMargin = dp(20); it.marginStart = dp(4) })
+        val glows = LinearLayout(this)
+        for ((v, n) in listOf(0 to "Off", 15 to "Faint", 30 to "Soft", 60 to "Strong", 100 to "Full")) {
+            val chosen = LyricLooks.glow(this) == v
+            val pill = label(n, 13f, if (chosen) Color.BLACK else ink, true)
+            pill.gravity = Gravity.CENTER
+            pill.background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), round(if (chosen) Color.WHITE else 0xFF1E1E1E.toInt(), 18), null)
+            pill.setOnClickListener { LyricLooks.setGlow(this, v); useLook(); closeLooks(); pickLook(anchor, animate = false) }
+            glows.addView(pill, LinearLayout.LayoutParams(0, dp(40), 1f).also { it.marginEnd = dp(6) })
+        }
+        panel.addView(glows, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10) })
+
+        val scroll = ScrollView(this)
+        scroll.addView(panel)
+        scrim.addView(scroll, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).also { it.topMargin = dp(80) })
+        root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
+        sheet = scrim
+        stage.blocked = true
+        if (animate && motionOn()) {
+            scrim.alpha = 0f
+            scrim.animate().alpha(1f).setDuration(160).start()
+            panel.translationY = dp(60).toFloat()
+            panel.animate().translationY(0f).setDuration(240).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        }
+    }
+
+    private fun closeLooks() {
+        val s = sheet ?: return
+        sheet = null
+        stage.blocked = false
+        (s.parent as? FrameLayout)?.removeView(s)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (sheet != null) closeLooks() else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+
     private fun ask() {
         lyrics = null
+        stage.lyrics = null
         words.removeAllViews()
         line = -2
         tell("Looking for the lyrics…")
@@ -246,6 +426,8 @@ class PlayerActivity : Activity() {
     private fun got(o: JSONObject, l: SongLyrics?) {
         if (o.optString("title") + "\n" + o.optString("artist") != song) return // the last song's
         lyrics = l
+        stage.lyrics = l
+        useLook() // the list for words without times, else the chosen look
         words.removeAllViews()
         line = -2
         tell(when {
@@ -255,6 +437,7 @@ class PlayerActivity : Activity() {
             else -> "No lyrics for this one."
         })
         if (l == null) return
+        untimedNote()
         for (x in l.lines) {
             val t = label(x.text, if (l.timed) 24f else 17f, if (l.timed && (LaptopMedia.state?.length ?: 0) > 0) dim else ink, l.timed)
             t.setPadding(0, dp(if (l.timed) 9 else 4), 0, dp(if (l.timed) 9 else 4))
@@ -295,7 +478,7 @@ class PlayerActivity : Activity() {
 
     private fun clock(ms: Long): String {
         val s = ms / 1000
-        return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+        return if (s >= 3600) "%d:%02d:%02d".format(java.util.Locale.ROOT, s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(java.util.Locale.ROOT, s / 60, s % 60)
     }
 
     private fun round(fill: Int, r: Int) = GradientDrawable().also { it.setColor(fill); it.cornerRadius = dp(r).toFloat() }

@@ -45,6 +45,9 @@ public sealed class LanDiscovery : IDisposable
 
     async Task LoopAsync(UdpClient udp, CancellationToken ct)
     {
+        var heard = new Dictionary<string, long>();
+        long window = 0;
+        int passed = 0;
         while (!ct.IsCancellationRequested)
         {
             try
@@ -59,7 +62,16 @@ public sealed class LanDiscovery : IDisposable
                 string name = o["name"]?.ToString() ?? "";
                 name = new string(name.Where(c => !char.IsControl(c)).ToArray()).Trim();
                 if (name.Length > 48) name = name[..48];
-                PhoneSeen?.Invoke(phone.Length > 64 ? phone[..64] : phone, new IPEndPoint(r.RemoteEndPoint.Address, port), name);
+                if (phone.Length > 64) phone = phone[..64];
+                // phones call every few seconds: anything faster is noise (or someone on the Wi-Fi being a nuisance)
+                long now = Environment.TickCount64;
+                if (heard.Count > 200) heard.Clear();
+                string who = phone + "|" + r.RemoteEndPoint.Address;
+                if (heard.TryGetValue(who, out long last) && now - last < 1000) continue;
+                heard[who] = now;
+                if (now - window > 1000) (window, passed) = (now, 0);
+                if (++passed > 30) continue;
+                PhoneSeen?.Invoke(phone, new IPEndPoint(r.RemoteEndPoint.Address, port), name);
             }
             catch (OperationCanceledException) { break; }
             catch { /* a stray packet; keep listening */ }

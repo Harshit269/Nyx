@@ -109,7 +109,7 @@ public class NotifItem : Observable
     public DateTime Time { get; set; }
     /// <summary>The notification has its own "Mark as read" button, which Nyx can press on the phone.</summary>
     public bool CanRead { get; set; }
-    public string TimeText => Time.ToString("HH:mm");
+    public string TimeText => Time.Date == DateTime.Today ? Time.ToString("HH:mm") : Time.ToString("d MMM, HH:mm");
     public string Code => AppTag.Code(App);
 }
 

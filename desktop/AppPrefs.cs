@@ -12,11 +12,15 @@ public static class AppPrefs
 
     static readonly object Gate = new();
 
+    // read once, then kept: some settings are looked at many times a second
+    static JsonObject? _kept;
+
     static JsonObject Load()
     {
-        lock (Gate)
-            try { return JsonNode.Parse(File.ReadAllText(FilePath)) as JsonObject ?? new JsonObject(); }
-            catch { return new JsonObject(); }
+        if (_kept != null) return _kept;
+        try { return _kept = File.Exists(FilePath) ? JsonNode.Parse(File.ReadAllText(FilePath)) as JsonObject ?? new JsonObject() : new JsonObject(); }
+        catch (System.Text.Json.JsonException) { return new JsonObject(); } // damaged: the next change puts it aside
+        catch { return new JsonObject(); }                                  // busy right now: look again next time
     }
 
     /// <summary>Changes one setting and keeps the rest. A file that can't be read right now isn't replaced.</summary>
@@ -32,20 +36,22 @@ public static class AppPrefs
                     try { o = JsonNode.Parse(text) as JsonObject ?? o; }
                     catch (System.Text.Json.JsonException) { File.Copy(FilePath, FilePath + ".bad", overwrite: true); }
                 }
+                if (o[key] is { } had && had.ToJsonString() == value.ToJsonString()) return; // nothing new to write
                 o[key] = value;
                 Sys.WriteWhole(FilePath, o.ToJsonString());
+                _kept = o;
             }
             catch (Exception ex) { Diag.Log("settings: couldn't save (" + ex.GetType().Name + ")"); }
     }
 
     public static bool Get(string key, bool fallback)
     {
-        try { return Load()[key]?.GetValue<bool>() ?? fallback; } catch { return fallback; }
+        lock (Gate) try { return Load()[key]?.GetValue<bool>() ?? fallback; } catch { return fallback; }
     }
 
     public static string GetText(string key, string fallback)
     {
-        try { return Load()[key]?.GetValue<string>() ?? fallback; } catch { return fallback; }
+        lock (Gate) try { return Load()[key]?.GetValue<string>() ?? fallback; } catch { return fallback; }
     }
 
     public static void SetText(string key, string value) => Change(key, value);

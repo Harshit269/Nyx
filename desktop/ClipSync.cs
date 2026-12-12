@@ -110,8 +110,9 @@ public sealed class ClipSync : IDisposable
         _settle.Stop();
         if (_source != null)
         {
-            RemoveClipboardFormatListener(_source.Handle);
-            _source.RemoveHook(Hook);
+            // the window may be gone already (an island closing)
+            try { if (!_source.IsDisposed) { RemoveClipboardFormatListener(_source.Handle); _source.RemoveHook(Hook); } }
+            catch (InvalidOperationException) { } // (ObjectDisposedException is one too)
             _source = null;
         }
     }

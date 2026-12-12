@@ -569,6 +569,7 @@ class MainActivity : Activity() {
         // the bridge should be on but isn't (killed, or an update stopped it): bring it back
         if (bridgeRunning()) BridgeRestart.remember(this, true)
         else if (BridgeRestart.wanted(this)) toggleBridge()
+        if (LinkService.instance == null) AudioCapture.restoreIfLeftMuted(this) // ended halfway through sharing sound
         handler.post(tick)
         LinkService.onLaptopEvent = { onLaptopEvent(it) }
         Updates.onChange = { renderUpdate() }
@@ -2305,7 +2306,7 @@ class MainActivity : Activity() {
             .setPositiveButton("Open settings") { _, _ ->
                 val i = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, android.net.Uri.parse("package:$packageName"))
                 try { startActivity(i) } catch (e: Exception) {
-                    startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    try { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } catch (x: Exception) { toast("Open Settings, Apps, Special access, All files access.") }
                 }
             }
             .setNegativeButton("Not now", null)
@@ -2396,14 +2397,19 @@ class MainActivity : Activity() {
             data.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
             if (uris.isEmpty()) data.data?.let { uris.add(it) }
             if (uris.size > 50) toast("The first 50 are sent. Send the rest after.")
-            val files = uris.take(50).mapNotNull { FileShare.open(this, it) }
-            if (files.isEmpty()) { toast("Couldn't open that file."); return }
-            for (f in files) Requests.add("file:" + f.name, "Send " + f.name)
-            renderRequests()
-            LinkService.instance?.sendFiles(files) { problem ->
-                if (problem != null) {
-                    for (f in files) Requests.finish("file:" + f.name, ok = false, msg = problem)
+            // opening one from a cloud drive can take a while: not on the screen's own thread
+            kotlin.concurrent.thread(name = "pick") {
+                val files = uris.take(50).mapNotNull { FileShare.open(this, it) }
+                runOnUiThread {
+                    if (files.isEmpty()) { toast("Couldn't open that file."); return@runOnUiThread }
+                    for (f in files) Requests.add("file:" + f.name, "Send " + f.name)
                     renderRequests()
+                    LinkService.instance?.sendFiles(files) { problem ->
+                        if (problem != null) {
+                            for (f in files) Requests.finish("file:" + f.name, ok = false, msg = problem)
+                            renderRequests()
+                        }
+                    }
                 }
             }
             return
@@ -2551,12 +2557,7 @@ class MainActivity : Activity() {
             showBridge(false)
             return
         }
-        if (Build.VERSION.SDK_INT >= 31 &&
-            checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
-        ) {
-            toast("Allow the Nearby devices permission first.")
-            return
-        }
+        // (without the Nearby devices permission it links over Wi-Fi and the cable; Set up asks for it)
         try {
             startForegroundService(Intent(this, LinkService::class.java))
         } catch (e: Exception) {

@@ -75,6 +75,8 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += (_, a) => { Log("unhandled", a.ExceptionObject as Exception); if (a.IsTerminating) TrayIcon.RemoveBeforeCrash(); };
         TaskScheduler.UnobservedTaskException += (_, a) => { Log("unobserved task", a.Exception); a.SetObserved(); };
         DispatcherUnhandledException += OnUiException;
+        // travelling, or summer time: every clock in Nyx follows Windows at once, not after a restart
+        Microsoft.Win32.SystemEvents.TimeChanged += (_, _) => TimeZoneInfo.ClearCachedData();
 
         ThemeManager.Initialize(); // palette must exist before the first window loads
         base.OnStartup(e);

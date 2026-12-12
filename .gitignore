@@ -37,7 +37,3 @@ TestResults/
 Thumbs.db
 desktop.ini
 .DS_Store
-
-
-# --- local editor/agent settings
-.claude/

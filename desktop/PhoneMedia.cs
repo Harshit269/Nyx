@@ -112,10 +112,14 @@ public sealed class PhoneMedia : IDisposable
         if (string.IsNullOrEmpty(b64) || b64.Length > 400_000) return null;
         try
         {
+            var bytes = Convert.FromBase64String(b64);
+            // a tiny file can claim to be a huge picture: look at its size before unpacking it
+            var head = System.Windows.Media.Imaging.BitmapDecoder.Create(new MemoryStream(bytes), System.Windows.Media.Imaging.BitmapCreateOptions.DelayCreation, System.Windows.Media.Imaging.BitmapCacheOption.None).Frames[0];
+            if ((long)head.PixelWidth * head.PixelHeight > 12_000_000) return null;
             var img = new System.Windows.Media.Imaging.BitmapImage();
             img.BeginInit();
             img.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-            img.StreamSource = new MemoryStream(Convert.FromBase64String(b64));
+            img.StreamSource = new MemoryStream(bytes);
             img.EndInit();
             img.Freeze();
             return img;

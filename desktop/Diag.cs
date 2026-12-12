@@ -27,7 +27,7 @@ public static class Diag
                     var keep = File.ReadAllLines(LogPath);
                     File.WriteAllLines(LogPath, keep.Skip(keep.Length / 2));
                 }
-                File.AppendAllText(LogPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + line.Replace('\n', ' ') + Environment.NewLine);
+                File.AppendAllText(LogPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + line.Replace('\n', ' ').Replace('\r', ' ') + Environment.NewLine);
             }
         }
         catch { }

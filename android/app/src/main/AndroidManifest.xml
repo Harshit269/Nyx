@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- Android lets the bridge run for a connected device with either this (nothing to allow, and Nyx changes
+         nothing with it) or the Nearby devices permission: so it runs over Wi-Fi without Bluetooth allowed -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
@@ -236,6 +239,7 @@
             android:foregroundServiceType="mediaProjection" />
         <activity
             android:name=".AudioStartActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|fontScale|density|keyboardHidden"
             android:exported="false"
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
@@ -247,6 +251,7 @@
             android:foregroundServiceType="mediaProjection" />
         <activity
             android:name=".MirrorStartActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|fontScale|density|keyboardHidden"
             android:exported="false"
             android:excludeFromRecents="true"
             android:noHistory="false"

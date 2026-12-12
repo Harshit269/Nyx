@@ -107,6 +107,7 @@ object FileShare {
             send(JSONObject().put("t", "file_cancel").put("id", id))
             return "Couldn't read that file."
         } finally {
+            try { f.input.close() } catch (e: Exception) {} // also when it was never read
             try { nm.cancel(notifId) } catch (e: Exception) {}
         }
     }

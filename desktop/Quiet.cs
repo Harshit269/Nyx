@@ -9,29 +9,38 @@ namespace PhoneBridge;
 public static class Quiet
 {
     /// <summary>True while a game or full-screen app is in front.</summary>
-    public static bool FullScreenAppInFront()
+    /// <param name="mainOnly">Only on the main screen (where the island is).</param>
+    public static bool FullScreenAppInFront(bool mainOnly = false)
     {
         try
         {
-            // what Windows itself uses to hold its notifications back
-            if (SHQueryUserNotificationState(out int state) == 0 && state is 2 or 3 or 4)
-                return true; // QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE
-
-            // borderless "full-screen windowed" games aren't always counted: a window in front
-            // that covers its whole monitor is treated the same (but not the desktop itself)
+            // The desktop, Start, search and Alt+Tab fill the screen too, and Windows calls that "busy"
+            // (and goes on saying so for a while after): none of them is a full-screen app.
             var h = GetForegroundWindow();
             if (h == IntPtr.Zero || h == GetShellWindow() || h == GetDesktopWindow()) return false;
             var cls = new System.Text.StringBuilder(64);
             GetClassName(h, cls, cls.Capacity);
-            if (cls.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd") return false;
-            if (!GetWindowRect(h, out var r)) return false;
+            if (PartOfWindows(cls.ToString())) return false;
+
+            // a game that has the screen to itself, or presentation mode: Windows knows. Its plain "busy"
+            // (2) isn't trusted, for the reason above; the window in front is measured instead
             var mon = MonitorFromWindow(h, 2 /* MONITOR_DEFAULTTONEAREST */);
             var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
             if (!GetMonitorInfo(mon, ref mi)) return false;
+            if (mainOnly && (mi.dwFlags & 1) == 0) return false;
+            if (SHQueryUserNotificationState(out int state) == 0 && state is 3 or 4) return true;
+            // a maximised window covers the whole screen when the taskbar hides itself: it still has its title bar
+            if (IsZoomed(h) && (GetWindowLong(h, -16 /* style */) & 0x00C00000 /* caption */) == 0x00C00000) return false;
+            if (!GetWindowRect(h, out var r)) return false;
             return Covers(r, mi.rcMonitor);
         }
         catch { return false; }
     }
+
+    /// <summary>Windows' own screens, by window class: the desktop, the taskbar, Start and search, Alt+Tab.</summary>
+    public static bool PartOfWindows(string windowClass) => windowClass is
+        "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Windows.UI.Core.CoreWindow" or
+        "XamlExplorerHostIslandWindow" or "MultitaskingViewFrame" or "ForegroundStaging";
 
     /// <summary>A window rectangle that covers the whole monitor (or more).</summary>
     public static bool Covers(RECT window, RECT monitor) =>
@@ -83,6 +92,8 @@ public static class Quiet
     [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
     [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int max);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);

@@ -83,7 +83,7 @@ public static class SendQueue
                     var files = new List<string>();
                     string? line;
                     int lines = 0;
-                    while ((line = reader.ReadLine()) != null && ++lines <= 40)
+                    while ((line = reader.ReadLine()) != null && ++lines <= 210) // 200 files, a link and a text
                         if (line.Length is > 0 and < 300_000) AddLine(line, files);
                     Add(files);
                     Arrived?.Invoke();

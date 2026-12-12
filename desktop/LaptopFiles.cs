@@ -88,12 +88,14 @@ public static class LaptopFiles
                 .OrderByDescending(i => i is DirectoryInfo).ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).Take(MaxItems + 1).ToList();
             if (all.Count > MaxItems) o["more"] = true;
             foreach (var i in all.Take(MaxItems))
-            {
-                var e = new JsonObject { ["name"] = i.Name, ["time"] = new DateTimeOffset(i.LastWriteTimeUtc).ToUnixTimeMilliseconds() };
-                if (i is FileInfo f) { e["size"] = f.Length; if ((f.Attributes & CloudOnly) != 0) e["cloud"] = true; }
-                else e["dir"] = true;
-                items.Add(e);
-            }
+                try
+                {
+                    var e = new JsonObject { ["name"] = i.Name, ["time"] = new DateTimeOffset(i.LastWriteTimeUtc).ToUnixTimeMilliseconds() };
+                    if (i is FileInfo f) { e["size"] = f.Length; if ((f.Attributes & CloudOnly) != 0) e["cloud"] = true; }
+                    else e["dir"] = true;
+                    items.Add(e);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException) { } // gone, or not ours to see: the rest still show
         }
         catch (UnauthorizedAccessException) { o["msg"] = "Windows doesn't let Nyx open that folder."; }
         catch (IOException) { o["msg"] = "That folder couldn't be opened."; }

@@ -20,7 +20,7 @@ object ShotPop {
         val id = o.optString("id")
         if (!id.matches(Regex("[0-9a-f]{16}"))) return
         if (ShotsActivity.showing()) return // it appears there by itself
-        val b = ShotsActivity.decode(o.optString("thumb"), 300_000) ?: return
+        val b = ShotsActivity.decode(o.optString("thumb"), 300_000, 1024) ?: return
         try {
             val nm = c.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Laptop screenshots", NotificationManager.IMPORTANCE_HIGH))

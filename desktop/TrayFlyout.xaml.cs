@@ -128,8 +128,7 @@ public partial class TrayFlyout : Window
 
     void Find_Click(object sender, RoutedEventArgs e)
     {
-        _main.RingFromTray();
-        FindLabel.Text = "Ringing…";
+        if (_main.RingFromTray()) FindLabel.Text = "Ringing…";
     }
 
     void Person_Click(object sender, RoutedEventArgs e)

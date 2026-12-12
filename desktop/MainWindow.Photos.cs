@@ -311,7 +311,8 @@ public partial class MainWindow
                     img.CacheOption = BitmapCacheOption.OnLoad;
                     img.UriSource = new Uri(path);
                     img.EndInit();
-                    Clipboard.SetImage(img);
+                    try { Clipboard.SetImage(img); }
+                    catch { ToastWindow.Show("Couldn't copy the picture", "Another app is using the clipboard. Try again."); break; }
                     ToastWindow.Show("Picture copied", "Paste it anywhere on the laptop.");
                     break;
                 case "share": ShareFile(path); break;

@@ -400,6 +400,7 @@ class MirrorService : Service() {
 class MirrorStartActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) return // Android's question is already up: its answer comes here
         MirrorService.cancelOffer(this)
         if (MirrorService.pendingKey != null) { ask(); return }
         // started from the phone: get a key from the laptop first (a moment), then ask

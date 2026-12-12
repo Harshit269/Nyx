@@ -68,7 +68,7 @@ class ShotsActivity : Activity() {
             o.optJSONArray("items")?.let { a ->
                 for (i in 0 until min(a.length(), 60)) {
                     val s = a.optJSONObject(i) ?: continue
-                    val b = decode(s.optString("thumb"), 300_000) ?: continue
+                    val b = decode(s.optString("thumb"), 300_000, 800) ?: continue
                     items.add(Shot(s.optString("id").take(40), s.optString("name").take(200), s.optLong("time"), b))
                 }
             }
@@ -80,15 +80,18 @@ class ShotsActivity : Activity() {
 
         fun showing() = current != null
 
-        internal fun decode(b64: String, limit: Int): Bitmap? {
+        /** A picture from the laptop, no bigger than [most] on a side in memory (a small file can hold a huge picture). */
+        internal fun decode(b64: String, limit: Int, most: Int = 4096): Bitmap? {
             if (b64.isEmpty() || b64.length > limit) return null
             return try {
                 val b = Base64.decode(b64, Base64.DEFAULT)
                 val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(b, 0, b.size, o)
                 if (o.outWidth !in 1..4096 || o.outHeight !in 1..4096) return null
-                BitmapFactory.decodeByteArray(b, 0, b.size)
-            } catch (e: Exception) { null }
+                var by = 1
+                while (maxOf(o.outWidth, o.outHeight) / by > most) by *= 2
+                BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = by })
+            } catch (e: Throwable) { null } // (out of memory too)
         }
     }
 

@@ -516,7 +516,7 @@ class TouchpadActivity : Activity() {
 
     private fun renderClock() {
         val s = (SystemClock.elapsedRealtime() - slidesFrom) / 1000
-        clock.text = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date()) + "  ·  " + "%d:%02d".format(s / 60, s % 60) + " since start  ·  volume keys flip slides"
+        clock.text = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date()) + "  ·  " + "%d:%02d".format(java.util.Locale.ROOT, s / 60, s % 60) + " since start  ·  volume keys flip slides"
     }
 
     override fun onKeyDown(code: Int, e: KeyEvent): Boolean {

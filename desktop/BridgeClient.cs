@@ -233,15 +233,12 @@ public sealed class BridgeClient
     void Dispatch(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
-        try
-        {
-            if (JsonNode.Parse(text) is JsonObject obj)
-                MessageReceived?.Invoke(obj);
-        }
-        catch
-        {
-            // ignore malformed lines
-        }
+        JsonObject? obj;
+        try { obj = JsonNode.Parse(text) as JsonObject; }
+        catch { return; } // a malformed line
+        if (obj == null) return;
+        try { MessageReceived?.Invoke(obj); }
+        catch (Exception ex) { Diag.Log("link: a message couldn't be handled: " + ex.GetType().Name); }
     }
 
     public async Task SendAsync(JsonObject message)

@@ -45,7 +45,8 @@ object PhotoShare {
 
     fun isFetch(id: String) = fetching.remove(id) != null
 
-    fun start(ctx: Context) {
+    fun start(from: Context) {
+        val ctx = from.applicationContext // kept for long: never a screen
         if (observer != null || !allowed(ctx)) return
         val o = object : ContentObserver(bg) {
             override fun onChange(selfChange: Boolean) = announceNew(ctx)
@@ -221,9 +222,11 @@ object PhotoShare {
         val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, n)
         val f = FileShare.open(ctx, uri) ?: return@post
         val laptop = Pairing.current(ctx)?.second?.optString("name")?.ifEmpty { null } ?: "your laptop"
-        FileShare.send(ctx, f, laptop, quiet = true) { msg ->
-            if (msg.optString("t") == "file_start") { msg.put("req", req.take(40)); fetching[msg.optString("id")] = true }
+        var sent = ""
+        val problem = FileShare.send(ctx, f, laptop, quiet = true) { msg ->
+            if (msg.optString("t") == "file_start") { msg.put("req", req.take(40)); sent = msg.optString("id"); fetching[sent] = true }
             svc.sendNow(msg)
         }
+        if (problem != null) fetching.remove(sent)
     }
 }

@@ -4,7 +4,7 @@ Your Android phone and your Windows laptop, linked. Nyx is named after Pluto's s
 moon: the laptop is the planet, the phone is its moon.
 
 No account, no cloud. The phone and the laptop talk to each other directly, over your
-own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.10.0**.
+own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.11.0**.
 
 | On the laptop | On the phone |
 |---|---|
@@ -23,7 +23,8 @@ own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.10.0**.
 | **Now playing**: the phone's music, play/pause and skip, with **lyrics** lit up as they're sung; also in Windows' media controls and media keys | **Playing on your laptop**: the laptop's music with a seek bar and **lyrics** lit up as they're sung, also in Android's media controls |
 | **Photos from your phone**: every album, click a picture to open, copy, share or delete it (optional) | **Laptop screenshots**: see, save, share or delete them |
 | **Ctrl + Alt + S**: select part of the screen, and your phone asks whether to share it | **Controller**: play the laptop's games, in an Xbox or PlayStation layout |
-| **Your own home page**: move, resize, add and remove its widgets | |
+| **Your own home page**: move, resize, add and remove its widgets | Lyrics in six looks, in your own colours |
+| **Dynamic island**: music, timer, clipboard, notes, calendar, apps and folders, from a bar at the top of the screen | |
 | Pick **Wi-Fi or the USB cable** from the link pill (green dot when linked) | **Home you arrange yourself**: laptop status, volume, brightness, shortcuts and how busy it is |
 | Starts with Windows, lives in the tray (double-click to open) | **Find laptop** (it rings, even when muted) and **Laptop files** (look in folders you choose there, save copies) |
 | iPhone notifications too (beta, no iPhone app needed) | Home screen widget, Quick Settings buttons, and linking over the phone's own hotspot |
@@ -107,7 +108,7 @@ your paired phone:
 See [SECURITY.md](SECURITY.md) to report a problem.
 
 **What goes online.** Nyx has no server of its own. It asks GitHub for new versions (about once a day), LRCLIB for a
-song's lyrics (only while you have them open) and YouTube for a video's picture (only while one plays on the phone and its app
+song's lyrics (while you have them open, or for each song if you switch on *Lyrics at the top* in the island) and YouTube for a video's picture (only while one plays on the phone and its app
 gives none). Each can be switched off or left closed, and is sent only what it's asked for: see Updates and Now playing below.
 
 ## Wi-Fi or the USB cable
@@ -202,12 +203,31 @@ the whole window (the arrows button switches, and Nyx remembers which); click a 
 under the cover) to go there. They come from the free, open [LRCLIB](https://lrclib.net): while the lyrics are open, the laptop
 asks it with the song's title, artist, album and length, and nothing else. Not every song has them.
 
+Six looks, on the laptop and the phone: List, Stage, Glow, Orbit, Dots and Clock, with the cover's colour, red, white or
+your own. On the laptop 1 to 6 switch between them, Space plays and pauses, F11 goes full screen.
+
 It works the other way too: whatever plays on the laptop (Spotify, a YouTube tab in any browser,
 anything that shows in Windows' media pop-up) shows on the phone, in a **Playing on your laptop**
 card in Nyx and in Android's own media controls (notification shade and lock screen), with
 play/pause and skip. Nothing plays on the phone; it's only the remote. Switch it off in the
 laptop's Settings > Control this laptop's music from your phone. Nyx on the phone has its own
 switches for both directions: Settings > Music controls.
+
+## Dynamic island
+
+A thin bar at the top of the laptop's main screen, there while Nyx runs (in the tray too). Press it and it opens into
+tiles: now playing, a timer, the last things you copied, processor and memory, notes, a calendar, a clock, your phone,
+one-tap actions (snip, mute, lock, focus, find phone, send a file, mirror), and any app, alone or in folders.
+
+- **The pencil** edits it: drag to move, × takes a tile out, the corner arrow changes a widget's size, and an app dropped
+  on a folder goes in. Settings > Island has the same tiles, and the rest: size (70 to 150%), its colour, accent and sound
+  lines, and whether it's a bar, a pill with the time and your music, or hidden until you point at the top of the screen.
+- **Hold it for 3 seconds** and it comes along with the pointer: drop it anywhere along the top of the screen. It settles
+  in the middle when you let go near there.
+- **Lyrics at the top** (off until you switch it on) shows the line being sung there. It asks LRCLIB for each song you
+  play, as the lyrics player does when you open it.
+- It gets out of the way of games and full-screen video, and never takes the keyboard unless you click into a box.
+- The clipboard list is kept in memory only, and skips what password managers copy.
 
 ## Photos from your phone
 

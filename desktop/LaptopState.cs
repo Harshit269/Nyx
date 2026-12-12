@@ -76,11 +76,12 @@ public sealed class LaptopState
     DateTime _usedAt;
 
     /// <param name="stats">Processor, memory and the busiest apps too (they cost a little to find).</param>
-    public JsonObject Read(bool stats, bool control)
+    /// <param name="levels">The volume and brightness too (brightness asks WMI, which is slow).</param>
+    public JsonObject Read(bool stats, bool control, bool levels = true)
     {
         var o = new JsonObject { ["t"] = "pc_state", ["control"] = control };
-        if (Volume() is { } v) { o["vol"] = v.Volume; o["muted"] = v.Muted; }
-        if (Brightness() is { } b) o["bright"] = b;
+        if (levels && Volume() is { } v) { o["vol"] = v.Volume; o["muted"] = v.Muted; }
+        if (levels && Brightness() is { } b) o["bright"] = b;
         var p = System.Windows.Forms.SystemInformation.PowerStatus;
         if ((p.BatteryChargeStatus & System.Windows.Forms.BatteryChargeStatus.NoSystemBattery) == 0 && p.BatteryLifePercent is >= 0 and <= 1)
         {

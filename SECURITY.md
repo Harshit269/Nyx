@@ -34,7 +34,7 @@ a week.
 - **The USB link** listens on the phone's internal address (127.0.0.1) only, reached through
   adb's port forwarding over the cable; it uses the same pairing proof and encryption as Wi-Fi.
 
-- **Online questions** (GitHub for updates, LRCLIB for lyrics you open, YouTube for the picture of a video playing on the
+- **Online questions** (GitHub for updates, LRCLIB for lyrics you open or switch on in the island, YouTube for the picture of a video playing on the
   phone) go over HTTPS with no account, cookies or identifiers. Answers are size-limited and only read as text or a picture.
 - **The controller** is a virtual one, plugged in only while your paired phone has its screen open.
 
@@ -42,7 +42,7 @@ a week.
 
 - Someone who can already run programs as you on the laptop, or who has your unlocked
   phone, can use Nyx as you.
-- **"USB quality over Wi-Fi"** (on the Mirror page, on by default) turns on the phone's adb
+- **"USB quality over Wi-Fi"** (on the Mirror page, off until you switch it on) turns on the phone's adb
   over Wi-Fi (port 5555) whenever the phone is plugged in, until it restarts. A computer that
   isn't already authorised still needs you to tap Allow on the phone, but don't leave it on
   when you use public Wi-Fi: turn the switch off there.

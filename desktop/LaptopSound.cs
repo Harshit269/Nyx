@@ -296,11 +296,21 @@ public sealed class LaptopSound : IDisposable
                 nBlockAlign = 4, nAvgBytesPerSec = Rate * 4
             };
             const uint loopback = 0x00020000, convert = 0x80000000, goodConvert = 0x08000000;
-            Marshal.ThrowExceptionForHR(client.Initialize(0 /* shared */, loopback | convert | goodConvert, 2_000_000 /* 200 ms */, 0, ref fmt, IntPtr.Zero));
-            var iid = typeof(IAudioCaptureClient).GUID;
-            Marshal.ThrowExceptionForHR(client.GetService(ref iid, out var o));
-            _cap = (IAudioCaptureClient)o;
-            Marshal.ThrowExceptionForHR(client.Start());
+            try
+            {
+                Marshal.ThrowExceptionForHR(client.Initialize(0 /* shared */, loopback | convert | goodConvert, 2_000_000 /* 200 ms */, 0, ref fmt, IntPtr.Zero));
+                var iid = typeof(IAudioCaptureClient).GUID;
+                Marshal.ThrowExceptionForHR(client.GetService(ref iid, out var o));
+                _cap = (IAudioCaptureClient)o;
+                Marshal.ThrowExceptionForHR(client.Start());
+            }
+            catch
+            {
+                // not handed back to anyone: let go of it here
+                if (_cap != null) Marshal.ReleaseComObject(_cap);
+                Marshal.ReleaseComObject(client);
+                throw;
+            }
         }
 
         /// <summary>Everything captured since the last call.</summary>

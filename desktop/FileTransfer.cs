@@ -28,7 +28,8 @@ public static class FileTransfer
         int cut = Math.Max(n.LastIndexOf('/'), n.LastIndexOf('\\'));
         if (cut >= 0) n = n[(cut + 1)..];
         var bad = Path.GetInvalidFileNameChars();
-        n = new string(n.Where(c => c >= ' ' && !bad.Contains(c)).ToArray()).Trim().TrimEnd('.', ' ');
+        // (hidden marks go too: one can turn "gpj.exe" round to read "exe.jpg")
+        n = new string(n.Where(c => c >= ' ' && !bad.Contains(c) && char.GetUnicodeCategory(c) is not (System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.Control)).ToArray()).Trim().TrimEnd('.', ' ');
         if (n.Length == 0 || n == "." || n == "..") n = "file";
         string stem = n.Split('.')[0].TrimEnd(); // Windows reserves "con.tar.gz" as much as "con"
         if (Reserved.Contains(stem)) n = "_" + n;
@@ -70,13 +71,34 @@ public static class FileTransfer
     {
         public string Name = "", Final = "", Temp = "";
         public string? Req; // a photo the laptop asked for (Photos page)
-        public long Size, Got;
+        public long Size, Got, Looked;
         public int Next;
         public FileStream? Out;
         public IncrementalHash Sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
     }
 
     static readonly Dictionary<string, Incoming> _incoming = new();
+
+    /// <summary>True while a file is arriving.</summary>
+    public static bool Receiving => _incoming.Count > 0;
+
+    /// <summary>Half-received files left by a crash or a power cut: gone after a day.</summary>
+    public static void CleanLeftovers(string? folder = null)
+    {
+        try
+        {
+            string dir = folder ?? FolderForTests ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Nyx");
+            if (!Directory.Exists(dir)) return;
+            foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*.part"))
+                if (DateTime.UtcNow - f.LastWriteTimeUtc > TimeSpan.FromDays(1) && _incoming.Values.All(i => i.Temp != f.FullName)) TryDelete(f.FullName);
+        }
+        catch { }
+    }
+
+    /// <summary>Kept free on the laptop's disk, whatever the phone sends.</summary>
+    const long Spare = 200_000_000;
+
+    static long Free(string dir) => new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace;
 
     /// <summary>A file the phone has finished sending (or failed to).</summary>
     public record Received(string Name, string? Path, bool Ok, string Message, string? Req = null);
@@ -99,7 +121,8 @@ public static class FileTransfer
                 try
                 {
                     var dir = Folder;
-                    if (size > 0 && new DriveInfo(Path.GetPathRoot(dir)!).AvailableFreeSpace < size + 50_000_000)
+                    // what the other files on their way still need counts too
+                    if (Free(dir) < Math.Max(0, size) + _incoming.Values.Sum(i => Math.Max(0, i.Size - i.Got)) + Spare)
                         return (Done(id, false, "The laptop is out of disk space."), null);
                     var req = m["req"]?.ToString();
                     var f = new Incoming { Name = name, Size = size, Final = UniquePath(dir, name), Req = string.IsNullOrEmpty(req) || req.Length > 40 ? null : req };
@@ -121,6 +144,12 @@ public static class FileTransfer
                 if (f.Got > MaxSize || (f.Size >= 0 && f.Got > f.Size))
                     return Fail(id, f, "The file was bigger than announced.", "It was bigger than announced.");
                 f.Sha.AppendData(data);
+                // the phone needn't say how big a file is: look again now and then
+                if (f.Got - f.Looked > 64_000_000)
+                {
+                    f.Looked = f.Got;
+                    try { if (Free(f.Final) < Spare) return Fail(id, f, "The laptop is out of disk space.", "This laptop is out of disk space."); } catch { }
+                }
                 try { f.Out!.Write(data); }
                 catch (Exception ex) { return Fail(id, f, "The laptop couldn't save it. Is its disk full?", ex.Message); }
                 f.Next++;
@@ -164,6 +193,7 @@ public static class FileTransfer
     static readonly HashSet<string> Runs = new(StringComparer.OrdinalIgnoreCase)
     {
         ".exe", ".msi", ".msix", ".appx", ".bat", ".cmd", ".com", ".scr", ".pif", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta",
+        ".py", ".pyw", ".psm1", ".psd1", ".ps1xml", ".wsh", ".wsc", ".sct", ".application", ".appref-ms", ".settingcontent-ms", ".library-ms", ".search-ms", ".inf", ".theme", ".msp", ".msu", ".msixbundle", ".appxbundle", ".appinstaller", ".gadget", ".xll", ".xlam", ".dotm", ".xltm", ".ppam", ".potm", ".ppsm", ".one", ".html", ".htm", ".mht", ".svg", ".rdp",
         ".lnk", ".url", ".reg", ".jar", ".cpl", ".dll", ".iso", ".img", ".vhd", ".vhdx", ".docm", ".xlsm", ".pptm", ".chm", ".msc"
     };
 
