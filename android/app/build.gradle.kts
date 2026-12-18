@@ -14,14 +14,14 @@ val signing = Properties().apply {
 
 android {
     namespace = "com.amak.phonebridge"
-    compileSdk = 34
+    compileSdk = 36 // for live updates; still runs on Android 8 and up
 
     defaultConfig {
         applicationId = "com.amak.phonebridge"
         minSdk = 26
         targetSdk = 34
-        versionCode = 24
-        versionName = "1.11.0"
+        versionCode = 25
+        versionName = "1.12.0"
     }
 
     signingConfigs {

@@ -82,6 +82,8 @@ object FindPhone {
 
     /** Nyx was ended while ringing: the alarm volume goes back to what it was. */
     fun restoreIfLeft(c: Context) {
+        // its card is ongoing: if Nyx was ended mid-ring it would stay, saying it rings
+        if (tone == null) try { c.getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) } catch (e: Exception) {}
         val v = prefs(c).getInt("volume", -1)
         if (v < 0 || tone != null) return
         oldVolume = v
@@ -93,14 +95,15 @@ object FindPhone {
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Find phone", NotificationManager.IMPORTANCE_HIGH))
         val stop = PendingIntent.getBroadcast(c, 41, Intent(c, StopReceiver::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val n = Notification.Builder(c, CHANNEL)
+        val b = Notification.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_nyx)
             .setContentTitle("Your laptop is ringing this phone")
             .setContentText("Tap to stop.")
             .setContentIntent(stop)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
-            .setAutoCancel(true)
-            .build()
+            .setOngoing(true) // until it stops: then it's taken away
+            .setCategory(Notification.CATEGORY_ALARM)
+        val n = Live.dress(c, b, Live.RING, "Ringing").build()
         try { nm.notify(NOTIF_ID, n) } catch (e: Exception) {}
     }
 

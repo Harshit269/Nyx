@@ -5,7 +5,10 @@ using System.Windows.Media;
 
 namespace PhoneBridge;
 
-public record DeviceEntry(string Id, string Name);
+public record DeviceEntry(string Id, string Name)
+{
+    public override string ToString() => Name;
+}
 
 /// <summary>
 /// Gives each app or sender a stable short code and one of eight tag colours, so a
@@ -54,6 +57,7 @@ public static class AppTag
 /// <param name="Detail">For recent people: "Missed call · 2 h ago". Empty for plain contacts.</param>
 public record ContactItem(string Name, string Number, string Detail = "")
 {
+    public override string ToString() => $"{Name}, {Number}";
     public string Initial => Theme.Initial(Name);
     /// <summary>The second line: what happened last for recent people, the number otherwise.</summary>
     public string Sub => Detail.Length > 0 ? Detail : Number;
@@ -85,6 +89,9 @@ public class NavItem : Observable
     }
 
     public string CountText => _count > 99 ? "99+" : _count.ToString();
+
+    // ToString is the name a screen reader says for a row, in this and the lists below
+    public override string ToString() => _count > 0 ? $"{Title}, {CountText} new" : Title;
 }
 
 public class NotifItem : Observable
@@ -111,6 +118,7 @@ public class NotifItem : Observable
     public bool CanRead { get; set; }
     public string TimeText => Time.Date == DateTime.Today ? Time.ToString("HH:mm") : Time.ToString("d MMM, HH:mm");
     public string Code => AppTag.Code(App);
+    public override string ToString() => $"{App}: {Title}, {MessageRow.OneLine(Text)}, {TimeText}";
 }
 
 /// <summary>
@@ -133,6 +141,7 @@ public class MessageRow
     public Conversation? Conv { get; init; }
     public NotifItem? Notif { get; init; }
     public string TimeText => Time == default ? "" : Time.Date == DateTime.Today ? Time.ToString("HH:mm") : Time.ToString("d MMM");
+    public override string ToString() => $"{Display}: {Last}";
 
     static readonly HashSet<string> ChatApps = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -189,6 +198,7 @@ public class SmsItem : Observable
     public bool Inbox { get; set; }
     /// <summary>Read on the phone; null when the phone didn't say (older Nyx on the phone).</summary>
     public bool? Read { get; set; }
+    public override string ToString() => $"{(Inbox ? "" : "You: ")}{Body}, {MetaText}";
 
     public string TimeText => Time.Date == DateTime.Today ? Time.ToString("HH:mm") : Time.ToString("d MMM, HH:mm");
 }
@@ -226,6 +236,7 @@ public class Conversation : Observable
     }
 
     public bool HasUnread => _unread > 0;
+    public override string ToString() => $"{_display}: {_last}" + (_unread > 0 ? $", {_unread} unread" : "");
 
     string _last = "";
     public string Last

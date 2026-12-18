@@ -96,13 +96,12 @@ class MicService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Microphone", NotificationManager.IMPORTANCE_HIGH))
         try { nm.cancel(OFFER_ID) } catch (e: Exception) {}
-        val n = Notification.Builder(this, CHANNEL)
+        val n = Live.dress(this, Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_nyx)
             .setContentTitle("Nyx is using your microphone")
             .setContentText("Your laptop hears this phone. Tap Stop to end it.")
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
-            .build()
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build()), Live.SHARE, "Mic").build()
         try {
             if (Build.VERSION.SDK_INT >= 30) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             else startForeground(NOTIF_ID, n)

@@ -321,4 +321,19 @@ public class IslandLayoutTests
         Assert.Equal(768, Island.Snapped(785, 1536));
         Assert.Equal(800, Island.Snapped(800, 1536));
     }
+
+    [Fact]
+    public void A_minute_more_on_a_paused_timer_is_exactly_a_minute_and_keeps_the_set_time()
+    {
+        IslandData.TimerReset();
+        int set = IslandData.TimerSet;
+        IslandData.TimerToggle();          // going
+        IslandData.TimerToggle();          // paused part way
+        int left = IslandData.TimerLeft;
+        IslandData.TimerAdd(60);
+        Assert.Equal(left + 60, IslandData.TimerLeft);
+        Assert.Equal(set, IslandData.TimerSet);
+        IslandData.TimerReset();
+        Assert.Equal(set, IslandData.TimerLeft);
+    }
 }

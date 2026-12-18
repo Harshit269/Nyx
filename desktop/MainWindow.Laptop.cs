@@ -30,7 +30,7 @@ public partial class MainWindow
 
     bool LaptopMessage(string t, JsonObject m)
     {
-        if (t is not ("pc_watch" or "pc_set" or "pc_find" or "get_lyrics" or "get_files" or "get_file")) return false;
+        if (t is not ("pc_watch" or "pc_set" or "pc_find" or "pc_timer_cmd" or "get_lyrics" or "get_files" or "get_file")) return false;
         if (!ShotsTrusted) return true;
         bool control = AllowControlBox.IsChecked == true;
         switch (t)
@@ -56,6 +56,10 @@ public partial class MainWindow
                 if (!control) { _ = _client.TrySendAsync(new JsonObject { ["t"] = "remote_off" }); break; }
                 if (!B(m, "on")) { _ = Task.Run(_pcRing.Stop); break; }
                 _ = RingLaptop();
+                break;
+            case "pc_timer_cmd":
+                if (!control) { _ = _client.TrySendAsync(new JsonObject { ["t"] = "remote_off" }); break; }
+                TimerCommand(S(m, "cmd"));
                 break;
             case "get_lyrics": _ = SendLyrics(); break;
             case "get_files":

@@ -34,6 +34,8 @@ public static class IslandData
 
     /// <summary>Something any tile shows changed; tiles read what they need again.</summary>
     public static event Action? Changed;
+    /// <summary>The timer just reached zero.</summary>
+    public static event Action? TimerDone;
 
     static void Tell() => Changed?.Invoke();
 
@@ -153,22 +155,29 @@ public static class IslandData
         _ = FetchLyrics(m, key, stop.Token);
     }
 
+    /// <summary>20 seconds, then twice as long each time, up to 5 minutes.</summary>
+    internal static TimeSpan LyricsWait(int tries) => TimeSpan.FromSeconds(Math.Min(300, 20 << Math.Min(tries, 4)));
+
     static async Task FetchLyrics(Song m, string key, CancellationToken stop)
     {
-        try
+        for (int tries = 0; ; tries++)
         {
-            var got = await Lyrics.GetAsync(m.Title, m.Artist, m.Album, (int)Math.Round(m.Length / 1000.0), stop);
-            if (stop.IsCancellationRequested || key != _lyricsFor) return;
-            _lyrics = got is { Timed: true, Instrumental: false, Lines.Count: > 0 } ? got : null;
-            Tell();
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            // no connection just now: ask again in a while, if it's still the same song
-            Diag.Log("island: lyrics: " + ex.GetType().Name);
-            try { await Task.Delay(20_000, stop); } catch (OperationCanceledException) { return; }
-            if (key == _lyricsFor) { _lyricsFor = "-"; WantLyrics(); }
+            try
+            {
+                var got = await Lyrics.GetAsync(m.Title, m.Artist, m.Album, (int)Math.Round(m.Length / 1000.0), stop);
+                if (stop.IsCancellationRequested || key != _lyricsFor) return;
+                _lyrics = got is { Timed: true, Instrumental: false, Lines.Count: > 0 } ? got : null;
+                Tell();
+                return;
+            }
+            catch (Exception ex)
+            {
+                if (stop.IsCancellationRequested) return;
+                // no connection just now (or too slow): ask again in a while, if it's still the same song
+                if (tries == 0) Diag.Log("island: lyrics: " + ex.GetType().Name);
+            }
+            try { await Task.Delay(LyricsWait(tries), stop); } catch (OperationCanceledException) { return; }
+            if (key != _lyricsFor) return;
         }
     }
 
@@ -218,12 +227,12 @@ public static class IslandData
 
     public static int TimerSet { get; private set; } = 25 * 60;
     static int _left = 25 * 60;
-    static DateTime _ends;
+    static long _endsMs; // on a steady clock: changing Windows' time doesn't move the timer
     public static bool TimerRunning { get; private set; }
     static DispatcherTimer? _tick;
 
     /// <summary>Seconds to go.</summary>
-    public static int TimerLeft => TimerRunning ? Math.Max(0, (int)Math.Ceiling((_ends - DateTime.UtcNow).TotalSeconds)) : _left;
+    public static int TimerLeft => TimerRunning ? Math.Max(0, (int)Math.Ceiling((_endsMs - Environment.TickCount64) / 1000.0)) : _left;
 
     /// <summary>True while it's set going or paused part way (the pill shows it).</summary>
     public static bool TimerActive => TimerRunning || _paused || _left != TimerSet;
@@ -235,7 +244,7 @@ public static class IslandData
         else
         {
             if (_left <= 0) _left = TimerSet;
-            _ends = DateTime.UtcNow.AddSeconds(_left);
+            _endsMs = Environment.TickCount64 + _left * 1000L;
             TimerRunning = true;
             _paused = false;
             _tick ??= Ticker();
@@ -250,7 +259,11 @@ public static class IslandData
         if (TimerRunning)
         {
             int left = Math.Clamp(TimerLeft + seconds, 1, 24 * 3600 - 1);
-            _ends = DateTime.UtcNow.AddSeconds(left);
+            _endsMs = Environment.TickCount64 + left * 1000L;
+        }
+        else if (_paused)
+        {
+            _left = Math.Clamp(_left + seconds, 1, 24 * 3600 - 1); // paused part way: exactly that much more, and the set time stays
         }
         else
         {
@@ -288,6 +301,7 @@ public static class IslandData
                 System.Media.SystemSounds.Asterisk.Play();
                 Peek("timer", "Time's up", red: true);
                 Tell();
+                TimerDone?.Invoke();
                 return;
             }
             if (left != last) { last = left; Tell(); }

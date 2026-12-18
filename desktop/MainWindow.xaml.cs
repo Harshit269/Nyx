@@ -137,6 +137,8 @@ public partial class MainWindow : Window
         InitPhoneExtras();
         InitUpdates();
         MirrorSoundBox.IsChecked = AppPrefs.Get("mirrorSound", true);
+        WatchMirrorStatus();
+        ScrcpyPath.Text = AppPrefs.GetText("scrcpyPath", "scrcpy"); // the one picked with Browse, remembered
         WifiAdbBox.IsChecked = AppPrefs.Get("wifiAdb", false); // it opens the phone's debugging port on the Wi-Fi: yours to choose
         var v = typeof(MainWindow).Assembly.GetName().Version;
         VersionText.Text = v == null ? "Nyx" : v.Build > 0 ? $"Nyx {v.Major}.{v.Minor}.{v.Build}" : $"Nyx {v.Major}.{v.Minor}";
@@ -146,6 +148,7 @@ public partial class MainWindow : Window
         _wifiAdbTimer.Tick += async (_, _) =>
         {
             await ArmWifiAdb();
+            try { await UnlockControlIfPlugged(); } catch (Exception ex) { Diag.Log("control: " + ex.Message); }
             // you chose the cable: relink through it whenever it's plugged in
             if (LinkPrefer == "usb" && _client.Kind != "USB" && !_connecting && !_closing && !_autoPaused) await ConnectUsbAsync(quiet: true);
         };
@@ -316,6 +319,7 @@ public partial class MainWindow : Window
             var list = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(6), "devices");
             var serial = Mirror.UsbSerial(list.Output);
             if (serial == null) return "Plug the phone in with a USB cable, with USB debugging on (and tap Allow on the phone).";
+            _ = UnlockControl(adb, serial, say: false);
             var fwd = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(8), "-s", serial, "forward", "tcp:0", "tcp:47823");
             if (!int.TryParse(fwd.Output.Trim(), out int port) || port is <= 0 or > 65535)
                 return "adb couldn't open the cable link: " + fwd.Output.Trim();
@@ -1632,7 +1636,7 @@ public partial class MainWindow : Window
                 break;
 
             case "control_auto_done":
-                if (B(m, "ok")) PayFixBtn.Visibility = Visibility.Collapsed;
+                if (B(m, "ok")) { PayFixBtn.Visibility = Visibility.Collapsed; _controlReady = true; }
                 break;
 
             case "calls":
@@ -1814,6 +1818,22 @@ public partial class MainWindow : Window
             case "mirror_request": // the phone's Show screen on laptop button
                 if (_mirror?.Running != true && !await TryScrcpyWifi()) await OfferMirror();
                 break;
+            case "mirror_control_on":
+                // switched on mid-mirror (from the phone's prompt): clicks work now
+                if (_mirrorWin != null)
+                {
+                    _mirrorWin.ControlOn();
+                    MirrorStatus.Text = "Mirroring. Click to tap, drag to swipe, wheel to scroll, right-click for Back.";
+                }
+                break;
+
+            case "mirror_no_control":
+                // a click didn't reach the phone: say why, in the mirror window itself
+                _mirrorWin?.Hint(B(m, "canFix")
+                    ? "That click didn't reach the phone: its control switch was off. Nyx switched it on again; click once more."
+                    : "Clicks can't reach the phone yet. " + MirrorWindow.NoControl);
+                break;
+
             case "mirror_ready":
                 if (_mirror != null) _mirror.Codec = m["codec"]?.ToString() == "h264" ? "h264" : "jpeg";
                 if (m["port"] is JsonNode rp && int.TryParse(rp.ToString(), out int rport)) _ = StartMirror(rport, B(m, "control"));
@@ -3183,11 +3203,17 @@ public partial class MainWindow : Window
     void BrowseScrcpy_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "scrcpy.exe|scrcpy.exe|Programs|*.exe" };
-        if (dlg.ShowDialog(this) == true) ScrcpyPath.Text = dlg.FileName;
+        if (Mirror.LooseScrcpy() is { } loose) { dlg.InitialDirectory = System.IO.Path.GetDirectoryName(loose); dlg.FileName = "scrcpy.exe"; }
+        if (dlg.ShowDialog(this) == true) { ScrcpyPath.Text = dlg.FileName; AppPrefs.SetText("scrcpyPath", dlg.FileName); }
         RefreshMirror();
     }
 
-    void ScrcpyPath_LostFocus(object sender, RoutedEventArgs e) => RefreshMirror();
+    void ScrcpyPath_LostFocus(object sender, RoutedEventArgs e)
+    {
+        var typed = ScrcpyPath.Text.Trim().Trim('"');
+        if (typed.Length > 0 && System.IO.Path.IsPathFullyQualified(typed) && System.IO.File.Exists(typed)) AppPrefs.SetText("scrcpyPath", typed);
+        RefreshMirror();
+    }
 
     bool _changingScrcpy;
 
@@ -3220,8 +3246,11 @@ public partial class MainWindow : Window
             ScrcpyPick.Visibility = Visibility.Visible;
             ScrcpyChange.Visibility = Visibility.Collapsed;
             if (!_gettingScrcpy)
-                ScrcpyState.Text = "scrcpy isn't on this laptop yet. It's free and open source: Download gets it from its official " +
-                                   "GitHub page (11 MB), checks it and sets it up. Or Browse to a scrcpy.exe you already have.";
+                ScrcpyState.Text = Mirror.LooseScrcpy() is { } loose
+                    ? "Found a scrcpy you downloaded, in " + System.IO.Path.GetDirectoryName(loose) + ". To use it, press Browse and pick its scrcpy.exe " +
+                      "(Nyx doesn't run programs from Downloads on its own). Or press Download for Nyx's own checked copy."
+                    : "scrcpy isn't on this laptop yet. It's free and open source: Download gets it from its official " +
+                      "GitHub page (11 MB), checks it and sets it up. Or Browse to a scrcpy.exe you already have.";
         }
     }
 
@@ -3239,13 +3268,45 @@ public partial class MainWindow : Window
         var t = SecondScreen.FindTarget();
         GetDisplayBtn.Visibility = t == null ? Visibility.Visible : Visibility.Collapsed;
         SecondScreenState.Text = t == null
-            ? "Windows needs an extra display to extend onto. Install the free, open-source Virtual Display Driver (Get the virtual display), " +
-              "add a display in it, then come back here."
+            ? "Windows needs an extra display to extend onto. Press Get the virtual display: Nyx downloads the free, open-source " +
+              "Virtual Display Driver from its official page and installs it (Windows asks you once)."
             : "Ready: " + t.Name + " (" + t.Bounds.Width + "×" + t.Bounds.Height + ") goes to your phone. Arrange displays sets where it sits next to this screen.";
     }
 
-    void GetVirtualDisplay_Click(object sender, RoutedEventArgs e) =>
-        OpenLink("https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/latest");
+    bool _gettingDisplay;
+
+    /// <summary>Downloads the official Virtual Display Driver, checks it, and installs it (one Windows prompt).</summary>
+    async void GetVirtualDisplay_Click(object sender, RoutedEventArgs e)
+    {
+        if (_gettingDisplay) return;
+        _gettingDisplay = true;
+        GetDisplayBtn.IsEnabled = false;
+        try
+        {
+            var problem = await VirtualDisplay.SetUpAsync(new Progress<string>(s => SecondScreenState.Text = s));
+            if (problem != null) { Diag.Log("vdd: " + problem); SecondScreenState.Text = problem; return; }
+            SecondScreenState.Text = "Installed. Waiting for Windows to show the new display…";
+            SecondScreen.Display? t = null;
+            for (int i = 0; i < 30 && t == null; i++)
+            {
+                t = await Task.Run(SecondScreen.ExtendAndFind); // a new display can start as a copy of this one
+                if (t == null) await Task.Delay(1000);
+            }
+            if (t == null)
+            {
+                SecondScreenState.Text = "The driver is installed, but Windows hasn't shown the display yet. Restart the laptop, then press Extend to phone.";
+                return;
+            }
+            RefreshSecondScreen();
+            SecondScreenState.Text = "Ready. Press Extend to phone (or Use as second screen on the phone).";
+        }
+        catch (Exception ex) { Diag.Log("vdd: " + ex); SecondScreenState.Text = "Something went wrong: " + ex.Message; }
+        finally
+        {
+            _gettingDisplay = false;
+            GetDisplayBtn.IsEnabled = true;
+        }
+    }
 
     void ArrangeDisplays_Click(object sender, RoutedEventArgs e) => OpenLink("ms-settings:display");
 
@@ -3265,7 +3326,7 @@ public partial class MainWindow : Window
     {
         _screenTarget = await Task.Run(SecondScreen.PrepareTarget); // phone-friendly size, if it had an odd one
         string? problem =
-            _screenTarget == null ? "There's no extra display yet. Get the virtual display, add a display in it, and try again."
+            _screenTarget == null ? "There's no extra display yet. On the laptop, open Nyx > Mirror and press Get the virtual display."
             : !_client.IsConnected ? "Connect your phone first."
             : _client.Kind == "Bluetooth" ? "The second screen needs the Wi-Fi link; Bluetooth is too slow for video."
             : !_phoneHasScreen ? "Update Nyx on your phone: this version can't show a second screen yet."
@@ -3401,7 +3462,7 @@ public partial class MainWindow : Window
         if (_cam?.Running == true) { WebcamBtn.Content = "Stop"; return; }
         WebcamBtn.Content = "Use phone camera";
         if (!VirtualCam.Installed)
-            WebcamState.Text = "Meet, Zoom and Teams need a camera they can see: Nyx uses the free OBS Virtual Camera. Install OBS Studio (Get OBS), then come back.";
+            WebcamState.Text = "Meet, Zoom and Teams need a camera they can see: Nyx uses the free OBS Virtual Camera. Press Get OBS: Nyx installs OBS Studio with Windows' winget (Windows asks once).";
         else if (WebcamState.Text.Length == 0 || WebcamState.Text.StartsWith("Meet, Zoom"))
             WebcamState.Text = "Ready. Start it here or on the phone (Use as webcam), then pick \"OBS Virtual Camera\" in the call.";
         GetObsBtn.Visibility = VirtualCam.Installed ? Visibility.Collapsed : Visibility.Visible;
@@ -3413,7 +3474,20 @@ public partial class MainWindow : Window
         AppPrefs.Set("webcamFill", VirtualCam.FillFrame);
     }
 
-    void GetObs_Click(object sender, RoutedEventArgs e) => OpenLink("https://obsproject.com/download");
+    /// <summary>Installs OBS Studio (with winget) for its virtual camera, then the webcam is ready.</summary>
+    async void GetObs_Click(object sender, RoutedEventArgs e)
+    {
+        GetObsBtn.IsEnabled = false;
+        try
+        {
+            var problem = await CallDrivers.SetUpObsAsync(new Progress<string>(s => WebcamState.Text = s));
+            if (problem != null) { Diag.Log("obs: " + problem); WebcamState.Text = problem; return; }
+            WebcamState.Text = "";
+            RefreshWebcam();
+        }
+        catch (Exception ex) { Diag.Log("obs: " + ex); WebcamState.Text = "Something went wrong: " + ex.Message; }
+        finally { GetObsBtn.IsEnabled = true; }
+    }
 
     async void Webcam_Click(object sender, RoutedEventArgs e)
     {
@@ -3528,12 +3602,36 @@ public partial class MainWindow : Window
         GetCableBtn.Visibility = _cable == null ? Visibility.Visible : Visibility.Collapsed;
         if (_cable == null)
             MicState.Text = "Calls need a microphone they can pick: Nyx plays the phone's voice into the free VB-Audio Virtual Cable. " +
-                            "Install it (Get VB-Cable, then run VBCABLE_Setup_x64 as administrator and restart), then come back.";
+                            "Press Get VB-Cable: Nyx downloads it from vb-audio.com and installs it (Windows asks once).";
         else if (MicState.Text.Length == 0 || MicState.Text.StartsWith("Calls need"))
             MicState.Text = "Ready. Start it here or on the phone, then pick \"" + _cable.PickInCall + "\" as the microphone in the call.";
     }
 
-    void GetCable_Click(object sender, RoutedEventArgs e) => OpenLink("https://vb-audio.com/Cable/");
+    /// <summary>Downloads VB-Audio Virtual Cable from its maker, checks its signature, and installs it.</summary>
+    bool _cableTried;
+
+    async void GetCable_Click(object sender, RoutedEventArgs e)
+    {
+        GetCableBtn.IsEnabled = false;
+        try
+        {
+            var problem = await CallDrivers.SetUpCableAsync(new Progress<string>(s => MicState.Text = s), quiet: !_cableTried);
+            _cableTried = true;
+            if (problem != null) { Diag.Log("vbcable: " + problem); MicState.Text = problem; return; }
+            MicState.Text = "Installed. Waiting for Windows to show the new microphone…";
+            for (int i = 0; i < 15 && PhoneMic.FindCable() == null; i++) await Task.Delay(1000);
+            if (PhoneMic.FindCable() == null)
+            {
+                MicState.Text = "VB-Cable's installer finished, but Windows doesn't show its microphone yet. Restart the laptop, then come back. " +
+                                "Still missing? Press Get VB-Cable again: if its own window opens, press Install Driver there.";
+                return;
+            }
+            MicState.Text = "";
+            RefreshMic();
+        }
+        catch (Exception ex) { Diag.Log("vbcable: " + ex); MicState.Text = "Something went wrong: " + ex.Message; }
+        finally { GetCableBtn.IsEnabled = true; }
+    }
 
     async void Mic_Click(object sender, RoutedEventArgs e)
     {
@@ -3626,15 +3724,21 @@ public partial class MainWindow : Window
         if (s == null)
         {
             RefreshMirror();
-            MirrorStatus.Text = "Download scrcpy first (top card).";
+            MirrorStatus.Text = "scrcpy isn't set up yet: press Download scrcpy above, or Browse to your scrcpy.exe (the top card says if Nyx spotted one).";
         }
         return s;
     }
 
-    static async Task Busy(Button b, Func<Task> work)
+    /// <summary>A Mirror page button's work: one press at a time, and a failure is said, never swallowed.</summary>
+    async Task Busy(Button b, Func<Task> work)
     {
         b.IsEnabled = false;
         try { await work(); }
+        catch (Exception ex)
+        {
+            Diag.Log("mirror page: " + ex);
+            MirrorStatus.Text = "Something went wrong: " + ex.Message;
+        }
         finally { b.IsEnabled = true; }
     }
 
@@ -3652,6 +3756,12 @@ public partial class MainWindow : Window
             MirrorStatus.Text = !r.Started ? "Windows could not start scrcpy: " + r.Output
                 : !r.Exited || r.Code == 0 ? "The mirror is open in its own window."
                 : Mirror.Explain(r.Output);
+            if (r.Started && (!r.Exited || r.Code == 0) && Mirror.FindAdb(scrcpy) is { } adbHere)
+            {
+                // Xiaomi phones block scrcpy's clicks too, until one switch is on: the check below says so
+                var list = await Mirror.RunAsync(adbHere, TimeSpan.FromSeconds(6), "devices");
+                if (Mirror.UsbSerial(list.Output) is { } usb) await UnlockControl(adbHere, usb, say: true);
+            }
             // scrcpy records the phone's sound after its volume: a muted phone sends silence
             if (r.Started && (!r.Exited || r.Code == 0) && UsbSoundBox.IsChecked == true) ScrcpyMute.Attach();
             if (r.Started && (!r.Exited || r.Code == 0) && UsbSoundBox.IsChecked == true && Mirror.FindAdb(scrcpy) is { } adb)
@@ -3736,10 +3846,8 @@ public partial class MainWindow : Window
     MirrorWindow? _mirrorWin;
     bool _phoneHasMirror;
 
-    async void MirrorWifi_Click(object sender, RoutedEventArgs e)
-    {
-        if (!await TryScrcpyWifi()) await OfferMirror();
-    }
+    async void MirrorWifi_Click(object sender, RoutedEventArgs e) =>
+        await Busy((Button)sender, async () => { if (!await TryScrcpyWifi()) await OfferMirror(); });
 
     // ----------------------------------------------------------- USB quality over Wi-Fi (scrcpy)
 
@@ -3767,6 +3875,7 @@ public partial class MainWindow : Window
             var list = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(6), "devices");
             string? usb = Mirror.UsbSerial(list.Output);
             if (usb == null) { _armedSerial = null; return; }
+            _ = UnlockControl(adb, usb, say: false);
             if (usb == _armedSerial) return; // already checked since it was plugged in
             var port = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(6), "-s", usb, "shell", "getprop", "service.adb.tcp.port");
             if (port.Output.Trim() == "5555") { _armedSerial = usb; return; }
@@ -3814,6 +3923,7 @@ public partial class MainWindow : Window
         if (r.Output.Contains("audio", StringComparison.OrdinalIgnoreCase) && r.Output.Contains("ERROR", StringComparison.Ordinal))
             Diag.Log("mirror: scrcpy sound problem: " + string.Join(" | ", r.Output.Split('\n').Where(l => l.Contains("ERROR") || l.Contains("WARN")).Take(4)).Trim());
         MirrorStatus.Text = open ? "The mirror is open in its own window (USB quality, over Wi-Fi)." : Mirror.Explain(r.Output);
+        if (open) await UnlockControl(adb, target, say: true);
         if (open && MirrorSoundBox.IsChecked == true) ScrcpyMute.Attach(); // scrcpy has no mute button of its own
         // scrcpy records the phone's sound after its volume: a muted phone sends silence
         if (open && MirrorSoundBox.IsChecked == true)
@@ -3888,44 +3998,47 @@ public partial class MainWindow : Window
     {
         var scrcpy = Mirror.FindScrcpy(ScrcpyPath.Text);
         var adb = scrcpy == null ? null : Mirror.FindAdb(scrcpy);
-        if (adb == null) { MirrorStatus.Text = "This needs adb, which comes with scrcpy: download scrcpy first (top card)."; return; }
-        MirrorStatus.Text = "Allowing it over USB…";
-        var r = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(10), "-d", "shell", "pm", "grant", "com.amak.phonebridge", "android.permission.WRITE_SECURE_SETTINGS");
-        bool ok = r.Started && r.Exited && r.Code == 0 && r.Output.Trim().Length == 0;
-        Diag.Log("payfix: " + (ok ? "granted" : "failed: " + r.Output.Trim()));
-        if (!ok)
+        if (adb == null) { MirrorStatus.Text = "This needs scrcpy's adb: press Download scrcpy above, or Browse to your scrcpy.exe."; return; }
+        await Busy((Button)sender, async () =>
         {
-            MirrorStatus.Text = r.Output.Contains("no devices", StringComparison.OrdinalIgnoreCase) || r.Output.Contains("unauthorized", StringComparison.OrdinalIgnoreCase)
-                ? "Plug the phone in by USB with USB debugging on (and tap Allow on the phone), then press this again."
-                : r.Output.Contains("Unknown permission", StringComparison.OrdinalIgnoreCase) || r.Output.Contains("not a changeable", StringComparison.OrdinalIgnoreCase)
-                ? "Update Nyx on the phone first, then press this again."
-                : Mirror.Explain(r.Output);
-            return;
-        }
-        MirrorStatus.Text = "Done. Laptop control now switches on only while you mirror, so payment apps work the rest of the time.";
-        await _client.TrySendAsync(new JsonObject { ["t"] = "control_auto" }); // turn it off right now
+            MirrorStatus.Text = "Allowing it over USB…";
+            var list = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(6), "devices");
+            if (Mirror.UsbSerial(list.Output) is not { } serial)
+            {
+                MirrorStatus.Text = Mirror.KnownProblem(list.Output) ?? "Plug the phone in by USB with USB debugging on (and tap Allow on the phone), then press this again.";
+                return;
+            }
+            var problem = await Mirror.UnlockControlAsync(adb, serial);
+            Diag.Log("payfix: " + (problem ?? "granted"));
+            if (problem != null) { MirrorStatus.Text = problem; return; }
+            lock (_controlDone) _controlDone.Add(serial);
+            MirrorStatus.Text = "Done. Laptop control now switches on only while you mirror, so payment apps work the rest of the time.";
+            await _client.TrySendAsync(new JsonObject { ["t"] = "control_auto" }); // turn it off right now
+        });
     }
 
     /// <summary>
     /// Android's own switch that lets Nyx share the screen without the "Start?" question
     /// (appops PROJECT_MEDIA), set over USB with adb. Pressing it again puts the question back.
     /// </summary>
-    async void NoAsk_Click(object sender, RoutedEventArgs e)
+    async void NoAsk_Click(object sender, RoutedEventArgs e) => await Busy((Button)sender, NoAsk);
+
+    async Task NoAsk()
     {
         var scrcpy = Mirror.FindScrcpy(ScrcpyPath.Text);
         var adb = scrcpy == null ? null : Mirror.FindAdb(scrcpy);
-        if (adb == null) { MirrorStatus.Text = "This needs adb, which comes with scrcpy: download scrcpy first (top card)."; return; }
+        if (adb == null) { MirrorStatus.Text = "This needs scrcpy's adb: press Download scrcpy above, or Browse to your scrcpy.exe."; return; }
         const string pkg = "com.amak.phonebridge";
         MirrorStatus.Text = "Checking the phone over USB…";
         var now = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(10), "-d", "shell", "appops", "get", pkg, "PROJECT_MEDIA");
         if (!now.Started || !now.Exited || now.Code != 0)
         {
-            MirrorStatus.Text = "Plug the phone in by USB with USB debugging on (and tap Allow on the phone), then press this again.";
+            MirrorStatus.Text = Mirror.KnownProblem(now.Output) ?? "Plug the phone in by USB with USB debugging on (and tap Allow on the phone), then press this again.";
             return;
         }
         bool allowed = now.Output.Contains("allow", StringComparison.OrdinalIgnoreCase);
         var r = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(10), "-d", "shell", "appops", "set", pkg, "PROJECT_MEDIA", allowed ? "default" : "allow");
-        bool ok = r.Started && r.Exited && r.Code == 0;
+        bool ok = r.Started && r.Exited && r.Code == 0 && !r.Output.Contains("Exception") && !r.Output.Contains("rror");
         MirrorStatus.Text = !ok ? Mirror.Explain(r.Output)
             : allowed ? "Done: the phone asks Start? again each time."
             : "Done: Mirror over Wi-Fi now starts without a question on the phone. Press again to undo.";
@@ -4020,7 +4133,7 @@ public partial class MainWindow : Window
         });
         win.Show();
         MirrorStatus.Text = canControl ? "Mirroring. Click to tap, drag to swipe, wheel to scroll, right-click for Back."
-            : "Mirroring (view only). To control the phone from here: on the phone, Nyx > Allow laptop control.";
+            : "Mirroring (view only). To control the phone from here: " + MirrorWindow.NoControl;
         Diag.Log("mirror: started");
         await mirror.RunAsync(ip, port);
     }
@@ -4068,6 +4181,7 @@ public partial class MainWindow : Window
                 : Mirror.KnownProblem(r.Output) is string known ? known
                 : target == null ? "Couldn't find the phone on Wi-Fi. On the phone, turn on Developer options > Wireless debugging (and pair once below), then try again."
                 : Mirror.Explain(r.Output);
+            if (target != null && r.Started && (!r.Exited || r.Code == 0)) await UnlockControl(adb, target, say: true);
         });
     }
 

@@ -39,8 +39,9 @@ public sealed class Lyrics
     {
         string key = title + "\n" + artist + "\n" + seconds;
         if (Cache.TryGetValue(key, out var had)) return had;
+        if (!CanAsk(title, artist)) return null; // a reel or a video: nobody to look under
         Lyrics? best = null;
-        if (seconds > 0)
+        if (seconds is > 0 and <= LongestSong)
         {
             var q = $"get?track_name={E(title)}&artist_name={E(artist)}&duration={seconds}" + (album.Length > 0 ? "&album_name=" + E(album) : "");
             best = Read(await Ask(q, stop) as JsonObject);
@@ -55,12 +56,20 @@ public sealed class Lyrics
         return Cache[key] = best;
     }
 
+    /// <summary>LRCLIB refuses an exact look-up for anything longer (in seconds).</summary>
+    const int LongestSong = 3600;
+
+    internal static bool CanAsk(string title, string artist) => title.Trim().Length > 0 && FirstArtist(artist).Length > 0;
+
+    /// <summary>LRCLIB's "there's none" and "that's not a song": asking again gets the same answer.</summary>
+    internal static bool SaysNone(HttpStatusCode c) => c is HttpStatusCode.NotFound or HttpStatusCode.BadRequest;
+
     static string E(string s) => Uri.EscapeDataString(s.Length > 200 ? s[..200] : s);
 
     static async Task<JsonNode?> Ask(string what, CancellationToken stop)
     {
         using var r = await Http.GetAsync(Api + what, stop);
-        if (r.StatusCode == HttpStatusCode.NotFound) return null;
+        if (SaysNone(r.StatusCode)) return null;
         r.EnsureSuccessStatusCode();
         var text = await r.Content.ReadAsStringAsync(stop);
         return await Task.Run(() => JsonNode.Parse(text), stop); // a search can be megabytes: not on the window's thread

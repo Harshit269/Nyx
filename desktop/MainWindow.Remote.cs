@@ -48,9 +48,21 @@ public partial class MainWindow
         bool there = await Task.Run(ViGEmPort.Installed);
         PadDriverState.Text = there
             ? "Ready. Open Controller on the phone, and games see an Xbox or PS4 controller."
-            : "Games need the free ViGEmBus driver to see the phone as a controller. Windows asks for permission when you install it; everything else in Nyx works without it.";
+            : "Games need the free ViGEmBus driver to see the phone as a controller. Press Get the controller driver: Nyx installs it with Windows' winget (Windows asks once). Everything else in Nyx works without it.";
         PadDriverBtn.Visibility = there ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    void PadDriver_Click(object sender, RoutedEventArgs e) => OpenLink(ViGEmPort.DriverPage);
+    /// <summary>Installs the ViGEmBus driver with winget (Windows asks once), then the controller is ready.</summary>
+    async void PadDriver_Click(object sender, RoutedEventArgs e)
+    {
+        PadDriverBtn.IsEnabled = false;
+        try
+        {
+            var problem = await CallDrivers.SetUpPadDriverAsync(new Progress<string>(s => PadDriverState.Text = s));
+            if (problem != null) { Diag.Log("pad driver: " + problem); PadDriverState.Text = problem; return; }
+            await RefreshPadDriver();
+        }
+        catch (Exception ex) { Diag.Log("pad driver: " + ex); PadDriverState.Text = "Something went wrong: " + ex.Message; }
+        finally { PadDriverBtn.IsEnabled = true; }
+    }
 }

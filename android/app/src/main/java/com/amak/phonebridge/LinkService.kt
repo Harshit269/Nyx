@@ -107,6 +107,7 @@ class LinkService : Service() {
         instance = this
         AudioCapture.restoreIfLeftMuted(this)
         FindPhone.restoreIfLeft(this)
+        Live.clearLeftovers(this)
         NyxWidget.refresh(this)
         if (!MirrorService.running) ControlSwitch.set(this, false) // off (and unlisted) unless mirroring right now
         // switched on by hand before Nyx could manage it: keep it there for them
@@ -174,11 +175,27 @@ class LinkService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
+    @Volatile private var noControlAt = 0L
+
+    /**
+     * A click from the laptop arrived but the control service isn't running (switched off,
+     * not started yet, or Android stopped it): tell the laptop, so it says so instead of the
+     * click just vanishing, and try switching it on again where Nyx may.
+     */
+    private fun noControl() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - noControlAt < 3000) return
+        noControlAt = now
+        if (MirrorService.running && ControlSwitch.canToggle(this)) ControlSwitch.set(this, true)
+        send(JSONObject().put("t", "mirror_no_control").put("canFix", ControlSwitch.canToggle(this)))
+    }
+
     override fun onDestroy() {
         running = false
         ClipShare.stopListening(this)
         MediaWatch.stop()
         LaptopMedia.clear(this)
+        Live.laptopGone(this)
         PhotoShare.stop(this)
         ClipAuto.stop()
         try { unregisterReceiver(receiver) } catch (e: Exception) {}
@@ -617,7 +634,8 @@ class LinkService : Service() {
         } finally {
             try { l.close() } catch (e: Exception) {}
             val mine = synchronized(linkLock) {
-                (link === l).also { if (it) { link = null; linkKind = "" } }
+                // the timer goes with this link while it's still this one: a newer link may already have its own
+                (link === l).also { if (it) { link = null; linkKind = ""; Live.laptopGone(this) } }
             }
             if (mine) {
                 FileShare.abortAll(this) // half-received files from this link are thrown away
@@ -828,13 +846,14 @@ class LinkService : Service() {
             "open_url" -> OpenLink.fromLaptop(this, c.optString("url"))
             // music: what's playing, and play/pause/skip from the laptop
             "media_cmd" -> MediaWatch.command(c.optString("cmd"), c.optLong("pos", -1))
+            "pc_timer" -> Live.timer(this, c) // the laptop's timer, as a live update
             "pc_media" -> LaptopMedia.update(this, c) // what plays on the laptop, for the card and Android's media controls
             "shot_new" -> ShotPop.onMessage(this, c)
             "shots", "shot", "shot_trash_done" -> ShotsActivity.onMessage(c) // the laptop's screenshots, while that screen is open
             "pc_state", "pc_find", "focus" -> PcState.onMessage(c)
             "lyrics" -> PlayerActivity.onMessage(c)
             "pc_files", "pc_file_no" -> FilesActivity.onMessage(c)
-            "remote_off" -> { PcState.onMessage(c); TouchpadActivity.refused(); ControllerActivity.refused() }
+            "remote_off" -> { PcState.onMessage(c); Live.refused(this); TouchpadActivity.refused(); ControllerActivity.refused() }
             "pad_state", "pad_rumble" -> ControllerActivity.onMessage(c)
             "get_media" -> MediaWatch.wanted(c.optBoolean("on", true))
             // recent photos and screenshots
@@ -886,7 +905,7 @@ class LinkService : Service() {
                 if (key.size == 32) MirrorService.offer(this, key)
             }
             "mirror_stop" -> MirrorService.stopFromLaptop()
-            "mirror_input" -> ControlService.instance?.act(c)
+            "mirror_input" -> ControlService.instance?.act(c) ?: noControl()
             // the phone's sound on the laptop
             "audio_offer" -> {
                 val key = LinkCipher.unb64(c.getString("key"))

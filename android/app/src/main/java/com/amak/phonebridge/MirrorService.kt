@@ -44,6 +44,7 @@ class MirrorService : Service() {
         private const val CHANNEL = "mirror"
         private const val NOTIF_ID = 4716
         private const val OFFER_ID = 4717
+        private const val CONTROL_ID = 4718
         private const val LONG_SIDE = 2160 // sharp text, close to the phone's own; still fine for Wi-Fi
         const val ACTION_STOP = "com.amak.phonebridge.MIRROR_STOP"
 
@@ -139,13 +140,13 @@ class MirrorService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Screen mirroring", NotificationManager.IMPORTANCE_HIGH))
-        val n = Notification.Builder(this, CHANNEL)
+        val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_nyx)
             .setContentTitle("Your screen is on the laptop")
             .setContentText("Nyx is showing this screen on your laptop. Tap Stop to end it.")
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
-            .build()
+        val n = Live.dress(this, b, Live.SHARE, "Mirroring").build()
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
             else startForeground(NOTIF_ID, n)
@@ -297,13 +298,31 @@ class MirrorService : Service() {
         return r
     }
 
+    /** A view-only mirror: offer, on the phone, the one switch that lets the laptop click. */
+    private fun offerControl() {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            val open = Intent(this, MainActivity::class.java).putExtra(ControlSwitch.EXTRA_ALLOW, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val pi = PendingIntent.getActivity(this, 47, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            nm.notify(CONTROL_ID, Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_nyx)
+                .setContentTitle("Click on this phone from the laptop?")
+                .setContentText("Tap to allow laptop control. Or plug the phone into the laptop once with USB debugging on.")
+                .setStyle(Notification.BigTextStyle().bigText("Tap to allow laptop control. Or plug the phone into the laptop once with USB debugging on."))
+                .setContentIntent(pi).setAutoCancel(true).setTimeoutAfter(120_000).build())
+        } catch (e: Exception) {}
+    }
+
     private fun stream(key: ByteArray) {
         try {
             val ss = ServerSocket(0)
             server = ss
             ss.soTimeout = 15_000
+            val control = ControlService.instance != null || ControlSwitch.canToggle(this)
             LinkService.instance?.send(JSONObject().put("t", "mirror_ready").put("port", ss.localPort)
-                .put("control", ControlService.instance != null || ControlSwitch.canToggle(this)).put("codec", if (video) "h264" else "jpeg"))
+                .put("control", control).put("codec", if (video) "h264" else "jpeg"))
+            if (!control) offerControl()
             val s = ss.accept()
             try { ss.close() } catch (e: Exception) {}
             socket = s

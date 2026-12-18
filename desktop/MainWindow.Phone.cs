@@ -53,6 +53,7 @@ public partial class MainWindow
         InitShots();
         InitLaptop();
         InitFocus();
+        InitPhoneTimer();
     }
 
     /// <summary>Asked for right after the phone links.</summary>
@@ -62,6 +63,10 @@ public partial class MainWindow
         if (LaptopMediaBox.IsChecked == true) _pcMedia.Resend();
         RequestPhotos();
         SendFocus();
+        SendTimer(force: true);
+        // whether this phone can already switch laptop control itself (its answer sets _controlReady)
+        _controlReady = false;
+        await _client.TrySendAsync(new JsonObject { ["t"] = "control_auto" });
     }
 
     /// <summary>Returns true when the message was one of these features'.</summary>

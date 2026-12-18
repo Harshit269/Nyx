@@ -4,7 +4,7 @@ Your Android phone and your Windows laptop, linked. Nyx is named after Pluto's s
 moon: the laptop is the planet, the phone is its moon.
 
 No account, no cloud. The phone and the laptop talk to each other directly, over your
-own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.11.0**.
+own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.12.0**.
 
 | On the laptop | On the phone |
 |---|---|
@@ -229,6 +229,21 @@ one-tap actions (snip, mute, lock, focus, find phone, send a file, mirror), and 
 - It gets out of the way of games and full-screen video, and never takes the keyboard unless you click into a box.
 - The clipboard list is kept in memory only, and skips what password managers copy.
 
+## Live updates on the phone
+
+While something is going on between the phone and the laptop, Nyx shows it as a live update: on Android 16 and
+later a small chip at the top of the screen (by the clock) that opens into a card; on older Android an ongoing
+notification.
+
+- **Files** on their way, either direction, with how far along.
+- **The laptop's timer** (from the island), counting down on the phone, with Pause, +1 min and Stop.
+- **Find my phone** while the laptop rings it, with Stop.
+- **Screen and sound sharing**: mirroring, the phone as the laptop's mic, and its sound on the laptop.
+
+Settings > Live updates on the phone: switch them off, pick which kinds show, and their look (colour, a few words or
+just the icon in the chip, dots or a line for progress) with a moving preview and *Try it*. The chip itself is drawn
+by Android in grey; the colour is for the card.
+
 ## Photos from your phone
 
 Off until you tap **Settings > Photos on laptop** in Nyx on the phone (Android asks for photo access; on
@@ -274,8 +289,8 @@ hold it sideways. The sliders button in the middle picks the layout:
 Other settings: size, sticks that start where your thumb lands, soft triggers, and rumble.
 
 Games need the free [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases/latest) driver on the
-laptop. Nyx doesn't install it: **Settings > Phone control > Get the controller driver** opens its page. It's signed,
-but its author no longer updates it; everything else in Nyx works without it.
+laptop. **Settings > Phone control > Get the controller driver** installs it with winget, Windows' own
+installer, and Windows asks once. It's signed, but its author no longer updates it; everything else in Nyx works without it.
 
 Like Mousepad, it needs **Allow control from the phone** and your paired phone. The controller is
 only plugged in while that screen is open, and lets go if the phone goes quiet for a second.
@@ -380,6 +395,17 @@ To skip the question for good, plug the phone in by USB once and press **Stop as
 phone** (Android's own setting, set over adb; press again to undo). Only your paired laptop
 can start it, over Nyx's encrypted link.
 
+**Clicking on the phone from the laptop** needs one of these, once:
+- **Plug the phone in by USB** with USB debugging on (or use scrcpy over Wi-Fi). Nyx sees it
+  and sets laptop control up by itself; from then on it switches on only while you mirror. On
+  Xiaomi, Redmi and POCO phones also turn on Developer options > **USB debugging (Security
+  settings)**, or Android blocks clicks from the laptop (scrcpy's too); Nyx tells you if so.
+- Or on the phone, **Settings > Allow laptop control** and turn on *Nyx: control from laptop*.
+  When a mirror starts without it, the phone offers this itself in a notification.
+  Android 13+ greys that switch out for apps installed from a file: tap it once, come back, and
+  the button turns into **Unlock laptop control**, which opens App info, where ⋮ > **Allow
+  restricted settings** lifts the lock.
+
 **USB quality over Wi-Fi** (on by default, Mirror page): whenever the phone is plugged in,
 Nyx turns on its Wi-Fi debugging (port 5555, until the phone restarts). Mirror over Wi-Fi then
 opens scrcpy over Wi-Fi: up to 120 fps, notifications stay visible (Android hides them during
@@ -410,8 +436,9 @@ Use the phone's camera in Google Meet, Zoom, Teams, Discord or anything else tha
 webcam, over Wi-Fi, so you can move around.
 
 1. Calls only see cameras Windows knows about, so Nyx shows the phone in the free
-   **OBS Virtual Camera** that [OBS Studio](https://obsproject.com/download) installs. OBS
-   itself doesn't need to be running.
+   **OBS Virtual Camera** that [OBS Studio](https://obsproject.com/download) installs. Press
+   **Get OBS** on the Mirror page: Nyx installs OBS with winget, Windows' own installer (it
+   checks the download), and Windows asks once. OBS itself doesn't need to be running.
 2. Mirror > **Use phone camera**, or on the phone **Use as webcam**.
 3. In the call's camera menu, pick **OBS Virtual Camera** (Meet: the arrow next to the camera
    button). Calls remember it.
@@ -428,8 +455,10 @@ Talk into the phone in a call (with Android's echo and noise cancelling), on its
 the webcam (the **Mic** button on the phone's webcam screen).
 
 1. Calls only see microphones Windows knows about, so Nyx plays the phone's voice into the
-   free [VB-Audio Virtual Cable](https://vb-audio.com/Cable/): install it (run
-   `VBCABLE_Setup_x64` as administrator, then restart).
+   free [VB-Audio Virtual Cable](https://vb-audio.com/Cable/). Press **Get VB-Cable** on the
+   Mirror page: Nyx downloads it from vb-audio.com, runs its installer only if Windows confirms
+   it's validly signed by VB-Audio, and Windows asks once. Some laptops need a restart before
+   the new microphone shows.
 2. Mirror > **Use phone mic**, or on the phone **Use as microphone**.
 3. In the call, pick **CABLE Output (VB-Audio Virtual Cable)** as the microphone.
 
@@ -454,10 +483,12 @@ zooms and long-press right-clicks, and the laptop's own mouse pointer stays wher
 **Stop** on the phone ends it; the laptop takes its windows back and switches the virtual
 screen off again.
 
-1. Windows needs an extra display to extend onto. Install the free, open-source
-   [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver)
-   (Mirror > Get the virtual display) and add a display in it. A resolution with the
-   phone's shape (for example 2400×1080) fills the phone best.
+1. Windows needs an extra display to extend onto. Press **Mirror > Get the virtual display**:
+   Nyx downloads the free, open-source
+   [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) from its
+   official GitHub release (one fixed version, checked against its SHA-256 before use), and
+   installs it with one display, phone-shaped sizes included. Windows asks once (tap Yes, and
+   Install if it asks about the driver). Already have it? The button doesn't show.
 2. Mirror > **Extend to phone**, or on the phone **Use as second screen**. If Windows went
    back to one screen (it does after sleep or a restart), Nyx extends it again.
 3. The new screen starts empty, like any new monitor. On the phone, tap **Windows** to

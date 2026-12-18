@@ -51,6 +51,28 @@ public static class Mirror
         return null;
     }
 
+    /// <summary>
+    /// A scrcpy someone unzipped by hand into Downloads or onto the Desktop. Never run on its own:
+    /// anything could be in Downloads, so it's only offered, and used once they pick it (Browse).
+    /// </summary>
+    public static string? LooseScrcpy()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        foreach (var root in new[] { Path.Combine(home, "Downloads"), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) })
+            try
+            {
+                if (!Directory.Exists(root)) continue;
+                var hit = Directory.EnumerateDirectories(root, "scrcpy*")
+                    .SelectMany(d => new[] { d }.Concat(Directory.EnumerateDirectories(d, "scrcpy*")))
+                    .Select(d => Path.Combine(d, "scrcpy.exe"))
+                    .Where(p => File.Exists(p) && File.Exists(Path.Combine(Path.GetDirectoryName(p)!, "adb.exe")))
+                    .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+                if (hit != null) return hit;
+            }
+            catch { }
+        return null;
+    }
+
     /// <summary>adb.exe next to scrcpy (the scrcpy download includes it), else the real one behind a winget link.</summary>
     public static string? FindAdb(string scrcpy)
     {
@@ -145,7 +167,8 @@ public static class Mirror
         if (mirror) lock (Started) Started.Add(p.Id);
 
         var output = new System.Text.StringBuilder();
-        void Add(string? line) { if (line != null) lock (output) { if (output.Length < 8000) output.AppendLine(line); } }
+        // adb's own "* daemon not running; starting now" lines on a first run aren't the command's answer
+        void Add(string? line) { if (line != null && !line.StartsWith("* daemon")) lock (output) { if (output.Length < 8000) output.AppendLine(line); } }
         p.OutputDataReceived += (_, e) => Add(e.Data);
         p.ErrorDataReceived += (_, e) => Add(e.Data);
         p.BeginOutputReadLine();
@@ -186,6 +209,47 @@ public static class Mirror
     public static bool ValidPairing(string port, string code) =>
         int.TryParse(port, out int p) && p is > 0 and < 65536 && port.All(char.IsAsciiDigit) &&
         code.Length == 6 && code.All(char.IsAsciiDigit);
+
+    /// <summary>
+    /// Lets Nyx on the phone switch its own laptop-control service on while mirroring (and off
+    /// after), so nobody has to find the accessibility switch, which Android 13+ also locks for
+    /// apps installed from a file. Needs adb to reach the phone once (USB or Wi-Fi debugging).
+    /// Null = done (or Nyx isn't on that phone); otherwise what's in the way, in plain words.
+    /// </summary>
+    public static async Task<string?> UnlockControlAsync(string adb, string serial)
+    {
+        const string pkg = "com.amak.phonebridge";
+        var has = await RunAsync(adb, TimeSpan.FromSeconds(8), "-s", serial, "shell", "pm", "path", pkg);
+        if (!has.Started || !has.Exited) return "The phone didn't answer over adb. Unlock it and check USB debugging is allowed for this laptop.";
+        if (!has.Output.Contains("package:"))
+        {
+            // "pm path" for a missing app just exits 1 with no output; anything printed is adb's own problem
+            if (has.Output.Trim().Length > 0 && (has.Code != 0 || has.Output.Contains("error", StringComparison.OrdinalIgnoreCase))) return Explain(has.Output);
+            // Nyx isn't on this phone: only scrcpy's own clicks matter, which Xiaomi phones block until one switch is on
+            var m = await RunAsync(adb, TimeSpan.FromSeconds(6), "-s", serial, "shell", "getprop", "ro.product.manufacturer");
+            return IsXiaomi(m.Output) ? "If clicks don't reach the phone: " + XiaomiSwitch : null;
+        }
+        var r = await RunAsync(adb, TimeSpan.FromSeconds(10), "-s", serial, "shell", "pm", "grant", pkg, "android.permission.WRITE_SECURE_SETTINGS");
+        if (r.Started && r.Exited && r.Code == 0 && r.Output.Trim().Length == 0) return null;
+        var maker = await RunAsync(adb, TimeSpan.FromSeconds(6), "-s", serial, "shell", "getprop", "ro.product.manufacturer");
+        return GrantProblem(r.Output, maker.Output);
+    }
+
+    const string XiaomiSwitch = "One more switch on Xiaomi, Redmi and POCO phones: Developer options > USB debugging (Security settings), on. Then plug the phone in again. Without it Android blocks clicks from the laptop.";
+
+    static bool IsXiaomi(string manufacturer) => manufacturer.Trim().ToLowerInvariant() is "xiaomi" or "redmi" or "poco";
+
+    /// <summary>Why the grant failed, in plain words (Xiaomi phones need one more switch).</summary>
+    public static string GrantProblem(string output, string manufacturer)
+    {
+        if (output.Contains("Unknown permission", StringComparison.OrdinalIgnoreCase) || output.Contains("not a changeable", StringComparison.OrdinalIgnoreCase))
+            return "Update Nyx on the phone, then plug it in again.";
+        if (KnownProblem(output) is { } known) return known; // unauthorized, no device…: not the phone's switches
+        if (IsXiaomi(manufacturer)) return XiaomiSwitch;
+        if (output.Contains("SecurityException", StringComparison.Ordinal))
+            return "The phone blocked it. In Developer options, turn on any switch named like USB debugging (Security settings) or Disable permission monitoring, then plug the phone in again.";
+        return "The phone didn't allow laptop control: " + LastLine(output);
+    }
 
     /// <summary>The line of scrcpy/adb output that best explains a failure, in plain words where we know it.</summary>
     public static string Explain(string output) => KnownProblem(output) ?? LastLine(output);

@@ -24,8 +24,26 @@ import org.json.JSONObject
  * and off itself; without that, "Allow laptop control" brings it back for you to switch on.
  */
 object ControlSwitch {
+    /** Opens Nyx straight into "Allow laptop control" (from the view-only mirror notification). */
+    const val EXTRA_ALLOW = "allow_control"
+
     fun canToggle(c: Context) =
         c.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Android's accessibility list, where Nyx shows at the top under Downloaded apps. (Its own
+     * switch page can't be opened directly: Android keeps that for system apps.)
+     */
+    fun openSwitch(c: android.app.Activity) {
+        val listed = c.packageManager.getComponentEnabledSetting(ComponentName(c, ControlService::class.java)) ==
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        present(c, true) // listed again so it can be switched on
+        val go = Runnable {
+            if (!c.isFinishing) try { c.startActivity(android.content.Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) {}
+        }
+        // Android needs a moment to notice a service that was just listed, or the list won't show it yet
+        if (listed) go.run() else android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(go, 900)
+    }
 
     @Volatile private var pendingOn: Runnable? = null
     private fun turnOn(c: Context): Runnable {
@@ -99,6 +117,8 @@ class ControlService : AccessibilityService() {
             return
         }
         instance = this
+        // switched on while mirroring (from the prompt, or by Nyx itself): the laptop's window starts taking clicks
+        if (MirrorService.running) LinkService.instance?.send(JSONObject().put("t", "mirror_control_on"))
     }
     override fun onDestroy() { instance = null; super.onDestroy() }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}

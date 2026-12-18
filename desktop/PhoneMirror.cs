@@ -181,8 +181,7 @@ public sealed class MirrorWindow : Window
 
         _note = new TextBlock
         {
-            Text = canControl ? "Waiting for your phone…"
-                              : "Waiting for your phone… (To control it from here, on the phone: Nyx > Allow laptop control.)",
+            Text = canControl ? "Waiting for your phone…" : "Waiting for your phone… (view only: " + NoControl + ")",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(24), Foreground = Theme.Paint("Ink2"),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center
         };
@@ -200,11 +199,18 @@ public sealed class MirrorWindow : Window
         SourceInitialized += (_, _) =>
             System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle)?.AddHook(KeepShape);
 
-        if (canControl)
+        // view only until the phone allows control (which can happen mid-mirror): a click then says
+        // how to turn it on, instead of doing nothing
+        _control = canControl;
         {
-            _screen.MouseLeftButtonDown += (_, e) => { _down = e.GetPosition(_screen); _downAt = DateTime.UtcNow; _pressed = true; _screen.CaptureMouse(); };
+            _screen.MouseLeftButtonDown += (_, e) =>
+            {
+                if (!_control) return;
+                _down = e.GetPosition(_screen); _downAt = DateTime.UtcNow; _pressed = true; _screen.CaptureMouse();
+            };
             _screen.MouseLeftButtonUp += async (_, e) =>
             {
+                if (!_control) { Hint("Clicks can't reach the phone yet. " + NoControl); return; }
                 if (!_pressed) return;
                 _pressed = false;
                 _screen.ReleaseMouseCapture();
@@ -212,9 +218,10 @@ public sealed class MirrorWindow : Window
                 if (size.Width < 1 || size.Height < 1) return;
                 await _send(PhoneMirror.Gesture(_down, e.GetPosition(_screen), DateTime.UtcNow - _downAt, size));
             };
-            _screen.MouseRightButtonUp += async (_, _) => await _send(new JsonObject { ["t"] = "mirror_input", ["a"] = "back" });
+            _screen.MouseRightButtonUp += async (_, _) => { if (_control) await _send(new JsonObject { ["t"] = "mirror_input", ["a"] = "back" }); };
             _screen.MouseWheel += async (_, e) =>
             {
+                if (!_control) return;
                 // wheel up = see what's above = finger moves down the screen
                 var p = e.GetPosition(_screen);
                 double x = _screen.ActualWidth > 0 ? Math.Clamp(p.X / _screen.ActualWidth, 0, 1) : 0.5;
@@ -225,6 +232,16 @@ public sealed class MirrorWindow : Window
     }
 
     readonly Grid _stage = new();
+    bool _control;
+
+    /// <summary>The phone just allowed control: clicks work from now on, no restart needed.</summary>
+    public void ControlOn()
+    {
+        if (_control) return;
+        _control = true;
+        if (_note.Text.Contains("view only")) _note.Text = "Waiting for your phone…";
+        Hint("Control is on: click to tap, drag to swipe, right-click for Back.");
+    }
 
     // ---- a short note along the bottom (e.g. this app's sound can't be shared)
     readonly Border _hint = new()
@@ -235,6 +252,10 @@ public sealed class MirrorWindow : Window
         Child = new TextBlock { Foreground = Brushes.White, FontSize = 12, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center }
     };
     System.Windows.Threading.DispatcherTimer? _hintTimer;
+
+    /// <summary>The two ways to let the laptop press things on the phone.</summary>
+    public const string NoControl = "On the phone, open Nyx > Allow laptop control and follow it. Or plug the phone in by USB once, " +
+                                    "with USB debugging on, and Nyx sets it up by itself.";
 
     /// <summary>Shows a note over the bottom of the phone for a few seconds; null hides it.</summary>
     public void Hint(string? text)

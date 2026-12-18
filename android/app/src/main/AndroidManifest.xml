@@ -14,6 +14,7 @@
          nothing with it) or the Nearby devices permission: so it runs over Wi-Fi without Bluetooth allowed -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" /> <!-- live updates in the status bar -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
@@ -162,6 +163,9 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+
+        <!-- the laptop timer's buttons in its live update; only Nyx's own notification sends to it -->
+        <receiver android:name=".Live$TimerReceiver" android:exported="false" />
 
         <!-- the laptop on the home screen; only Android and Nyx itself can send to it -->
         <receiver

@@ -144,7 +144,7 @@ class MainActivity : Activity() {
         val home = page(listOf(header(), update(), approval(), setup(), requests()), emptyList(), emptyList(), homeBox)
         val tools = page(listOf(title("Tools"), text("Hold a tool to put it on Home.", 13f, P.text2)), toolGroups(), listOf(0, 1, 0, 1))
         val settings = page(listOf(title("Settings")),
-            listOf(looks(), sharing(), music(), focusSettings(), picture(), quick(), pairing(), updateSettings()), listOf(0, 0, 0, 0, 1, 1, 1, 1),
+            listOf(looks(), sharing(), music(), focusSettings(), liveSettings(), picture(), quick(), pairing(), updateSettings()), listOf(0, 0, 0, 0, 1, 1, 1, 1, 1),
             text("Nyx " + versionName() + "\nNo account and no Nyx server. Your messages, calls, photos and files go only between this phone and your laptop. " +
                 "Online, Nyx asks GitHub for updates and YouTube for a video's picture; the laptop asks LRCLIB for lyrics. You can switch off the first two here.",
                 12f, P.text2).also { it.gravity = Gravity.CENTER })
@@ -168,6 +168,7 @@ class MainActivity : Activity() {
         showTab(savedInstanceState?.getInt("tab") ?: 0)
         if (savedInstanceState == null) rise(pages[tab])
         handleMicStart(intent)
+        if (intent?.getBooleanExtra(ControlSwitch.EXTRA_ALLOW, false) == true) { intent.removeExtra(ControlSwitch.EXTRA_ALLOW); allowControl() }
         if (savedInstanceState == null && Pairing.current(this) == null &&
             !getSharedPreferences("ui", MODE_PRIVATE).getBoolean("welcomed", false))
             startActivity(Intent(this, SetupActivity::class.java))
@@ -469,6 +470,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleMicStart(intent)
+        if (intent?.getBooleanExtra(ControlSwitch.EXTRA_ALLOW, false) == true) { intent.removeExtra(ControlSwitch.EXTRA_ALLOW); allowControl() }
     }
 
     // ------------------------------------------------------------ microphone
@@ -525,9 +527,31 @@ class MainActivity : Activity() {
 
     private lateinit var controlButton: TextView
 
+    /** Android shows "Allow restricted settings" only after the switch was tried once, so: switch first, then unlock. */
+    private fun controlUnlockNext() = Build.VERSION.SDK_INT >= 33 && !ControlService.enabled(this) &&
+        getSharedPreferences("ui", MODE_PRIVATE).getBoolean("tried_control", false)
+
+    /** Taps from the laptop need Nyx's accessibility switch on; Android 13+ may lock it first. */
+    private fun allowControl() {
+        if (controlUnlockNext()) {
+            // the next press goes back to the switch, so nobody is sent round in circles
+            getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("tried_control", false).apply()
+            toast("Tap ⋮ (top right) > Allow restricted settings, then come back.")
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
+            return
+        }
+        getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("tried_control", true).apply()
+        toast(if (Build.VERSION.SDK_INT >= 33)
+            "Turn on Nyx: control from laptop. Greyed out? Tap it, come back, press Unlock."
+        else "Turn on Nyx: control from laptop.")
+        ControlSwitch.openSwitch(this)
+    }
+
     private fun refreshMicButton() {
-        if (::controlButton.isInitialized)
+        if (::controlButton.isInitialized) {
             controlButton.visibility = if (ControlService.enabled(this) || ControlSwitch.canToggle(this)) View.GONE else View.VISIBLE
+            controlButton.text = if (controlUnlockNext()) "Unlock laptop control" else "Allow laptop control"
+        }
         if (::micButton.isInitialized) micButton.text = if (MicService.running) "Stop microphone" else "Microphone"
     }
 
@@ -565,6 +589,7 @@ class MainActivity : Activity() {
         renderPc()
         autoClipButton?.text = autoClipLabel()
         photosButton?.text = photosLabel()
+        liveRefresh?.invoke() // back from Android's own switch for them
         refreshMicButton()
         // the bridge should be on but isn't (killed, or an update stopped it): bring it back
         if (bridgeRunning()) BridgeRestart.remember(this, true)
@@ -1693,6 +1718,166 @@ class MainActivity : Activity() {
         return group("Music controls", listOf(a, b, d))
     }
 
+    // ----------------------------------------------------------------- live updates
+
+    private var liveRefresh: (() -> Unit)? = null
+
+    /** Live updates in Settings: on or off, which kinds, their look, and Android's own switch. */
+    private fun liveSettings(): View {
+        lateinit var onV: TextView
+        lateinit var whatV: TextView
+        lateinit var lookV: TextView
+        fun what() = Live.KINDS.count { Live.kindOn(this, it) }.let { if (it == Live.KINDS.size) "All" else if (it == 0) "None" else "$it of ${Live.KINDS.size}" }
+        val a = row(R.drawable.ic_bell, "Live updates",
+            if (Live.chips) "A chip at the top of the screen while something's going on" else "Kept in your notifications while something's going on") {
+            Live.setOn(this, !Live.on(this))
+            liveRefresh?.invoke()
+        }
+        onV = valueOf(a, "")
+        val b = row(R.drawable.ic_sliders, "What shows", "Files, the laptop's timer, Find my phone, sharing") { liveWhatSheet { liveRefresh?.invoke() } }
+        whatV = valueOf(b, "")
+        val d = row(R.drawable.ic_looks, "Look", "Colour, the chip's words and the progress bar") { liveLookSheet { liveRefresh?.invoke() } }
+        lookV = valueOf(d, "")
+        val e = row(R.drawable.ic_lock, "Android has them off", "Tap to let Nyx show live updates") {
+            try { startActivity(Live.systemSettings(this)) } catch (x: Exception) { toast("Open Settings, Notifications, Live updates.") }
+        }
+        valueOf(e, "Allow").setTextColor(P.red)
+        val eLine = divider()
+        liveRefresh = {
+            val on = Live.on(this)
+            onV.text = if (on) "On" else "Off"
+            whatV.text = what()
+            lookV.text = Live.colourName(this)
+            b.alpha = if (on) 1f else 0.38f
+            d.alpha = if (on) 1f else 0.38f
+            val blocked = on && Live.systemAllows(this) == false
+            e.visibility = if (blocked) View.VISIBLE else View.GONE
+            eLine.visibility = e.visibility
+        }
+        val g = group("Live updates", listOf(a, b, d))
+        g.addView(eLine)
+        g.addView(e, margins())
+        liveRefresh?.invoke()
+        return g
+    }
+
+    private fun liveWhatSheet(changed: () -> Unit) {
+        val sheet = tile()
+        sheet.addView(caption("What shows"))
+        sheet.addView(text("Each is a live update while it's going on, and goes when it's done.", 13f, P.text2), margins(top = 6, bottom = 6))
+        val icons = mapOf(Live.FILES to R.drawable.ic_file, Live.TIMER to R.drawable.ic_focus, Live.RING to R.drawable.ic_bell, Live.SHARE to R.drawable.ic_monitor)
+        for ((i, k) in Live.KINDS.withIndex()) {
+            if (i > 0) sheet.addView(divider())
+            lateinit var v: TextView
+            val r = row(icons[k] ?: R.drawable.ic_bell, Live.label(k), Live.about(k)) {
+                Live.setKind(this, k, !Live.kindOn(this, k))
+                v.text = if (Live.kindOn(this, k)) "On" else "Off"
+                changed()
+            }
+            v = valueOf(r, if (Live.kindOn(this, k)) "On" else "Off")
+            sheet.addView(r)
+        }
+        val done = button("Done", primary = true)
+        done.setOnClickListener { openSheet?.dismiss() }
+        sheet.addView(done, LinearLayout.LayoutParams(-1, dp(48)).also { it.topMargin = dp(14) })
+        showSheet(sheet)
+    }
+
+    private fun liveLookSheet(changed: () -> Unit) {
+        val sheet = tile()
+        sheet.addView(caption("Look"))
+        val preview = LivePreview(this).also {
+            it.accent = Live.colour(this); it.words = Live.words(this); it.dots = Live.dots(this)
+            it.screen = if (P.dark) Color.parseColor("#0A0A0A") else Color.parseColor("#E9E9E9")
+            it.card = P.tile2; it.ink = P.ink; it.ink2 = P.text2; it.off = P.dotOff
+            it.chip = if (P.dark) Color.parseColor("#2A2A2A") else Color.parseColor("#D9D9DE")
+        }
+        sheet.addView(preview, margins(top = 12))
+
+        sheet.addView(caption("Colour"), margins(top = 18))
+        sheet.addView(text("For the card's icon and progress. Android draws the chip itself, in grey.", 13f, P.text2), margins(top = 4))
+        val swatches = LinearLayout(this)
+        swatches.orientation = LinearLayout.HORIZONTAL
+        fun drawSwatches() {
+            swatches.removeAllViews()
+            for ((name, c) in Live.COLOURS) {
+                val chosen = c == Live.colour(this)
+                val s = View(this)
+                s.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(c)
+                    setStroke(dp(if (chosen) 3 else 1), if (chosen) P.ink else P.line)
+                }
+                s.contentDescription = name + if (chosen) ", chosen" else ""
+                s.isClickable = true
+                s.isFocusable = true
+                s.setOnClickListener {
+                    Live.setColour(this, c)
+                    preview.accent = c
+                    drawSwatches()
+                    changed()
+                }
+                pressable(s)
+                swatches.addView(s, LinearLayout.LayoutParams(dp(34), dp(34)).also { it.marginEnd = dp(12) })
+            }
+        }
+        drawSwatches()
+        sheet.addView(swatches, margins(top = 10))
+
+        fun choice(title: String, options: List<String>, chosen: () -> Int, pick: (Int) -> Unit) {
+            sheet.addView(caption(title), margins(top = 18))
+            val bar = LinearLayout(this)
+            bar.orientation = LinearLayout.HORIZONTAL
+            bar.background = rounded(P.tile2, P.line, 22)
+            bar.setPadding(dp(4), dp(4), dp(4), dp(4))
+            fun draw() {
+                for (i in 0 until bar.childCount) {
+                    val t = bar.getChildAt(i) as TextView
+                    val on = i == chosen()
+                    t.setTextColor(if (on) P.onInk else P.ink)
+                    t.background = if (on) rounded(P.ink, 0, 18) else null
+                    t.contentDescription = options[i] + if (on) ", chosen" else ""
+                }
+            }
+            for ((i, o) in options.withIndex()) {
+                val t = text(o, 14f, P.ink, bold = true)
+                t.gravity = Gravity.CENTER
+                t.isClickable = true
+                t.isFocusable = true
+                t.setOnClickListener { pick(i); draw(); changed() }
+                bar.addView(t, LinearLayout.LayoutParams(0, dp(38), 1f))
+            }
+            draw()
+            sheet.addView(bar, margins(top = 10))
+        }
+        choice("In the chip", listOf("A few words", "Just the icon"), { if (Live.words(this)) 0 else 1 }) {
+            Live.setWords(this, it == 0); preview.words = it == 0
+        }
+        choice("Progress", listOf("Dots", "Line"), { if (Live.dots(this)) 0 else 1 }) {
+            Live.setDots(this, it == 0); preview.dots = it == 0
+        }
+        if (!Live.chips) sheet.addView(text("This phone has Android ${Build.VERSION.RELEASE}: they show in your notifications, in your colour. The chip at the top comes with Android 16.", 13f, P.text2), margins(top = 14))
+
+        val buttons = LinearLayout(this)
+        buttons.orientation = LinearLayout.HORIZONTAL
+        val tryIt = button("Try it", primary = false)
+        tryIt.setOnClickListener {
+            if (!Live.canShow(this)) {
+                toast("Notifications from Nyx are off. Turn them on to see it.")
+                try { startActivity(Live.systemSettings(this)) } catch (x: Exception) {}
+            } else {
+                Live.tryIt(this)
+                toast(if (Live.chips) "Look at the top of your screen." else "Look in your notifications.")
+            }
+        }
+        val done = button("Done", primary = true)
+        done.setOnClickListener { openSheet?.dismiss() }
+        buttons.addView(tryIt, LinearLayout.LayoutParams(0, dp(48), 1f).also { it.marginEnd = dp(10) })
+        buttons.addView(done, LinearLayout.LayoutParams(0, dp(48), 1f))
+        sheet.addView(buttons, margins(top = 18))
+        showSheet(sheet)
+    }
+
     private fun sendClipboard() = toast(ClipShare.say(ClipShare.sendCurrent(this, onlyIfNew = false)))
 
     /** Ways to reach Nyx without opening it. These only add buttons; the features themselves are on Home and in Tools. */
@@ -1750,11 +1935,7 @@ class MainActivity : Activity() {
         ))
         // taps from the laptop need Android's accessibility switch, which only you can turn on
         controlButton = button("Allow laptop control", primary = false, small = true)
-        controlButton.setOnClickListener {
-            ControlSwitch.present(this, true) // listed again so you can switch it on
-            toast("Settings > Accessibility > Installed apps > Nyx: control from laptop > on.")
-            startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
+        controlButton.setOnClickListener { allowControl() }
         t.addView(controlButton, LinearLayout.LayoutParams(-1, dp(44)).also { it.topMargin = dp(10) })
         return t
     }

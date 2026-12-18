@@ -98,7 +98,7 @@ object FileShare {
                     sent += n
                     if (sent > MAX_SIZE) { send(JSONObject().put("t", "file_cancel").put("id", id)); return "That file is bigger than 4 GB." }
                     val now = System.currentTimeMillis()
-                    if (!quiet && now - lastShown > 400) { lastShown = now; progress(c, nm, notifId, f.name, laptopName, sent, f.size) }
+                    if (!quiet && now - lastShown > 400) { lastShown = now; Live.file(c, notifId, f.name, true, laptopName, sent, f.size) }
                 }
             }
             send(JSONObject().put("t", "file_end").put("id", id).put("size", sent).put("sha256", hex(sha.digest())))
@@ -108,7 +108,7 @@ object FileShare {
             return "Couldn't read that file."
         } finally {
             try { f.input.close() } catch (e: Exception) {} // also when it was never read
-            try { nm.cancel(notifId) } catch (e: Exception) {}
+            Live.fileDone(c, notifId)
         }
     }
 
@@ -125,7 +125,7 @@ object FileShare {
     // -------------------------------------------------------------- receiving
 
     private class Incoming(val name: String, val size: Long, val out: OutputStream, val uri: Uri?, val file: File?,
-                           val sha: MessageDigest = MessageDigest.getInstance("SHA-256"), var got: Long = 0, var next: Int = 0)
+                           val sha: MessageDigest = MessageDigest.getInstance("SHA-256"), var got: Long = 0, var next: Int = 0, var shown: Long = 0)
 
     private val incoming = HashMap<String, Incoming>()
 
@@ -161,10 +161,13 @@ object FileShare {
                     return done(id, false, "The phone couldn't save it. Is its storage full?")
                 }
                 f.next++
+                val now = System.currentTimeMillis()
+                if (now - f.shown > 500) { f.shown = now; Live.file(c, id.hashCode(), f.name, false, "", f.got, f.size) }
                 return null
             }
             "file_end" -> {
                 val f = incoming.remove(id) ?: return null
+                Live.fileDone(c, id.hashCode())
                 val written = try { f.out.close(); true } catch (e: Exception) { false } // the last bytes are stored here
                 val sizeOk = f.got == m.optLong("size", -1) && (f.size < 0 || f.got == f.size)
                 val shaOk = hex(f.sha.digest()).equals(m.optString("sha256"), ignoreCase = true)
@@ -191,6 +194,7 @@ object FileShare {
 
     private fun abort(c: Context, id: String) {
         val f = incoming.remove(id) ?: return
+        Live.fileDone(c, id.hashCode())
         try { f.out.close() } catch (e: Exception) {}
         discard(c, f)
     }

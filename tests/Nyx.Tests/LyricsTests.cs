@@ -65,4 +65,28 @@ public class LyricsTests
         Assert.True(Lyrics.Read(new JsonObject { ["instrumental"] = true })!.Instrumental);
         Assert.Null(Lyrics.Read(new JsonObject { ["plainLyrics"] = "" }));
     }
+
+    [Theory]
+    [InlineData("Yellow", "Coldplay", true)]
+    [InlineData("A reel", "", false)] // LRCLIB answers 400 to these, however often it's asked
+    [InlineData("A reel", "  ", false)]
+    [InlineData(" ", "Coldplay", false)]
+    public void Only_songs_with_an_artist_are_asked_for(string title, string artist, bool ask) => Assert.Equal(ask, Lyrics.CanAsk(title, artist));
+
+    [Fact]
+    public async Task No_artist_means_no_lyrics_not_no_internet() =>
+        Assert.Null(await Lyrics.GetAsync("A reel", "", "", 30, new CancellationToken(true))); // a request would throw
+
+    [Theory]
+    [InlineData(404, true)]
+    [InlineData(400, true)]
+    [InlineData(429, false)]
+    [InlineData(503, false)]
+    public void A_refusal_is_final_but_an_outage_is_not(int code, bool none) => Assert.Equal(none, Lyrics.SaysNone((System.Net.HttpStatusCode)code));
+
+    [Fact]
+    public void Outages_are_asked_about_less_and_less()
+    {
+        Assert.Equal(new[] { 20.0, 40, 80, 160, 300, 300 }, new[] { 0, 1, 2, 3, 4, 500 }.Select(t => IslandData.LyricsWait(t).TotalSeconds));
+    }
 }

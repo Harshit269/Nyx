@@ -29,6 +29,18 @@ public partial class App : Application
             return;
         }
 
+        // started as admin by "Get the virtual display": install the driver, nothing else
+        if (e.Args.Length == 2 && e.Args[0] == VirtualDisplay.Arg)
+        {
+            Shutdown(VirtualDisplay.RunElevated(e.Args[1]));
+            return;
+        }
+        if (e.Args.Length == 3 && e.Args[0] == CallDrivers.CableArg)
+        {
+            Shutdown(CallDrivers.RunCableElevated(e.Args[1], e.Args[2] == "quiet"));
+            return;
+        }
+
         await Updates.AfterUpdateAsync(e.Args); // the version this one replaces is still closing
 
         // started from Windows' Share window: pick up what was shared first
