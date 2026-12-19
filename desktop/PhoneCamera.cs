@@ -34,8 +34,7 @@ public sealed class PhoneCamera : IDisposable
             cam = new VirtualCam();
             using var tcp = new TcpClient { NoDelay = true, ReceiveBufferSize = 1 << 20 };
             _tcp = tcp;
-            using (var t = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
-                await tcp.ConnectAsync(phoneIp, port, t.Token);
+            await StreamDoor.ConnectAsync(tcp, phoneIp, port, _stop.Token);
             tcp.ReceiveTimeout = 10_000;
             var net = tcp.GetStream();
             Status?.Invoke("Live: in Meet, Zoom or Teams pick \"OBS Virtual Camera\".");
@@ -47,6 +46,7 @@ public sealed class PhoneCamera : IDisposable
         {
             Status?.Invoke(_stop.IsCancellationRequested ? "Camera stopped." : "The phone stopped the camera.");
         }
+        catch (StreamDoor.Closed ex) { Status?.Invoke(ex.Message); }
         catch (Exception ex)
         {
             Status?.Invoke("Camera stopped: " + ex.Message);

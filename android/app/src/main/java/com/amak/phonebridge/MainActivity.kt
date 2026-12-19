@@ -146,7 +146,7 @@ class MainActivity : Activity() {
         val settings = page(listOf(title("Settings")),
             listOf(looks(), sharing(), music(), focusSettings(), liveSettings(), picture(), quick(), pairing(), updateSettings()), listOf(0, 0, 0, 0, 1, 1, 1, 1, 1),
             text("Nyx " + versionName() + "\nNo account and no Nyx server. Your messages, calls, photos and files go only between this phone and your laptop. " +
-                "Online, Nyx asks GitHub for updates and YouTube for a video's picture; the laptop asks LRCLIB for lyrics. You can switch off the first two here.",
+                "Online, Nyx asks GitHub for updates and YouTube for a video's picture; the laptop asks open lyrics services for a song's words. You can switch off the first two here.",
                 12f, P.text2).also { it.gravity = Gravity.CENTER })
         pages = listOf(home, tools, settings)
 
@@ -575,6 +575,8 @@ class MainActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) ClipShare.sendCurrent(this, onlyIfNew = true)
+        // beside Settings (split screen, DeX, a foldable) Nyx is never paused: coming back is only this
+        if (hasFocus) refreshMicButton()
     }
 
     override fun onResume() {
@@ -1913,6 +1915,7 @@ class MainActivity : Activity() {
     private fun openPairing() {
         if (!bridgeRunning()) toggleBridge()
         if (!bridgeRunning() && !BridgeRestart.wanted(this)) return
+        LinkService.instance?.forgiveDenied()
         Announce.openPairing()
         toast("Ready for two minutes. On the laptop, open Nyx and press Pair next to this phone.")
         renderLaptop()

@@ -20,6 +20,13 @@ public static class InputCheck
         Regex.IsMatch(s, @"^\d{1,3}(\.\d{1,3}){3}$") &&
         IPAddress.TryParse(s, out var a) && a.AddressFamily == AddressFamily.InterNetwork;
 
+    /// <summary>
+    /// Something a phone can call: has a digit, and nothing a dialler doesn't know. Letters alone must
+    /// not pass, as Android turns them into keypad digits and "abc" really rings 222.
+    /// </summary>
+    public static bool IsTypedNumber(string s) =>
+        s.Length is > 0 and <= 40 && s.Any(char.IsAsciiDigit) && s.All(c => char.IsAsciiLetterOrDigit(c) || "+*#-().,; /".Contains(c));
+
     /// <summary>A colour like #1A2B3C.</summary>
     public static bool IsHexColour(string s) => Regex.IsMatch(s, "^#[0-9A-Fa-f]{6}$");
 }

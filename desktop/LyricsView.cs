@@ -36,7 +36,7 @@ public sealed class LyricsView : Grid
     TimeSpan _frame;
 
     readonly Border _page = new(), _wash = new(), _cover, _noCover;
-    readonly TextBlock _titleText, _artistText, _timeNow, _timeLeft, _note;
+    readonly TextBlock _titleText, _artistText, _timeNow, _timeLeft, _note, _by;
     readonly Button _prev, _play, _next, _close, _retry;
     readonly LineIcon _playIcon;
     readonly DotBar _bar = new();
@@ -234,9 +234,13 @@ public sealed class LyricsView : Grid
         SetColumn(_say, 1);
         body.Children.Add(_say);
 
-        var by = new TextBlock { Text = "Lyrics from LRCLIB", FontSize = 11.5, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false };
-        by.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
-        SetColumn(by, 1);
+        // who the words are from, over every look (Unison asks for it)
+        _by = new TextBlock
+        {
+            FontSize = small ? 10.5 : 11.5, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = small ? new Thickness(0, 0, 18, 8) : new Thickness(0, 0, 96, 12), TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        _by.SetResourceReference(TextBlock.ForegroundProperty, "Ink3");
         // a minimised or hidden window doesn't need Orbit listening (the card's neither)
         Loaded += (_, _) =>
         {
@@ -247,7 +251,6 @@ public sealed class LyricsView : Grid
         };
         if (!small)
         {
-            body.Children.Add(by);
             Children.Add(_stage);
             ReadLookPrefs(); // before the options panel is made: it shows them
             _rail = MakeRail(other, out _options);
@@ -301,6 +304,7 @@ public sealed class LyricsView : Grid
                 _cardLayers();
             };
         }
+        Children.Add(_by);
         // a look is laid out as if on a laptop screen, then scaled to whatever space it has
         _stage.SizeChanged += (_, _) => ScaleLook();
         _look = Enum.TryParse<LookKind>(AppPrefs.GetText("lyricsLook", "List"), out var k) && Enum.IsDefined(k) ? k : LookKind.List;
@@ -936,6 +940,7 @@ public sealed class LyricsView : Grid
         _hands = 0;
         _scroll.ScrollToVerticalOffset(0);
         _active?.LyricsChanged();
+        ShowCredit();
         if (_lyrics == null) return;
         bool timed = _lyrics.Timed && _pos >= 0;
         foreach (var l in _lyrics.Lines)
@@ -950,6 +955,26 @@ public sealed class LyricsView : Grid
             _lines.Children.Add(row);
         }
         Pad();
+    }
+
+    void ShowCredit()
+    {
+        _by.Inlines.Clear();
+        if (_lyrics?.From is not { } c) return;
+        _by.Inlines.Add("Lyrics from ");
+        _by.Inlines.Add(LinkTo(c.Name, c.Url));
+        if (c.Who.Length == 0) return;
+        _by.Inlines.Add(" · submitted by ");
+        if (c.WhoUrl.Length > 0) _by.Inlines.Add(LinkTo(c.Who, c.WhoUrl));
+        else _by.Inlines.Add(c.Who);
+    }
+
+    static System.Windows.Documents.Hyperlink LinkTo(string text, string url)
+    {
+        var h = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(text)) { ToolTip = url };
+        h.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Ink2");
+        h.Click += (_, _) => LinkOpen.Open(url);
+        return h;
     }
 
     // the first and last line can come to the middle

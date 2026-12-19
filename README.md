@@ -4,7 +4,7 @@ Your Android phone and your Windows laptop, linked. Nyx is named after Pluto's s
 moon: the laptop is the planet, the phone is its moon.
 
 No account, no cloud. The phone and the laptop talk to each other directly, over your
-own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.12.0**.
+own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.13.0**.
 
 | On the laptop | On the phone |
 |---|---|
@@ -107,8 +107,8 @@ your paired phone:
 
 See [SECURITY.md](SECURITY.md) to report a problem.
 
-**What goes online.** Nyx has no server of its own. It asks GitHub for new versions (about once a day), LRCLIB for a
-song's lyrics (while you have them open, or for each song if you switch on *Lyrics at the top* in the island) and YouTube for a video's picture (only while one plays on the phone and its app
+**What goes online.** Nyx has no server of its own. It asks GitHub for new versions (about once a day), up to six
+lyrics services for a song's lyrics (while you have them open, or for each song if you switch on *Lyrics at the top* in the island) and YouTube for a video's picture (only while one plays on the phone and its app
 gives none). Each can be switched off or left closed, and is sent only what it's asked for: see Updates and Now playing below.
 
 ## Wi-Fi or the USB cable
@@ -200,8 +200,19 @@ Nyx on the phone: Settings > Music controls > YouTube pictures. Shorts tell Andr
 
 **Lyrics.** Press the microphone on Now playing to see the song's words, lit up as they're sung, in the card or over
 the whole window (the arrows button switches, and Nyx remembers which); click a line (or the dots
-under the cover) to go there. They come from the free, open [LRCLIB](https://lrclib.net): while the lyrics are open, the laptop
-asks it with the song's title, artist, album and length, and nothing else. Not every song has them.
+under the cover) to go there. While the lyrics are open, the laptop asks these services
+one after another and stops at the first that has the words timed:
+
+1. [lrc.red](https://lrc.red): timed word by word
+2. [BetterLyrics](https://betterlyrics.org): timed word by word
+3. [LyricsPlus](https://github.com/ibratabian17/lyricsplus), with a backup server
+4. [Unison](https://unison.betterlyrics.org): sent in by its community, with a backup server
+5. [LRCLIB](https://lrclib.net): a big open library
+6. [KuGou](https://www.kugou.com) (a Chinese music service): good for songs outside the English catalogue
+
+Each is sent the song's title, artist, album and length, and nothing else; like any website, it sees your internet
+address. Who the words came from shows under them. The services aren't part of Nyx, and the words belong to their
+owners. Not every song has them.
 
 Six looks, on the laptop and the phone: List, Stage, Glow, Orbit, Dots and Clock, with the cover's colour, red, white or
 your own. On the laptop 1 to 6 switch between them, Space plays and pauses, F11 goes full screen.
@@ -224,8 +235,8 @@ one-tap actions (snip, mute, lock, focus, find phone, send a file, mirror), and 
   lines, and whether it's a bar, a pill with the time and your music, or hidden until you point at the top of the screen.
 - **Hold it for 3 seconds** and it comes along with the pointer: drop it anywhere along the top of the screen. It settles
   in the middle when you let go near there.
-- **Lyrics at the top** (off until you switch it on) shows the line being sung there. It asks LRCLIB for each song you
-  play, as the lyrics player does when you open it.
+- **Lyrics at the top** (off until you switch it on) shows the line being sung there. It asks the same services (except
+  Unison) for each song you play, as the lyrics player does when you open it.
 - It gets out of the way of games and full-screen video, and never takes the keyboard unless you click into a box.
 - The clipboard list is kept in memory only, and skips what password managers copy.
 

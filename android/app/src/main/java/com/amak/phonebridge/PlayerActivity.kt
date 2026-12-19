@@ -56,6 +56,7 @@ class PlayerActivity : Activity() {
     private lateinit var scroll: ScrollView
     private lateinit var words: LinearLayout
     private lateinit var say: TextView
+    private lateinit var by: TextView
     private lateinit var stage: LyricStage
     private var coverAccent: Int? = null
 
@@ -197,6 +198,15 @@ class PlayerActivity : Activity() {
         btns.addView(play, LinearLayout.LayoutParams(dp(72), dp(72)).also { it.marginStart = dp(22); it.marginEnd = dp(22) })
         btns.addView(next, LinearLayout.LayoutParams(dp(60), dp(60)))
         controls.addView(btns, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(14) })
+        // who the words are from; Unison asks for its name and the sender's, as links
+        by = label("", 11f, dim, false).also {
+            it.gravity = Gravity.CENTER
+            it.maxLines = 2
+            it.movementMethod = android.text.method.LinkMovementMethod.getInstance()
+            it.setLinkTextColor(0xB3FFFFFF.toInt())
+            it.highlightColor = 0
+        }
+        controls.addView(by, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(8) })
         root.addView(page, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         middle.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
@@ -413,6 +423,7 @@ class PlayerActivity : Activity() {
     private fun ask() {
         lyrics = null
         stage.lyrics = null
+        by.text = ""
         words.removeAllViews()
         line = -2
         tell("Looking for the lyrics…")
@@ -437,6 +448,7 @@ class PlayerActivity : Activity() {
             else -> "No lyrics for this one."
         })
         if (l == null) return
+        by.text = credit(SongLyrics.credit(o))
         untimedNote()
         for (x in l.lines) {
             val t = label(x.text, if (l.timed) 24f else 17f, if (l.timed && (LaptopMedia.state?.length ?: 0) > 0) dim else ink, l.timed)
@@ -447,6 +459,21 @@ class PlayerActivity : Activity() {
         words.setPadding(0, dp(if (l.timed) 40 else 8), 0, dp(if (l.timed) 240 else 24))
         scroll.scrollTo(0, 0)
         follow()
+    }
+
+    private fun credit(parts: List<Pair<String, String>>): CharSequence {
+        val s = android.text.SpannableStringBuilder()
+        for ((text, url) in parts) {
+            val from = s.length
+            s.append(text)
+            if (url.isEmpty()) continue
+            s.setSpan(object : android.text.style.ClickableSpan() {
+                override fun onClick(v: View) {
+                    try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: Exception) { }
+                }
+            }, from, s.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return s
     }
 
     private fun follow() {

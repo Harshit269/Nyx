@@ -127,8 +127,8 @@ public static class IslandData
 
     // ------------------------------------------------------------------ lyrics
 
-    /// <summary>Whether the line being sung shows at the top (asked from LRCLIB, like the lyrics player).</summary>
-    public static bool LyricsOn => AppPrefs.Get("islandLyrics", false); // it sends each song's name to LRCLIB: yours to switch on
+    /// <summary>Whether the line being sung shows at the top (asked for like the lyrics player does).</summary>
+    public static bool LyricsOn => AppPrefs.Get("islandLyrics", false); // it sends each song's name to the lyrics services: yours to switch on
 
     static Lyrics? _lyrics;
     static string _lyricsFor = "";
@@ -164,7 +164,7 @@ public static class IslandData
         {
             try
             {
-                var got = await Lyrics.GetAsync(m.Title, m.Artist, m.Album, (int)Math.Round(m.Length / 1000.0), stop);
+                var got = await Lyrics.GetAsync(m.Title, m.Artist, m.Album, (int)Math.Round(m.Length / 1000.0), stop, credited: false); // one line at the top: no room for names
                 if (stop.IsCancellationRequested || key != _lyricsFor) return;
                 _lyrics = got is { Timed: true, Instrumental: false, Lines.Count: > 0 } ? got : null;
                 Tell();

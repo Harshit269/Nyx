@@ -66,8 +66,7 @@ public sealed class PhoneMic : IDisposable
             player = new Player(cable.Device);
             using var tcp = new TcpClient { NoDelay = true };
             _tcp = tcp;
-            using (var t = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
-                await tcp.ConnectAsync(phoneIp, port, t.Token);
+            await StreamDoor.ConnectAsync(tcp, phoneIp, port, _stop.Token);
             tcp.ReceiveTimeout = 10_000;
             var net = tcp.GetStream();
             Status?.Invoke("Live: in Meet, Zoom or Teams pick \"" + cable.PickInCall + "\" as the microphone.");
@@ -79,6 +78,7 @@ public sealed class PhoneMic : IDisposable
         {
             Status?.Invoke(_stop.IsCancellationRequested ? "Microphone stopped." : "The phone stopped the microphone.");
         }
+        catch (StreamDoor.Closed ex) { Status?.Invoke(ex.Message); }
         catch (Exception ex)
         {
             Status?.Invoke("Microphone stopped: " + ex.Message);

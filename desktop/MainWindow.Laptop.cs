@@ -134,6 +134,7 @@ public partial class MainWindow
         {
             var got = LaptopMediaBox.IsChecked == true && song.Title.Length > 0
                 ? await Lyrics.GetAsync(song.Title, song.Artist, song.Album, song.Seconds, CancellationToken.None) : null;
+            if (got?.From is { } by) o["by"] = new JsonObject { ["name"] = by.Name, ["url"] = by.Url, ["who"] = by.Who, ["whoUrl"] = by.WhoUrl };
             if (got == null) o["none"] = true;
             else if (got.Instrumental) o["instrumental"] = true;
             else

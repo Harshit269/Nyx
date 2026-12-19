@@ -11,10 +11,9 @@ public static class HandsFree
 {
     static PhoneLineTransportDevice? _device;
 
-    const string NeedsInstall =
-        "Windows only hands call audio to an installed app, and this copy of Nyx is running straight from its build folder. " +
-        "Turn on Settings > System > For developers > Developer Mode, then run register-package.ps1 in the desktop folder " +
-        "and open Nyx from the Start menu. Calls can still be answered and placed from here meanwhile; the sound stays on the phone.";
+    public const string NeedsInstall =
+        "You can answer, dial and hang up from here; the sound stays on your phone. Windows only passes call sound to apps " +
+        "installed from a package, and the Nyx download is a single file.";
 
     /// <summary>True when Nyx runs as an installed (packaged) app, which call audio requires.</summary>
     public static bool IsInstalledApp

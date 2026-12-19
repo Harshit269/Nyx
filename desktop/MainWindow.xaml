@@ -304,7 +304,7 @@
                                                 <local:LineIcon Data="M5 4l10 8-10 8V4z M19 5v14" Width="16" Height="16"/>
                                             </Button>
                                             <Button x:Name="LyricsBtn" Style="{StaticResource Btn}" Width="46" Height="46" Tag="23" Padding="0" Margin="20,0,0,0" Click="Lyrics_Click" Visibility="Collapsed"
-                                                    ToolTip="Lyrics (from lrclib.net)" AutomationProperties.Name="Lyrics">
+                                                    ToolTip="Lyrics" AutomationProperties.Name="Lyrics">
                                                 <local:LineIcon Data="M21 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0z M11.6 5.6l6.9 6.9 M11.2 9.6 3.6 17.5a1.7 1.7 0 0 0 0 2.4l.5.5a1.7 1.7 0 0 0 2.4 0l7.9-7.6" Width="18" Height="18"/>
                                             </Button>
                                         </StackPanel>
@@ -924,7 +924,7 @@
 
                         <Border Grid.Row="1" Style="{StaticResource TileBox}" Margin="6">
                             <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="Use this laptop" VerticalAlignment="Center" Margin="16,0,0,0" Click="HandsFree_Click"/>
+                                <Button DockPanel.Dock="Right" x:Name="HandsFreeBtn" Content="Use this laptop" VerticalAlignment="Center" Margin="16,0,0,0" Click="HandsFree_Click"/>
                                 <StackPanel>
                                     <TextBlock Text="Call audio" Style="{StaticResource Cap}"/>
                                     <TextBlock x:Name="AudioStatus" Style="{StaticResource Sub}" Margin="0,4,0,0"
@@ -1429,7 +1429,7 @@
                                             <CheckBox x:Name="IslandLyricsBox" Margin="0,18,0,0" Click="IslandOption_Click">
                                                 <StackPanel>
                                                     <TextBlock Text="Lyrics at the top" TextWrapping="Wrap"/>
-                                                    <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="The line being sung, while a song plays on this laptop. Nyx asks LRCLIB for the lyrics, as the lyrics player does."/>
+                                                    <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="The line being sung, while a song plays on this laptop. Nyx asks the lyrics services for each song, as the lyrics player does."/>
                                                 </StackPanel>
                                             </CheckBox>
                                             <CheckBox x:Name="IslandLyricsBarBox" Margin="28,14,0,0" Click="IslandOption_Click" IsEnabled="{Binding IsChecked, ElementName=IslandLyricsBox}">

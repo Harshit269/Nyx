@@ -108,8 +108,7 @@ public sealed class SecondScreen : IDisposable
         {
             using var tcp = new TcpClient { NoDelay = true, SendBufferSize = 1 << 20 };
             _tcp = tcp;
-            using (var t = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
-                await tcp.ConnectAsync(phoneIp, port, t.Token);
+            await StreamDoor.ConnectAsync(tcp, phoneIp, port, _stop.Token);
             var net = tcp.GetStream();
             Status?.Invoke("On your phone: " + target.Name + ", " + target.Bounds.Width + "×" + target.Bounds.Height);
 
@@ -123,6 +122,7 @@ public sealed class SecondScreen : IDisposable
         {
             Status?.Invoke(_stop.IsCancellationRequested ? "Stopped." : "The phone closed the second screen.");
         }
+        catch (StreamDoor.Closed ex) { Status?.Invoke(ex.Message); }
         catch (Exception ex)
         {
             Status?.Invoke("Second screen stopped: " + ex.Message);
@@ -219,7 +219,7 @@ public sealed class SecondScreen : IDisposable
             if (dup != null)
             {
                 // waits for the display to change (the pointer moving counts): no polling
-                int hr = dup.Next(first ? 0 : 100, grab);
+                int hr = dup.Next(first ? 500 : 100, grab); // a still display can take a moment to hand over its first picture
                 if (hr == 0) { got = true; if (++dupGood > 200) dupFailures = 0; } // it has worked for a while: forget earlier trouble
                 else if (hr == DesktopDup.Timeout && !first) got = false;
                 else
@@ -541,7 +541,11 @@ public sealed class SecondScreen : IDisposable
         try
         {
             foreach (var w in ListWindows(target.Bounds).Where(w => w.OnPhone))
+            {
+                var others = Companions(new IntPtr(w.Id), target.Bounds, toPhone: false);
                 MoveWindowBack(w.Id);
+                if (System.Windows.Forms.Screen.PrimaryScreen is { } to) foreach (var o in others) Place(o, to.WorkingArea);
+            }
             using (PerMonitorDpi())
                 if (GetCursorPos(out var c) && target.Bounds.Contains(c.X, c.Y))
                 {
@@ -583,6 +587,9 @@ public sealed class SecondScreen : IDisposable
     public static bool IsVirtualName(string adapter) =>
         adapter.Contains("Virtual Display", StringComparison.OrdinalIgnoreCase) ||
         adapter.Contains("IddSampleDriver", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The virtual display's driver is here, even while Windows has the display switched off.</summary>
+    public static bool HasDriver() => Adapters().Any(a => IsVirtualName(a.Name));
 
     static List<(string Device, string Name)> Adapters()
     {
@@ -669,13 +676,71 @@ public sealed class SecondScreen : IDisposable
             if (main == null) return false;
             dest = main.WorkingArea;
         }
+        var others = Companions(h, phone, toPhone);
         ShowWindow(h, 9);  // SW_RESTORE: a maximised window can't be moved
         GetWindowRect(h, out var r);
         int w = Math.Min(r.Right - r.Left, dest.Width), hgt = Math.Min(r.Bottom - r.Top, dest.Height);
         SetWindowPos(h, IntPtr.Zero, dest.Left + (dest.Width - w) / 2, dest.Top + (dest.Height - hgt) / 2, w, hgt, 0x0004 /* NOZORDER */);
         ShowWindow(h, 3);  // SW_MAXIMIZE, on the display it now sits on
+        foreach (var o in others) Place(o, dest);
         SetForegroundWindow(h);
-        return true;
+        // a window of a program run as administrator doesn't take orders from Nyx
+        return OnDisplay(h, phone) == toPhone && !others.Any(o => IsWindow(o) && OnDisplay(o, phone) != toPhone);
+    }
+
+    /// <summary>The phone's Windows button: a window over to the phone, or back to the laptop. False when it wouldn't go.</summary>
+    public bool Carry(long id, bool toPhone)
+    {
+        // sent back: what that app opens next belongs on the laptop too, so a tap just before doesn't count
+        if (!toPhone) Interlocked.Exchange(ref _expectUntil, 0);
+        if (MoveWindow(id, _bounds, toPhone)) return true;
+        Thread.Sleep(300); // a busy app can be slow to follow: once more
+        bool ok = MoveWindow(id, _bounds, toPhone);
+        if (!ok) Diag.Log("second screen: a window wouldn't go " + (toPhone ? "to the phone" : "back to the laptop"));
+        return ok;
+    }
+
+    /// <summary>
+    /// What has to travel with a window: its dialogs, which Windows doesn't move along with it.
+    /// On the way back also the app's small windows the phone's list doesn't show (a mini player,
+    /// a tool palette): left behind, there'd be no way to send them.
+    /// </summary>
+    static List<IntPtr> Companions(IntPtr main, Rectangle phone, bool toPhone)
+    {
+        var found = new List<IntPtr>();
+        GetWindowThreadProcessId(main, out uint app);
+        GetWindowThreadProcessId(GetShellWindow(), out uint shell); // its taskbar and desktop stay where they are
+        bool wholeApp = !toPhone && app != shell && app != (uint)Environment.ProcessId;
+        EnumWindows((h, _) => { try { if (Goes(h)) found.Add(h); } catch { } return true; }, IntPtr.Zero);
+        return found;
+
+        bool Goes(IntPtr h)
+        {
+            if (h == main || !IsWindowVisible(h) || OnDisplay(h, phone) == toPhone) return false;
+            if (DwmGetWindowAttribute(h, 14 /* DWMWA_CLOAKED */, out int cloaked, 4) == 0 && cloaked != 0) return false;
+            GetWindowRect(h, out var r);
+            if (r.Right - r.Left < 40 || r.Bottom - r.Top < 40) return false;
+            var owner = GetWindow(h, 4 /* GW_OWNER */);
+            for (int i = 0; i < 8 && owner != IntPtr.Zero; i++, owner = GetWindow(owner, 4)) if (owner == main) return true;
+            if (!wholeApp || GetWindow(h, 4) != IntPtr.Zero) return false;
+            GetWindowThreadProcessId(h, out uint pid);
+            bool listed = (GetWindowLongPtr(h, -20).ToInt64() & 0x80) == 0 && GetWindowTextLength(h) > 0;
+            return pid == app && !listed;
+        }
+    }
+
+    static bool OnDisplay(IntPtr h, Rectangle display)
+    {
+        GetWindowRect(h, out var r);
+        return display.Contains((r.Left + r.Right) / 2, (r.Top + r.Bottom) / 2);
+    }
+
+    /// <summary>Puts a dialog or small window in the middle of a display, its size kept where it fits.</summary>
+    static void Place(IntPtr h, Rectangle d)
+    {
+        GetWindowRect(h, out var r);
+        int w = Math.Min(r.Right - r.Left, d.Width), hgt = Math.Min(r.Bottom - r.Top, d.Height);
+        SetWindowPos(h, IntPtr.Zero, d.Left + (d.Width - w) / 2, d.Top + (d.Height - hgt) / 2, w, hgt, 0x0014 /* NOZORDER|NOACTIVATE */);
     }
 
     /// <summary>Asks Windows to extend the desktop again (it falls back to one screen after sleep or a restart).</summary>
@@ -697,6 +762,7 @@ public sealed class SecondScreen : IDisposable
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc cb, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
     [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr h, int index);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int max);

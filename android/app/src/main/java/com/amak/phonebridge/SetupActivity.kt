@@ -81,7 +81,14 @@ class SetupActivity : Activity() {
         val go = label("Continue", 16f, P.onInk, true)
         go.gravity = Gravity.CENTER
         go.background = RippleDrawable(ColorStateList.valueOf(P.text2), shape(P.ink, 28), null)
-        go.setOnClickListener { finish() }
+        go.setOnClickListener {
+            // "Link to the laptop" was allowed above: have it on already, not behind one more button
+            if (steps.firstOrNull()?.let { s -> done(s) } == true && LinkService.instance == null && Pairing.count(this) == 0) try {
+                startForegroundService(Intent(this, LinkService::class.java))
+                BridgeRestart.remember(this, true)
+            } catch (e: Exception) {}
+            finish()
+        }
         page.addView(go, LinearLayout.LayoutParams(-1, dp(56)).also { it.setMargins(dp(20), dp(8), dp(20), dp(16)) })
         setContentView(page)
         getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("welcomed", true).apply()

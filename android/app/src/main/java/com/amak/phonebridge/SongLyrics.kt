@@ -26,6 +26,17 @@ class SongLyrics(val lines: List<Line>, val timed: Boolean) {
     }
 
     companion object {
+        /** "Lyrics from Unison · submitted by someone": each piece and the page it opens ("" for plain words). */
+        fun credit(o: JSONObject): List<Pair<String, String>> {
+            val b = o.optJSONObject("by") ?: return emptyList()
+            fun link(k: String) = b.optString(k).takeIf { it.startsWith("https://") && it.length <= 300 } ?: ""
+            val name = b.optString("name").take(60)
+            if (name.isEmpty()) return emptyList()
+            val who = b.optString("who").take(60)
+            return listOf("Lyrics from " to "", name to link("url")) +
+                if (who.isEmpty()) emptyList() else listOf(" · submitted by " to "", who to link("whoUrl"))
+        }
+
         fun parse(o: JSONObject): SongLyrics? {
             val a = o.optJSONArray("lines") ?: return null
             val lines = (0 until minOf(a.length(), 1000)).mapNotNull { a.optJSONObject(it) }.map { l ->

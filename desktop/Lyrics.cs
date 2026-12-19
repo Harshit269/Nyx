@@ -8,10 +8,10 @@ using System.Text.RegularExpressions;
 namespace PhoneBridge;
 
 /// <summary>
-/// A song's lyrics from LRCLIB (lrclib.net: free and open, no account). Asked only while the lyrics are
-/// open, with the song's title, artist, album and length and nothing else.
+/// A song's lyrics, and reading the two kinds of file LRCLIB has (the other services are in LyricsSources.cs).
+/// Asked for only while the lyrics are open or the island shows them.
 /// </summary>
-public sealed class Lyrics
+public sealed partial class Lyrics
 {
     /// <summary>Times are in milliseconds; a word's end is the next one's start.</summary>
     public sealed record Word(string Text, int Start);
@@ -22,10 +22,11 @@ public sealed class Lyrics
     public bool Timed { get; init; }
     public bool Instrumental { get; init; }
 
+    static readonly Credit Lrclib = new("LRCLIB", "https://lrclib.net");
     const string Api = "https://lrclib.net/api/";
     const int MaxAnswer = 4_000_000;
     static readonly HttpClient Http = MakeHttp();
-    static readonly Dictionary<string, Lyrics> Cache = new(); // UI thread only
+    static readonly Dictionary<string, Lyrics?> Cache = new(); // UI thread only
 
     static HttpClient MakeHttp()
     {
@@ -34,26 +35,34 @@ public sealed class Lyrics
         return h;
     }
 
-    /// <summary>Null when there are none. Throws when LRCLIB can't be reached.</summary>
-    public static async Task<Lyrics?> GetAsync(string title, string artist, string album, int seconds, CancellationToken stop)
+    /// <summary>
+    /// Null when nobody has them. Throws when no service can be reached. Without <paramref name="credited"/>
+    /// (there's no room to say who sent them in), Unison isn't asked: it wants that shown.
+    /// </summary>
+    public static async Task<Lyrics?> GetAsync(string title, string artist, string album, int seconds, CancellationToken stop, bool credited = true)
     {
         string key = title + "\n" + artist + "\n" + seconds;
-        if (Cache.TryGetValue(key, out var had)) return had;
+        if (Cache.TryGetValue(key, out var had) && (credited || had?.From?.Name != Unison)) return had;
         if (!CanAsk(title, artist)) return null; // a reel or a video: nobody to look under
-        Lyrics? best = null;
-        if (seconds is > 0 and <= LongestSong)
-        {
-            var q = $"get?track_name={E(title)}&artist_name={E(artist)}&duration={seconds}" + (album.Length > 0 ? "&album_name=" + E(album) : "");
-            best = Read(await Ask(q, stop) as JsonObject);
-        }
-        if (best is not { Timed: true } and not { Instrumental: true })
-        {
-            var all = await Ask($"search?track_name={E(Bare(title))}&artist_name={E(FirstArtist(artist))}", stop) as JsonArray;
-            best = Pick(all, title, artist, seconds) ?? best;
-        }
-        if (best == null) return null;
+        var ask = credited ? Sources : Sources.Where(s => s.Name != Unison).ToArray();
+        var best = await AskAll(ask, new(title, artist, album, seconds), OneSource, AllSources, stop);
+        // "none" is remembered too, once everybody was asked: six services needn't hear of every video twice
+        if (best == null && (!credited || Sources.Any(s => IsResting(s.Name)))) return null;
         if (Cache.Count > 30) Cache.Clear();
         return Cache[key] = best;
+    }
+
+    static async Task<Lyrics?> AskLrclib(Wanted w, CancellationToken stop)
+    {
+        Lyrics? best = null;
+        if (w.Seconds is > 0 and <= LongestSong)
+        {
+            var q = $"get?track_name={E(w.Title)}&artist_name={E(w.Artist)}&duration={w.Seconds}" + (w.Album.Length > 0 ? "&album_name=" + E(w.Album) : "");
+            best = Read(await GetJson(Api + q, stop) as JsonObject);
+        }
+        if (best is { Timed: true } or { Instrumental: true }) return best;
+        var all = await GetJson(Api + $"search?track_name={E(Bare(w.Title))}&artist_name={E(FirstArtist(w.Artist))}", stop) as JsonArray;
+        return Pick(all, w.Title, w.Artist, w.Seconds) ?? best;
     }
 
     /// <summary>LRCLIB refuses an exact look-up for anything longer (in seconds).</summary>
@@ -61,19 +70,10 @@ public sealed class Lyrics
 
     internal static bool CanAsk(string title, string artist) => title.Trim().Length > 0 && FirstArtist(artist).Length > 0;
 
-    /// <summary>LRCLIB's "there's none" and "that's not a song": asking again gets the same answer.</summary>
+    /// <summary>A service's "there's none" and "that's not a song": asking again gets the same answer.</summary>
     internal static bool SaysNone(HttpStatusCode c) => c is HttpStatusCode.NotFound or HttpStatusCode.BadRequest;
 
     static string E(string s) => Uri.EscapeDataString(s.Length > 200 ? s[..200] : s);
-
-    static async Task<JsonNode?> Ask(string what, CancellationToken stop)
-    {
-        using var r = await Http.GetAsync(Api + what, stop);
-        if (SaysNone(r.StatusCode)) return null;
-        r.EnsureSuccessStatusCode();
-        var text = await r.Content.ReadAsStringAsync(stop);
-        return await Task.Run(() => JsonNode.Parse(text), stop); // a search can be megabytes: not on the window's thread
-    }
 
     // ------------------------------------------------------------------ which song
 
@@ -99,11 +99,12 @@ public sealed class Lyrics
     internal static string Bare(string title)
     {
         var t = Regex.Replace(title, @"\s*[\(\[](feat|ft|with)\b[^\)\]]*[\)\]]", "", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\s*[\(\[]from\s+[""“'][^\)\]]*[\)\]]|\s+[-–]\s+from\s+[""“'].*$", "", RegexOptions.IgnoreCase); // Song (From "A Film")
         t = Regex.Replace(t, @"\s+[-–]\s+[^-–]*\b(remaster|remastered|mono|stereo|single version|album version|radio edit)\b.*$", "", RegexOptions.IgnoreCase);
         return t.Trim().Length > 0 ? t.Trim() : title.Trim();
     }
 
-    internal static string FirstArtist(string a) => a.Split(new[] { ", ", "; ", " & ", " feat. ", " ft. " }, StringSplitOptions.None)[0].Trim();
+    internal static string FirstArtist(string a) => a.Split(new[] { ", ", "; ", "、", " & ", " feat. ", " ft. ", " - Topic" }, StringSplitOptions.None)[0].Trim();
 
     static string Plain(string s) => Regex.Replace(s.Normalize(NormalizationForm.FormKC), @"\s+", " ").Trim().ToLowerInvariant();
 
@@ -115,12 +116,12 @@ public sealed class Lyrics
     internal static Lyrics? Read(JsonObject? o)
     {
         if (o == null) return null;
-        if (o["instrumental"] is JsonValue v && v.TryGetValue(out bool i) && i) return new Lyrics { Instrumental = true };
+        if (o["instrumental"] is JsonValue v && v.TryGetValue(out bool i) && i) return new Lyrics { Instrumental = true, From = Lrclib };
         var lines = WordTimed(S(o, "lyricsfile"));
         if (lines.Count == 0) lines = LineTimed(S(o, "syncedLyrics"));
-        if (lines.Count > 0) return new Lyrics { Lines = lines, Timed = true };
+        if (lines.Count > 0) return new Lyrics { Lines = lines, Timed = true, From = Lrclib };
         var plain = S(o, "plainLyrics").Replace("\r", "").Split('\n').Take(1000).Select(t => new Line(Cut(t.Trim()), 0, 0, Array.Empty<Word>())).ToList();
-        return plain.Any(l => l.Text.Length > 0) ? new Lyrics { Lines = plain } : null;
+        return plain.Any(l => l.Text.Length > 0) ? new Lyrics { Lines = plain, From = Lrclib } : null;
     }
 
     static string Cut(string s) => s.Length > 300 ? s[..300] : s;

@@ -31,8 +31,7 @@ public sealed class PhoneAudio : IDisposable
             player = new PhoneMic.Player(PhoneMic.DefaultOutput, channels: 2);
             using var tcp = new TcpClient { NoDelay = true };
             _tcp = tcp;
-            using (var t = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
-                await tcp.ConnectAsync(phoneIp, port, t.Token);
+            await StreamDoor.ConnectAsync(tcp, phoneIp, port, _stop.Token);
             tcp.ReceiveTimeout = 0; // silence on the phone sends nothing for a while; that's fine
             var net = tcp.GetStream();
             Status?.Invoke("Playing your phone's sound here. Some apps (calls, some streaming apps) don't allow it.");
@@ -44,6 +43,7 @@ public sealed class PhoneAudio : IDisposable
         {
             Status?.Invoke(_stop.IsCancellationRequested ? "Phone audio stopped." : "The phone stopped sending its sound.");
         }
+        catch (StreamDoor.Closed ex) { Status?.Invoke(ex.Message); }
         catch (Exception ex)
         {
             Status?.Invoke("Phone audio stopped: " + ex.Message);

@@ -320,7 +320,8 @@ class LinkService : Service() {
         val commit = LinkCipher.unb64(first.getString("commit"))
         // only when you pressed Pair (or have Nyx open with nothing paired): no one can make it ask
         if (!Announce.mayPair(Pairing.count(this))) { line(JSONObject().put("t", "nyx_pair_no").put("why", "closed")); return }
-        if (commit.size != 32 || recentlyDenied("wifi:$laptopId")) return
+        if (commit.size != 32) return
+        if (recentlyDenied("wifi:$laptopId")) { line(JSONObject().put("t", "nyx_pair_no").put("why", "denied")); return }
 
         val keys = PairCrypto.newKeyPair()
         val pubPhone = PairCrypto.publicBytes(keys)
@@ -350,6 +351,9 @@ class LinkService : Service() {
     /** Called from the notification buttons and the main screen. */
     /** Devices you said no to are not allowed to ask again for 10 minutes (no prompt spam). */
     private val deniedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** You pressed Pair yourself: a Deny from before (a slip, or the wrong moment) no longer counts. */
+    fun forgiveDenied() = deniedUntil.clear()
 
     fun recentlyDenied(address: String) = (deniedUntil[address] ?: 0L) > System.currentTimeMillis()
 
@@ -932,6 +936,7 @@ class LinkService : Service() {
             "screen_windows" -> c.optJSONArray("items")?.let { ScreenActivity.windows(it) }
             "screen_apps" -> c.optJSONArray("items")?.let { ScreenActivity.apps(it) }
             "screen_launched" -> ScreenActivity.launched(c.optBoolean("ok"), c.optString("name"))
+            "screen_moved" -> ScreenActivity.moved(c.optBoolean("ok"), c.optBoolean("back"))
             "screen_error" -> ScreenActivity.stopFromLaptop(c.optString("msg").take(300))
             "get_notifs" -> {
                 val nl = NotifListener.instance

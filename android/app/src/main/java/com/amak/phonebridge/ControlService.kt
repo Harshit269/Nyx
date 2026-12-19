@@ -35,45 +35,84 @@ object ControlSwitch {
      * switch page can't be opened directly: Android keeps that for system apps.)
      */
     fun openSwitch(c: android.app.Activity) {
-        val listed = c.packageManager.getComponentEnabledSetting(ComponentName(c, ControlService::class.java)) ==
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-        present(c, true) // listed again so it can be switched on
-        val go = Runnable {
+        // listed again so it can be switched on; the page opens once Android really lists it
+        present(c, true) {
             if (!c.isFinishing) try { c.startActivity(android.content.Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) {}
         }
-        // Android needs a moment to notice a service that was just listed, or the list won't show it yet
-        if (listed) go.run() else android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(go, 900)
     }
 
-    @Volatile private var pendingOn: Runnable? = null
-    private fun turnOn(c: Context): Runnable {
-        val app = c.applicationContext
-        return Runnable { write(app, true) }.also { pendingOn = it }
-    }
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private var turn = 0 // the newest on or off: anything an older one still had planned is dropped
 
-    /** Makes the service exist (listed by Android) or not. Any app may do this to its own parts. */
-    fun present(c: Context, on: Boolean) {
+    /** Whether Android's own list of accessibility services has ours right now. */
+    private fun listed(c: Context): Boolean = try {
+        c.getSystemService(android.view.accessibility.AccessibilityManager::class.java).installedAccessibilityServiceList
+            .any { it.resolveInfo?.serviceInfo?.let { s -> s.packageName == c.packageName && s.name == ControlService::class.java.name } == true }
+    } catch (e: Exception) { false }
+
+    /**
+     * Android 14 and older read that list again only when a whole app changes, not when one part of
+     * it does: there, a service that was just made to exist stayed unknown (so the laptop's clicks
+     * went nowhere) and one just hidden stayed listed (so payment apps still refused to run), until
+     * some other app was updated or the phone restarted. An app may mark itself as "enabled" where it
+     * was "enabled by default": the same thing, but Android counts it as the app changing.
+     */
+    private fun nudge(c: Context) {
         try {
-            c.packageManager.setComponentEnabledSetting(ComponentName(c, ControlService::class.java),
-                if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                PackageManager.DONT_KILL_APP)
-        } catch (e: Exception) {}
+            val pm = c.packageManager
+            val now = pm.getApplicationEnabledSetting(c.packageName)
+            pm.setApplicationEnabledSetting(c.packageName,
+                if (now == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP)
+        } catch (e: Exception) { android.util.Log.w("Nyx", "control: " + e.javaClass.simpleName) }
     }
 
     /**
-     * On: make it exist, then switch it on a moment later (Android has to notice it first).
+     * Makes the service exist (listed by Android) or not; any app may do this to its own parts.
+     * [then] runs once Android's list agrees, or after two seconds if it never does.
+     */
+    fun present(c: Context, on: Boolean, then: () -> Unit = {}) {
+        val app = c.applicationContext
+        try {
+            app.packageManager.setComponentEnabledSetting(ComponentName(app, ControlService::class.java),
+                if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP)
+        } catch (e: Exception) {}
+        main.post {
+            val mine = ++turn
+            var tries = 0
+            main.post(object : Runnable {
+                override fun run() {
+                    if (mine != turn) return
+                    if (listed(app) == on || tries >= 14) { then(); return }
+                    if (tries == 3 || tries == 8) nudge(app) // it has had its moment to notice by itself
+                    tries++
+                    main.postDelayed(this, 150)
+                }
+            })
+        }
+    }
+
+    /**
+     * On: make it exist, then switch it on as soon as Android lists it.
      * Off: switch it off and make it disappear again. False when Nyx isn't allowed to switch it.
      */
     fun set(c: Context, on: Boolean): Boolean {
         if (on) {
-            present(c, true)
-            if (!canToggle(c)) return false
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(turnOn(c), 700)
+            val app = c.applicationContext
+            if (!canToggle(c)) { present(c, true); return false }
+            present(c, true) {
+                // marked on but not running: writing the same thing again changes nothing for Android,
+                // so it goes off first
+                if (ControlService.instance == null && ControlService.enabled(app)) {
+                    write(app, false)
+                    val mine = turn
+                    main.postDelayed({ if (mine == turn) write(app, true) }, 400)
+                } else write(app, true)
+            }
             return true
         }
         if (!canToggle(c)) return false // without the permission it's the user's own switch: leave it
-        pendingOn?.let { android.os.Handler(android.os.Looper.getMainLooper()).removeCallbacks(it) } // a mirror that ended at once
-        pendingOn = null
         val ok = write(c, false)
         present(c, false)
         return ok

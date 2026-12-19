@@ -49,31 +49,51 @@ public sealed class BridgeClient
     /// <summary>"Wi-Fi", "USB" or "Bluetooth" while connected, otherwise empty.</summary>
     public string Kind => _link?.Kind ?? "";
 
+    /// <summary>
+    /// The phone's address on a Wi-Fi link: the one that demonstrably works. (With a hotspot or a VPN
+    /// on, the address a phone reports for itself can be another one.) Empty otherwise.
+    /// </summary>
+    public string Address
+    {
+        get
+        {
+            try { return _link is { Kind: "Wi-Fi", Owner: TcpClient t } && t.Client.RemoteEndPoint is System.Net.IPEndPoint e ? e.Address.MapToIPv4().ToString() : ""; }
+            catch { return ""; } // it closed this moment
+        }
+    }
+
     /// <summary>True for a Wi-Fi link that passed the pairing handshake.</summary>
     public bool IsVerified => _link?.Cipher != null;
 
-    public static async Task<List<DeviceEntry>> GetPairedDevicesAsync()
+    const string KindOfDevice = "System.Devices.Aep.Bluetooth.Cod.Major";
+
+    /// <summary>Paired phones. Sure is false when Windows couldn't say which of them are phones.</summary>
+    public static async Task<(List<DeviceEntry> Devices, bool Sure)> GetPairedDevicesAsync()
     {
         // only phones: controllers and earbuds are paired too, and can never run Nyx
         var phones = new List<DeviceEntry>();
         var unknown = new List<DeviceEntry>();
         string selector = BluetoothDevice.GetDeviceSelectorFromPairingState(true);
-        var infos = await DeviceInformation.FindAllAsync(selector);
+        var infos = await DeviceInformation.FindAllAsync(selector, [KindOfDevice]);
         foreach (var info in infos)
         {
             var entry = new DeviceEntry(info.Id, string.IsNullOrEmpty(info.Name) ? "(unnamed)" : info.Name);
-            BluetoothMajorClass? major = null;
-            try
-            {
-                using var bt = await BluetoothDevice.FromIdAsync(info.Id);
-                major = bt?.ClassOfDevice.MajorClass;
-            }
-            catch { }
+            // what Windows wrote down when they paired: there even while the device is off or away,
+            // when opening it fails and earbuds used to end up in this list
+            BluetoothMajorClass? major = info.Properties.TryGetValue(KindOfDevice, out var kind) && kind != null
+                ? (BluetoothMajorClass)Convert.ToInt32(kind) : null;
+            if (major == null)
+                try
+                {
+                    using var bt = await BluetoothDevice.FromIdAsync(info.Id);
+                    major = bt?.ClassOfDevice.MajorClass;
+                }
+                catch { }
             if (major == BluetoothMajorClass.Phone) phones.Add(entry);
             else if (major == null || major == BluetoothMajorClass.Miscellaneous) unknown.Add(entry);
         }
         // Windows couldn't classify anything as a phone: show what we can't rule out
-        return phones.Count > 0 ? phones : unknown;
+        return phones.Count > 0 ? (phones, true) : (unknown, false);
     }
 
     // ------------------------------------------------------------ Bluetooth

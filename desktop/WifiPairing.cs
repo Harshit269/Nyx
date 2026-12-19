@@ -60,6 +60,8 @@ public sealed class WifiPairing : IDisposable
             var pub = await p.ReadAsync(t.Token);
             if (pub["t"]?.ToString() == "nyx_pair_no" && pub["why"]?.ToString() == "closed")
                 throw new InvalidDataException("On the phone, open Nyx and tap Pair first.");
+            if (pub["t"]?.ToString() == "nyx_pair_no" && pub["why"]?.ToString() == "denied")
+                throw new InvalidDataException("Deny was pressed on the phone. To pair after all, tap Pair a laptop there first.");
             if (pub["t"]?.ToString() != "nyx_pair_pub" || pub["phone"]?.ToString() != expectedPhoneId)
                 throw new InvalidDataException("The phone did not answer the pairing request.");
             byte[] pubPhone = Convert.FromBase64String(pub["pub"]!.ToString());
@@ -102,6 +104,18 @@ public sealed class WifiPairing : IDisposable
         return true;
     }
 
+    /// <summary>Finishes once the phone says no, or goes away, before you've answered here. Stays open after an Allow.</summary>
+    public async Task RefusedAsync()
+    {
+        string? line = null;
+        try { line = await (_phoneAnswer ?? Task.FromResult<string?>(null)); } catch { }
+        bool allowed = false;
+        try { allowed = line != null && (JsonNode.Parse(line) as JsonObject)?["t"]?.ToString() == "nyx_pair_ok"; } catch { }
+        if (allowed) await Task.Delay(Timeout.Infinite, _gone.Token).ContinueWith(_ => { }, TaskScheduler.Default);
+    }
+
+    readonly CancellationTokenSource _gone = new();
+
     public async Task CancelAsync()
     {
         try { await WriteAsync(new JsonObject { ["t"] = "nyx_pair_no" }, CancellationToken.None); } catch { }
@@ -113,6 +127,7 @@ public sealed class WifiPairing : IDisposable
     public void Dispose()
     {
         _disposed = true;
+        _gone.Cancel();
         CryptographicOperations.ZeroMemory(_secret);
         try { _tcp.Dispose(); } catch { }
     }

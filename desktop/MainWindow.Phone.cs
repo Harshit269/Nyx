@@ -232,7 +232,7 @@ public partial class MainWindow
             ["canNext"] = true, ["canPrev"] = true, ["art"] = DemoPicture(5, 320, 320),
             ["pos"] = 21500L, ["dur"] = 201000L, ["canSeek"] = true, ["speed"] = 1.0
         });
-        LyricsPane.Sample = _lyricsCard.Sample = new Lyrics { Timed = true, Lines = SampleLines() };
+        LyricsPane.Sample = _lyricsCard.Sample = new Lyrics { Timed = true, Lines = SampleLines(), From = new("Unison", "https://unison.betterlyrics.org", "someone", "https://unison.betterlyrics.org") };
         DemoPhotos();
     }
 

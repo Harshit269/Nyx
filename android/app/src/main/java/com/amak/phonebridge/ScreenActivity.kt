@@ -121,6 +121,12 @@ class ScreenActivity : Activity() {
             open.runOnUiThread { open.flash(if (ok) "Opening ${name.take(40)}…" else "The laptop couldn't open ${name.take(40)}.") }
         }
 
+        /** A window sent back (or brought here) went, or wouldn't. Only worth a word when it didn't. */
+        fun moved(ok: Boolean, back: Boolean) {
+            val open = current ?: return
+            if (!ok) open.runOnUiThread { open.flash(if (back) "That window wouldn't leave. Move it on the laptop." else "That window wouldn't come over. Move it on the laptop.") }
+        }
+
         /** The laptop stopped (or couldn't start): close the screen with a word why. */
         fun stopFromLaptop(why: String?) {
             pendingKey = null
@@ -210,6 +216,11 @@ class ScreenActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 30) root.setOnApplyWindowInsetsListener { _, insets ->
             val h = insets.getInsets(WindowInsets.Type.ime()).bottom
             if (h != imeH) { imeH = h; fitStage() }
+            // put away with its own arrow or a back swipe: the Keyboard button opens it again
+            val up = insets.isVisible(WindowInsets.Type.ime())
+            if (!up && imeUp) typing = false
+            imeUp = up
+            keyboardMoved()
             insets
         }
         stage.setOnTouchListener { _, ev -> onTouch(ev); true }
@@ -220,6 +231,29 @@ class ScreenActivity : Activity() {
 
     /** How much of the screen the keyboard covers (0 when it's down). */
     private var imeH = 0
+    private var imeUp = false
+    private lateinit var hideKeys: TextView
+    private var railAway = false
+
+    /** A full-size keyboard covers the rail and its Keyboard button: a button just above it puts it away. */
+    private fun keyboardMoved() {
+        // before Android 11 the keyboard's size isn't told: the button goes to the top instead
+        val full = typing && (imeH > 0 || Build.VERSION.SDK_INT < 30)
+        hideKeys.visibility = if (full && panel == null) View.VISIBLE else View.GONE
+        if (full) (hideKeys.layoutParams as FrameLayout.LayoutParams).let {
+            val grav = (if (imeH > 0) Gravity.BOTTOM else Gravity.TOP) or (if (railLeft) Gravity.START else Gravity.END)
+            val below = if (imeH > 0) imeH + px(12) else 0
+            if (it.gravity != grav || it.bottomMargin != below) { it.gravity = grav; it.bottomMargin = below; hideKeys.layoutParams = it }
+        }
+        if (full == railAway) return
+        railAway = full
+        if (full) {
+            main.removeCallbacks(tuckBar)
+            bar.animate().cancel()
+            bar.visibility = View.GONE
+            handleHit.visibility = View.GONE
+        } else if (panel == null) setBar(true)
+    }
 
     private fun fitStage() {
         val vw = root.width; val vh = root.height - imeH
@@ -418,6 +452,7 @@ class ScreenActivity : Activity() {
 
     private fun setBar(show: Boolean) {
         main.removeCallbacks(tuckBar)
+        if (railAway) return
         if (show) {
             handleHit.visibility = View.GONE
             bar.visibility = View.VISIBLE
@@ -427,6 +462,7 @@ class ScreenActivity : Activity() {
             if (soundPanel.visibility == View.VISIBLE && !soundDragging) hideSoundPanel.run()
             bar.animate().alpha(0f).translationX((if (railLeft) -px(24) else px(24)).toFloat()).setDuration(220).withEndAction {
                 bar.visibility = View.GONE
+                if (railAway) return@withEndAction
                 handleHit.visibility = View.VISIBLE
                 handle.animate().alpha(1f).setDuration(200).start()
             }.start()
@@ -686,6 +722,7 @@ class ScreenActivity : Activity() {
             val w = ordered[p]
             LinkService.instance?.send(JSONObject().put("t", "screen_move").put("id", w.id).put("back", w.here))
             closePanel()
+            if (w.here && typing) toggleKeyboard() // what's typed would follow the app to the laptop, out of sight
             flash(if (w.here) "Sent back to the laptop" else "Bringing it here…")
         }
         val sub = when {
@@ -703,7 +740,13 @@ class ScreenActivity : Activity() {
     private var typing = false
 
     private fun buildKeyboard() {
-        keys = EditText(this).apply {
+        keys = object : EditText(this) {
+            override fun onKeyPreIme(code: Int, ev: KeyEvent): Boolean {
+                // before Android 11, back puts the keyboard away without a word to this screen
+                if (code == KeyEvent.KEYCODE_BACK && ev.action == KeyEvent.ACTION_UP && typing && Build.VERSION.SDK_INT < 30) { typing = false; keyboardMoved() }
+                return super.onKeyPreIme(code, ev)
+            }
+        }.apply {
             setText(SENTINEL); setSelection(SENTINEL.length)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
             imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_NONE
@@ -743,6 +786,17 @@ class ScreenActivity : Activity() {
             }
         })
         root.addView(keys, FrameLayout.LayoutParams(px(2), px(2), Gravity.BOTTOM or Gravity.START))
+        hideKeys = TextView(this).apply {
+            text = "Hide keyboard"
+            setTextColor(Color.WHITE); textSize = 14f; gravity = Gravity.CENTER
+            setPadding(px(18), 0, px(18), 0)
+            background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF),
+                GradientDrawable().apply { cornerRadius = px(24).toFloat(); setColor(0xF5111111.toInt()); setStroke(px(1), 0x55FFFFFF) }, null)
+            elevation = px(8).toFloat()
+            visibility = View.GONE
+            setOnClickListener { if (typing) toggleKeyboard() }
+        }
+        root.addView(hideKeys, FrameLayout.LayoutParams(-2, px(48), Gravity.BOTTOM or Gravity.END).also { it.setMargins(px(14), px(12), px(14), 0) })
     }
 
     private fun pad(o: JSONObject) {
@@ -756,6 +810,7 @@ class ScreenActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 30) window.insetsController?.hide(WindowInsets.Type.ime())
             imm.hideSoftInputFromWindow(keys.windowToken, 0)
             typing = false
+            keyboardMoved()
             barTouched()
             return
         }
@@ -766,6 +821,7 @@ class ScreenActivity : Activity() {
         keys.post {
             if (Build.VERSION.SDK_INT >= 30) window.insetsController?.show(WindowInsets.Type.ime())
             else imm.showSoftInput(keys, InputMethodManager.SHOW_FORCED)
+            keyboardMoved()
         }
         flash("Type here: it goes to what's selected on this screen")
     }

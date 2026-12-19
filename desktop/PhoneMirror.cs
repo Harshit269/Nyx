@@ -31,6 +31,10 @@ public sealed class PhoneMirror : IDisposable
     /// <summary>Pictures shown per second, for the window's corner (updated once a second).</summary>
     public int Fps { get; private set; }
     public event Action? Ended;
+    /// <summary>The phone's picture has a way here (before this, nothing is being mirrored yet).</summary>
+    public event Action? Began;
+    /// <summary>Why it never started, in words; null if it did.</summary>
+    public string? Problem { get; private set; }
 
     public async Task RunAsync(string phoneIp, int port)
     {
@@ -39,11 +43,12 @@ public sealed class PhoneMirror : IDisposable
         {
             using var tcp = new TcpClient { NoDelay = true, ReceiveBufferSize = 1 << 20 };
             _tcp = tcp;
-            using (var t = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
-                await tcp.ConnectAsync(phoneIp, port, t.Token);
+            await StreamDoor.ConnectAsync(tcp, phoneIp, port, _stop.Token);
+            Began?.Invoke();
             var net = tcp.GetStream();
             await Task.Factory.StartNew(() => Pump(net), _stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
+        catch (StreamDoor.Closed ex) { Problem = ex.Message; }
         catch (Exception ex) when (!_stop.IsCancellationRequested) { Diag.Log("mirror: stopped by " + ex.GetType().Name + ": " + ex.Message); }
         catch { }
         finally
@@ -233,6 +238,7 @@ public sealed class MirrorWindow : Window
 
     readonly Grid _stage = new();
     bool _control;
+    public bool Control => _control;
 
     /// <summary>The phone just allowed control: clicks work from now on, no restart needed.</summary>
     public void ControlOn()
@@ -254,7 +260,7 @@ public sealed class MirrorWindow : Window
     System.Windows.Threading.DispatcherTimer? _hintTimer;
 
     /// <summary>The two ways to let the laptop press things on the phone.</summary>
-    public const string NoControl = "On the phone, open Nyx > Allow laptop control and follow it. Or plug the phone in by USB once, " +
+    public const string NoControl = "On the phone, open Nyx > Settings > Allow laptop control and follow it. Or plug the phone in by USB once, " +
                                     "with USB debugging on, and Nyx sets it up by itself.";
 
     /// <summary>Shows a note over the bottom of the phone for a few seconds; null hides it.</summary>

@@ -85,4 +85,28 @@ public class SecondScreenTests
         Assert.Equal(new Point(1920, 1079), SecondScreen.Map(display, -3, 9));
         Assert.True(display.Contains(SecondScreen.Map(display, double.NaN, double.PositiveInfinity)));
     }
+
+    [Fact]
+    public void An_app_sent_back_takes_its_dialog_along()
+    {
+        // a corner of the main screen stands in for the phone's display
+        var phone = new Rectangle(0, 0, 420, 320);
+        bool went = false, dialogLeft = true;
+        var ui = new Thread(() =>
+        {
+            using var app = new System.Windows.Forms.Form { Text = "Nyx test app", StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = new Rectangle(10, 10, 300, 220), ShowInTaskbar = false };
+            using var dialog = new System.Windows.Forms.Form { Text = "Nyx test dialog", StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = new Rectangle(40, 40, 200, 150), ShowInTaskbar = false };
+            app.Show();
+            dialog.Show(app);
+            System.Windows.Forms.Application.DoEvents();
+            went = SecondScreen.MoveWindow(app.Handle.ToInt64(), phone, toPhone: false);
+            System.Windows.Forms.Application.DoEvents();
+            dialogLeft = phone.Contains(dialog.Left + dialog.Width / 2, dialog.Top + dialog.Height / 2);
+        });
+        ui.SetApartmentState(ApartmentState.STA);
+        ui.Start();
+        ui.Join();
+        Assert.True(went);
+        Assert.False(dialogLeft);
+    }
 }
