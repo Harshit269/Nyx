@@ -223,9 +223,10 @@ object PhotoShare {
         val f = FileShare.open(ctx, uri) ?: return@post
         val laptop = Pairing.current(ctx)?.second?.optString("name")?.ifEmpty { null } ?: "your laptop"
         var sent = ""
+        var on: Link? = null
         val problem = FileShare.send(ctx, f, laptop, quiet = true) { msg ->
-            if (msg.optString("t") == "file_start") { msg.put("req", req.take(40)); sent = msg.optString("id"); fetching[sent] = true }
-            svc.sendNow(msg)
+            if (msg.optString("t") == "file_start") { msg.put("req", req.take(40)); sent = msg.optString("id"); fetching[sent] = true; on = svc.currentLink() }
+            svc.sendNow(msg, on)
         }
         if (problem != null) fetching.remove(sent)
     }

@@ -26,8 +26,19 @@ class NotifListener : NotificationListenerService() {
          * ask it to bind again so notifications start flowing without a phone restart.
          */
         fun rebindIfNeeded(c: Context) {
-            if (instance == null && hasAccess(c))
-                try { requestRebind(ComponentName(c, NotifListener::class.java)) } catch (e: Exception) {}
+            if (instance != null || !hasAccess(c)) return
+            val me = ComponentName(c, NotifListener::class.java)
+            try { requestRebind(me) } catch (e: Exception) {}
+            // requestRebind is meant for a listener that unbound itself: after an OEM kill it often
+            // does nothing. Still unbound a few seconds on? Switch the component off and on again,
+            // which makes Android bind it afresh (access stays on).
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                if (instance == null && hasAccess(c)) try {
+                    val pm = c.packageManager
+                    pm.setComponentEnabledSetting(me, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.DONT_KILL_APP)
+                    pm.setComponentEnabledSetting(me, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, android.content.pm.PackageManager.DONT_KILL_APP)
+                } catch (e: Exception) {}
+            }, 5000)
         }
     }
 
@@ -52,6 +63,7 @@ class NotifListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         instance = null
+        rebindIfNeeded(applicationContext) // otherwise notifications stay dead until a restart
     }
 
     /** Everything currently in the notification shade, oldest first, so the laptop list matches the phone. */

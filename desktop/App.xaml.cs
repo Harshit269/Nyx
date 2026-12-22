@@ -30,6 +30,12 @@ public partial class App : Application
         }
 
         // started as admin by "Get the virtual display": install the driver, nothing else
+        // started as admin by "Allow Nyx through the firewall": that one change, nothing else
+        if (e.Args.Length == 1 && e.Args[0] == Firewall.Arg)
+        {
+            Shutdown(Firewall.RunElevated());
+            return;
+        }
         if (e.Args.Length == 2 && e.Args[0] == VirtualDisplay.Arg)
         {
             Shutdown(VirtualDisplay.RunElevated(e.Args[1]));

@@ -41,7 +41,8 @@ public static class Mirror
         }
         catch { }
         if (ScrcpyDownload.Installed is { } own) return own; // the copy the Mirror page's Download button got
-        foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"C:\scrcpy" })
+        // not C:\scrcpy: any account on this PC can make that folder and put its own adb there
+        foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) })
         {
             var p = Path.Combine(root, "scrcpy", "scrcpy.exe");
             if (File.Exists(p)) return p;
@@ -58,7 +59,7 @@ public static class Mirror
     public static string? LooseScrcpy()
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        foreach (var root in new[] { Path.Combine(home, "Downloads"), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) })
+        foreach (var root in new[] { KnownFolders.Downloads, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) })
             try
             {
                 if (!Directory.Exists(root)) continue;

@@ -26,7 +26,19 @@ class Link(
     val laptopId: String = "", // known up front on Wi-Fi (the handshake names it)
     val peer: String = "",     // Bluetooth address of the laptop, for the approval check
     val peerName: String = ""
-)
+) {
+    /** When the laptop last said anything, on the clock that keeps counting while the phone sleeps. */
+    @Volatile var heardAt = android.os.SystemClock.elapsedRealtime()
+
+    companion object {
+        /**
+         * The laptop pings every 30 s. Asleep, the phone's own 75 s read timeout doesn't count
+         * the time, so a laptop that vanished meanwhile still looked linked when you woke the phone.
+         */
+        const val QUIET_MS = 80_000L
+        fun stale(heardAt: Long, now: Long) = now - heardAt > QUIET_MS
+    }
+}
 
 /**
  * Laptops this phone is paired with. A pairing arrives once over Bluetooth: the laptop

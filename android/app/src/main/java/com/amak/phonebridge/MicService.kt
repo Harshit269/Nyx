@@ -73,6 +73,7 @@ class MicService : Service() {
                 .setContentText("Your laptop wants this phone's microphone. Tap to start.")
                 .setContentIntent(pi).setAutoCancel(true).setTimeoutAfter(60_000).build()
             try { nm.notify(OFFER_ID, n) } catch (e: Exception) {}
+            AskCheck.blocked(app, CHANNEL, "mic")
         }
 
         fun stopFromLaptop() {
@@ -132,6 +133,7 @@ class MicService : Service() {
         }
         pendingKey = null
         streaming = true
+        WifiAwake.give(wifi); wifi = WifiAwake.take(this, "nyx:mic")
         Thread { stream(key) }.start()
     }
 
@@ -181,9 +183,12 @@ class MicService : Service() {
         }
     }
 
+    private var wifi: android.net.wifi.WifiManager.WifiLock? = null
+
     fun stopSelfNow(tell: Boolean) {
         val was = streaming
         streaming = false
+        WifiAwake.give(wifi); wifi = null
         try { recorder?.stop() } catch (e: Exception) {}
         try { recorder?.release() } catch (e: Exception) {}
         recorder = null

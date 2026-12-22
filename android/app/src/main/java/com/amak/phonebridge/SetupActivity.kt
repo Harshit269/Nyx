@@ -36,7 +36,18 @@ class SetupActivity : Activity() {
             Step(R.drawable.ic_chat, "Texts", "Read and answer texts on the laptop.",
                 listOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS)),
             Step(R.drawable.ic_person, "Contacts", "Names instead of numbers.", listOf(Manifest.permission.READ_CONTACTS)),
-            Step(R.drawable.ic_image, "Photos", "Your albums on the laptop, as small previews.", emptyList(), "photos"))
+            Step(R.drawable.ic_image, "Photos", "Your albums on the laptop, as small previews.", emptyList(), "photos"),
+            Step(R.drawable.ic_power, "Keep Nyx running", "So calls and notifications still reach the laptop when the phone's been idle a while." + makerHint(), emptyList(), "battery"))
+    }
+
+    /** Phone makers that stop background apps on their own, on top of Android's battery rules. */
+    private fun makerHint(): String = when (Build.MANUFACTURER.lowercase()) {
+        "xiaomi", "redmi", "poco" -> " On this phone, also turn on Autostart for Nyx (App info > Autostart) and set Battery saver to No restrictions."
+        "oppo", "realme", "oneplus" -> " On this phone, also allow Nyx to auto-launch and run in the background (App info > Battery)."
+        "vivo", "iqoo" -> " On this phone, also allow Nyx high background power use (App info > Battery)."
+        "samsung" -> " On this phone, also keep Nyx out of Sleeping apps (Settings > Battery > Background usage limits)."
+        "huawei", "honor" -> " On this phone, also set Nyx to Manage manually in App launch, with all three switches on."
+        else -> ""
     }
 
     private lateinit var P: MainActivity.Palette
@@ -100,6 +111,7 @@ class SetupActivity : Activity() {
     private fun done(s: Step) = when (s.special) {
         "notif" -> NotifListener.hasAccess(this)
         "photos" -> PhotoShare.allowed(this)
+        "battery" -> try { getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName) } catch (e: Exception) { true }
         else -> s.perms.all { has(it) }
     }
 
@@ -119,7 +131,7 @@ class SetupActivity : Activity() {
             val w = LinearLayout(this)
             w.orientation = LinearLayout.VERTICAL
             w.addView(label(s.name, 16f, P.ink, true))
-            val locked = n in refused && !done(s)
+            val locked = n in refused && !done(s) && s.special != "battery" // that one is never "blocked": you just said no
             w.addView(label(if (!locked) s.why else if (Build.VERSION.SDK_INT >= 33)
                 "Android blocked it. In App info, tap ⋮ (top right) > Allow restricted settings, then come back."
                 else "Android didn't ask again. Allow it in App info.", 13f, P.text2, false), lp(2))
@@ -146,6 +158,13 @@ class SetupActivity : Activity() {
     private fun ask(n: Int, s: Step) {
         when (s.special) {
             "notif" -> { refused.add(n); startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            "battery" -> try {
+                @android.annotation.SuppressLint("BatteryLife") // Nyx is a companion link: it has to hear the laptop while idle
+                val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))
+                startActivity(i)
+            } catch (e: Exception) {
+                try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (e2: Exception) { appInfo() }
+            }
             "photos" -> requestPermissions(if (Build.VERSION.SDK_INT >= 34)
                 arrayOf(PhotoShare.permission(), Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) else arrayOf(PhotoShare.permission()), n)
             else -> requestPermissions(s.perms.toTypedArray(), n)

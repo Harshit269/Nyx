@@ -181,7 +181,7 @@ object FileShare {
                 }
                 received(c, f)
                 f.uri?.let { ShotsActivity.arrived(f.name, it); FilesActivity.arrived(f.name, it) }
-                return done(id, true, "Saved on the phone in Downloads/Nyx.")
+                return done(id, true, "Saved on the phone in " + where(f) + ".")
             }
             "file_cancel" -> abort(c, id)
         }
@@ -226,6 +226,9 @@ object FileShare {
         return Incoming(name, size, file.outputStream().buffered(256 * 1024), null, file)
     }
 
+    /** Android 8-9 can't write to the shared Downloads without asking for storage, so it goes in Nyx's own folder: say where. */
+    private fun where(f: Incoming) = if (f.uri != null) "Downloads/Nyx" else "Android/data/com.amak.phonebridge/files/Download/Nyx (open it with a file manager)"
+
     private fun finish(c: Context, f: Incoming) {
         if (f.uri != null && Build.VERSION.SDK_INT >= 29)
             c.contentResolver.update(f.uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
@@ -262,7 +265,7 @@ object FileShare {
             val b = Notification.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_nyx)
                 .setContentTitle("Received ${f.name}")
-                .setContentText("From your laptop · Downloads/Nyx")
+                .setContentText("From your laptop · " + where(f))
                 .setAutoCancel(true)
             if (f.uri != null) {
                 val type = c.contentResolver.getType(f.uri) ?: "*/*"

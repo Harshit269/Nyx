@@ -14,6 +14,34 @@ import android.widget.Toast
 class ShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android's share sheet is trusted. Any other app that opens this screen directly (it has to
+        // be, for the share sheet to reach it) could otherwise put text on the laptop's clipboard or
+        // open a link there without you knowing: so it asks first.
+        val from = if (Build.VERSION.SDK_INT >= 34) try { launchedFromPackage } catch (e: Exception) { null } else null
+        if (from != null && from !in TRUSTED && from != packageName) { confirm(from); return }
+        go()
+    }
+
+    private fun confirm(from: String) {
+        val who = try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(from, 0)).toString() } catch (e: Exception) { from }
+        val text = try { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() } catch (e: Exception) { null }
+        val count = try { urisOf(intent).size } catch (e: Exception) { 0 }
+        val what = when {
+            count == 1 -> "a file"
+            count > 1 -> "$count files"
+            !text.isNullOrBlank() -> "\"" + text.take(200) + (if (text.length > 200) "…" else "") + "\""
+            else -> "nothing"
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Send to your laptop?")
+            .setMessage("$who wants to send $what to your laptop.")
+            .setPositiveButton("Send") { _, _ -> go() }
+            .setNegativeButton("Cancel") { _, _ -> finish() }
+            .setOnCancelListener { finish() }
+            .show()
+    }
+
+    private fun go() {
         val uris = try { urisOf(intent) } catch (e: Exception) { emptyList() } // another app may put anything in it
         val svc = LinkService.instance
         val text = try { intent.getCharSequenceExtra(Intent.EXTRA_TEXT) } catch (e: Exception) { null }
@@ -21,7 +49,7 @@ class ShareActivity : Activity() {
         when {
             // a shared web link opens in the laptop's browser
             link != null && (svc == null || LinkService.linkKind.isEmpty()) ->
-                toast("Your laptop isn't linked. Open Nyx and turn Bridge on, with the laptop on the same Wi-Fi.")
+                toast("Your laptop isn't linked. Open Nyx on the phone, with the laptop on the same Wi-Fi.")
             link != null -> {
                 svc!!.send(org.json.JSONObject().put("t", "open_url").put("url", link))
                 toast("Opening on your laptop")
@@ -29,7 +57,7 @@ class ShareActivity : Activity() {
             // other shared text (a link, a note, Android's copy preview) goes onto the laptop's clipboard
             uris.isEmpty() && !text.isNullOrBlank() -> toast(ClipShare.say(ClipShare.send(text.toString(), onlyIfNew = false)))
             uris.isEmpty() -> toast("Nothing to send.")
-            svc == null || LinkService.linkKind.isEmpty() -> toast("Your laptop isn't linked. Open Nyx and turn Bridge on, with the laptop on the same Wi-Fi.")
+            svc == null || LinkService.linkKind.isEmpty() -> toast("Your laptop isn't linked. Open Nyx on the phone, with the laptop on the same Wi-Fi.")
             else -> {
                 if (uris.size > 50) android.widget.Toast.makeText(this, "The first 50 are sent. Send the rest after.", android.widget.Toast.LENGTH_LONG).show()
                 // opening one from a cloud drive can take a while: not on the screen's own thread
@@ -48,6 +76,11 @@ class ShareActivity : Activity() {
             }
         }
         finish()
+    }
+
+    companion object {
+        /** Android's own share sheets: what they hand over, you picked yourself. */
+        private val TRUSTED = setOf("android", "com.android.intentresolver", "com.android.systemui")
     }
 
     private fun toast(s: String) = Toast.makeText(applicationContext, s, Toast.LENGTH_LONG).show()

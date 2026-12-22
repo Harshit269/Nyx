@@ -1909,7 +1909,34 @@ class MainActivity : Activity() {
         val p = row(R.drawable.ic_laptop, "Pair another laptop", "Lets one ask for two minutes") { openPairing() }
         pairState = valueOf(p, "")
         return group("Laptops and access", listOf(p,
-            row(R.drawable.ic_check, "What Nyx may use", "Permissions, one by one", chevron = true) { open(SetupActivity::class.java) }))
+            row(R.drawable.ic_check, "What Nyx may use", "Permissions, one by one", chevron = true) { open(SetupActivity::class.java) },
+            row(R.drawable.ic_power, "Unpair laptops", "If one is lost or sold, it can't link again") { unpairSheet() }))
+    }
+
+    /** A lost or stolen laptop keeps its pairing secret: this is how the phone takes it back. */
+    private fun unpairSheet() {
+        val n = Pairing.count(this)
+        val sheet = tile()
+        sheet.addView(caption("Unpair laptops"))
+        sheet.addView(text(
+            if (n == 0) "No laptop is paired with this phone."
+            else (if (n == 1) "1 laptop is" else "$n laptops are") + " paired with this phone. Unpairing ends the link now, and each laptop has to pair again (with the code on both screens) before it can see anything here.",
+            13f, P.text2), margins(top = 8, bottom = 6))
+        if (n > 0) {
+            val go = button("Unpair all", primary = true)
+            go.setOnClickListener {
+                Pairing.forgetAll(this)
+                LinkService.instance?.dropLink()
+                openSheet?.dismiss()
+                toast("Unpaired. A laptop has to pair again to link.")
+                renderLaptop()
+            }
+            sheet.addView(go, LinearLayout.LayoutParams(-1, dp(48)).also { it.topMargin = dp(14) })
+        }
+        val cancel = button(if (n > 0) "Cancel" else "Done", primary = false)
+        cancel.setOnClickListener { openSheet?.dismiss() }
+        sheet.addView(cancel, LinearLayout.LayoutParams(-1, dp(48)).also { it.topMargin = dp(8) })
+        showSheet(sheet)
     }
 
     private fun openPairing() {
@@ -2499,7 +2526,7 @@ class MainActivity : Activity() {
 
     private fun answerApproval(allow: Boolean) {
         val p = LinkService.instance?.pending ?: return
-        LinkService.instance?.resolve(p.address, allow)
+        LinkService.instance?.resolve(p.address, allow, p.id)
         renderApproval()
     }
 

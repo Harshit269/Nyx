@@ -66,9 +66,12 @@ class AudioCapture(
     @Volatile private var socket: Socket? = null
     @Volatile private var recorder: AudioRecord? = null
 
+    private var wifi: android.net.wifi.WifiManager.WifiLock? = null
+
     fun start() {
         if (Build.VERSION.SDK_INT < 29 || running) return
         running = true
+        wifi = WifiAwake.take(app, "nyx:sound")
         current = this
         Thread { run() }.start()
     }
@@ -179,6 +182,7 @@ class AudioCapture(
 
     fun stop() {
         running = false
+        WifiAwake.give(wifi); wifi = null
         if (current === this) current = null
         quietPhone(false)
         try { recorder?.stop() } catch (e: Exception) {}

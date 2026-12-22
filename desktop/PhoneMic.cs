@@ -74,6 +74,7 @@ public sealed class PhoneMic : IDisposable
             await Task.Factory.StartNew(() => Pump(net, p), _stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
         catch (OperationCanceledException) { }
+        catch (SoundDeviceException ex) { Status?.Invoke(ex.Message + " Check the sound devices in Windows' Sound settings, then start it again."); }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
         {
             Status?.Invoke(_stop.IsCancellationRequested ? "Microphone stopped." : "The phone stopped the microphone.");
@@ -142,6 +143,9 @@ public sealed class PhoneMic : IDisposable
     internal const int DefaultOutput = -1; // WAVE_MAPPER
 
     /// <summary>Plays PCM into one output device, keeping only a short queue so the sound stays live.</summary>
+    /// <summary>The laptop's own speaker or cable failed: not the phone's fault, so not said to be.</summary>
+    public sealed class SoundDeviceException(string message) : IOException(message) { }
+
     internal sealed class Player : IDisposable
     {
         const int Slots = 12;
@@ -159,13 +163,32 @@ public sealed class PhoneMic : IDisposable
                 nBlockAlign = (ushort)(2 * channels), nAvgBytesPerSec = Rate * 2 * channels
             };
             int r = waveOutOpen(out _out, (IntPtr)device, ref fmt, IntPtr.Zero, IntPtr.Zero, 0);
-            if (r != 0) throw new IOException("Windows couldn't open the sound device (" + r + ").");
+            if (r != 0) throw new SoundDeviceException("Windows couldn't open the laptop's sound device (" + r + ").");
+            waveOutPause(_out); // starts once a little is queued (see Play)
         }
+
+        bool _priming = true;
+
+        /// <summary>Pieces handed to Windows that haven't finished playing.</summary>
+        int Queued()
+        {
+            int n = 0;
+            for (int i = 0; i < Slots; i++)
+                if (_hdr[i] != IntPtr.Zero && (Marshal.ReadInt32(_hdr[i], HdrFlagsOffset) & WHDR_DONE) == 0) n++;
+            return n;
+        }
+
+        // Wi-Fi delivers in bursts and gaps. Playing each piece the moment it lands crackles in
+        // every gap, and after a burst the delay never comes back down. So: hold ~60 ms before
+        // starting (and again after running dry), and never let more than ~140 ms pile up.
+        const int StartAt = 3, MaxQueued = 7;
 
         public void Play(byte[] pcm)
         {
+            int queued = Queued();
+            if (!_priming && queued == 0) { waveOutPause(_out); _priming = true; } // ran dry: build up a little again
+            if (queued >= MaxQueued) return; // too far behind: skip this piece to catch up
             int slot = _next;
-            // a slot still playing means we're over 240 ms behind: drop this packet to catch up
             if (_hdr[slot] != IntPtr.Zero && (Marshal.ReadInt32(_hdr[slot], HdrFlagsOffset) & WHDR_DONE) == 0) return;
             Release(slot);
             _data[slot] = Marshal.AllocHGlobal(pcm.Length);
@@ -180,9 +203,10 @@ public sealed class PhoneMic : IDisposable
             {
                 // the device went away (unplugged): end it, instead of going silent for good
                 Release(slot);
-                throw new IOException("The sound device stopped (" + r + ").");
+                throw new SoundDeviceException("The laptop's sound device stopped (" + r + "), maybe unplugged.");
             }
             _next = (slot + 1) % Slots;
+            if (_priming && queued + 1 >= StartAt) { waveOutRestart(_out); _priming = false; }
         }
 
         void Release(int slot)
@@ -221,5 +245,7 @@ public sealed class PhoneMic : IDisposable
     [DllImport("winmm.dll")] static extern int waveOutUnprepareHeader(IntPtr h, IntPtr hdr, int size);
     [DllImport("winmm.dll")] static extern int waveOutWrite(IntPtr h, IntPtr hdr, int size);
     [DllImport("winmm.dll")] static extern int waveOutReset(IntPtr h);
+    [DllImport("winmm.dll")] static extern int waveOutPause(IntPtr h);
+    [DllImport("winmm.dll")] static extern int waveOutRestart(IntPtr h);
     [DllImport("winmm.dll")] static extern int waveOutClose(IntPtr h);
 }

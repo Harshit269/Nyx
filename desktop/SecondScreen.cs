@@ -31,6 +31,7 @@ public sealed class SecondScreen : IDisposable
     readonly byte[] _key;
     readonly CancellationTokenSource _stop = new();
     Rectangle _bounds;                         // the display, in physical pixels
+    volatile string? _why;                     // why it stopped, when it wasn't you or the phone
     long _counter;
 
     public event Action<string>? Status;
@@ -104,9 +105,15 @@ public sealed class SecondScreen : IDisposable
     {
         _bounds = target.Bounds;
         Running = true;
+        // you may move the extra display (Arrange displays), resize it, or plug in a monitor
+        // while it's on the phone: follow it, rather than send the wrong part of the desktop
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaysChanged;
         try
         {
-            using var tcp = new TcpClient { NoDelay = true, SendBufferSize = 1 << 20 };
+            // small on purpose: a big buffer lets seconds of old pictures pile up behind a Wi-Fi
+            // hiccup, which the phone then plays late (lag that comes and goes). With a small one
+            // the sender waits instead, and the next picture it grabs is the screen as it is now.
+            using var tcp = new TcpClient { NoDelay = true, SendBufferSize = 128 * 1024 };
             _tcp = tcp;
             await StreamDoor.ConnectAsync(tcp, phoneIp, port, _stop.Token);
             var net = tcp.GetStream();
@@ -120,7 +127,7 @@ public sealed class SecondScreen : IDisposable
         catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
         {
-            Status?.Invoke(_stop.IsCancellationRequested ? "Stopped." : "The phone closed the second screen.");
+            Status?.Invoke(_why ?? (_stop.IsCancellationRequested ? "Stopped." : "The phone closed the second screen."));
         }
         catch (StreamDoor.Closed ex) { Status?.Invoke(ex.Message); }
         catch (Exception ex)
@@ -129,9 +136,28 @@ public sealed class SecondScreen : IDisposable
         }
         finally
         {
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaysChanged;
             Running = false;
             Ended?.Invoke();
         }
+    }
+
+    void OnDisplaysChanged(object? sender, EventArgs e)
+    {
+        try
+        {
+            var t = FindTarget();
+            if (t == null)
+            {
+                _why = "The extra display was switched off in Windows, so the second screen stopped.";
+                Status?.Invoke(_why);
+                Stop();
+                return;
+            }
+            if (t.Bounds != _bounds) Diag.Log("second screen: the display moved or changed size, following it");
+            _bounds = t.Bounds;
+        }
+        catch { }
     }
 
     void Pump(NetworkStream net)
@@ -212,15 +238,58 @@ public sealed class SecondScreen : IDisposable
         var clock = System.Diagnostics.Stopwatch.StartNew();
         long sent = 0, frames = 0, spent = 0, lastChange = 0, lastFrameAt = -1000;
 
+        long dupRetryAt = 0;
+        int blackDup = 0;
+        bool dupBlack = false;
         while (!_stop.IsCancellationRequested)
         {
             long started = clock.ElapsedMilliseconds;
+            var nb = _bounds;
+            if (nb != b)
+            {
+                // moved: grab from its new place
+                if (nb.Size != b.Size)
+                {
+                    // the phone's player was set up for the old size: start again cleanly
+                    Diag.Log("second screen: new size " + nb.Width + "x" + nb.Height);
+                    _why = "The extra display's size changed in Windows. Press Extend to phone again to use the new size.";
+                    Status?.Invoke(_why);
+                    Stop();
+                    return;
+                }
+                b = nb;
+                dup?.Dispose(); dup = null; dupFailures = 0;
+                if (w == b.Width && h == b.Height) try { dup = new DesktopDup(b); } catch { }
+            }
+            // a lock screen or UAC prompt knocked the quick grab out: try it again now and then
+            if (dup == null && !dupBlack && w == b.Width && h == b.Height && started >= dupRetryAt && dupRetryAt > 0)
+            {
+                try { dup = new DesktopDup(b); dupFailures = 0; Diag.Log("second screen: the quick grab is back"); } catch { }
+                dupRetryAt = started + 5000;
+            }
             bool got;
             if (dup != null)
             {
                 // waits for the display to change (the pointer moving counts): no polling
                 int hr = dup.Next(first ? 500 : 100, grab); // a still display can take a moment to hand over its first picture
-                if (hr == 0) { got = true; if (++dupGood > 200) dupFailures = 0; } // it has worked for a while: forget earlier trouble
+                if (hr == 0)
+                {
+                    got = true;
+                    if (++dupGood > 200) dupFailures = 0; // it has worked for a while: forget earlier trouble
+                    // some setups (a VM, Remote Desktop, some drivers) hand over black pictures of a
+                    // virtual display. Black for a while? Compare with the steady grab, and if that
+                    // one shows something, use it from now on.
+                    if (IsBlack(grab.Pixels)) blackDup++; else blackDup = 0;
+                    if (blackDup == 1 || blackDup == 30) // the first black one, and again if it stays black
+                    {
+                        grab.Grab(b);
+                        if (!IsBlack(grab.Pixels))
+                        {
+                            Diag.Log("second screen: the quick grab only gives black pictures here, using the steady one");
+                            dup.Dispose(); dup = null; dupRetryAt = 0; dupBlack = true;
+                        }
+                    }
+                }
                 else if (hr == DesktopDup.Timeout && !first) got = false;
                 else
                 {
@@ -232,7 +301,7 @@ public sealed class SecondScreen : IDisposable
                         _stop.Token.WaitHandle.WaitOne(300);
                         try { dup = new DesktopDup(b); } catch { }
                     }
-                    if (dup == null) Diag.Log("second screen: the quick grab stopped (0x" + hr.ToString("X8") + "), using the steady one");
+                    if (dup == null) { Diag.Log("second screen: the quick grab stopped (0x" + hr.ToString("X8") + "), using the steady one"); dupRetryAt = clock.ElapsedMilliseconds + 5000; }
                     continue;
                 }
                 if (got) DrawCursorOn(grab.Dc, b, w, h);
@@ -275,6 +344,15 @@ public sealed class SecondScreen : IDisposable
             if (wait > 0) _stop.Token.WaitHandle.WaitOne(wait);
         }
         dup?.Dispose();
+    }
+
+    /// <summary>True when every sampled pixel is black (a picture the quick grab got wrong, or a truly black screen).</summary>
+    static bool IsBlack(ReadOnlySpan<byte> px)
+    {
+        int step = Math.Max(4, (px.Length / 2000) & ~3);
+        for (int i = 0; i + 2 < px.Length; i += step)
+            if (px[i] > 8 || px[i + 1] > 8 || px[i + 2] > 8) return false;
+        return true;
     }
 
     long _touchedAt;
@@ -427,8 +505,25 @@ public sealed class SecondScreen : IDisposable
         if (!Running) return;
         Interlocked.Exchange(ref _touchedAt, Environment.TickCount64); // something's about to change: look often
         if (action == "down") Expect(TimeSpan.FromSeconds(4)); // a tap that opens something opens it here
-        lock (_down) FingersLocked(action, changed, fingers);
+        lock (_down)
+        {
+            // Windows moves the one mouse pointer to where a touch lands, and leaves it there.
+            // Note where the laptop's user had it, and put it back once every finger is up.
+            if (action == "down" && _down.Count == 0 && _fingerHome == null && GetCursorPos(out var was) && !_bounds.Contains(was.X, was.Y))
+                _fingerHome = new Point(was.X, was.Y);
+            FingersLocked(action, changed, fingers);
+            if (_down.Count == 0 && action is "up" or "cancel" && _fingerHome is Point home)
+            {
+                _fingerHome = null;
+                _ = Task.Delay(80).ContinueWith(_ =>
+                {
+                    lock (_down) if (_down.Count == 0) { using var dpi = PerMonitorDpi(); SetCursorPos(home.X, home.Y); }
+                });
+            }
+        }
     }
+
+    Point? _fingerHome;
 
     void FingersLocked(string action, int changed, IReadOnlyList<(int Id, double X, double Y)> fingers)
     {
@@ -552,8 +647,11 @@ public sealed class SecondScreen : IDisposable
                     var main = System.Windows.Forms.Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 800, 600);
                     SetCursorPos(main.Left + main.Width / 2, main.Top + main.Height / 2);
                 }
-            if (IsVirtual(target.Device) && System.Windows.Forms.Screen.AllScreens.Length == 2)
-                RunDisplaySwitch("/internal"); // "PC screen only": the virtual one is the only other
+            // switch off just the virtual display: "PC screen only" would also blank a real
+            // monitor someone works on (or the only screen with the lid closed)
+            if (IsVirtual(target.Device) && !Detach(target.Device) && System.Windows.Forms.Screen.AllScreens.Length == 2
+                && System.Windows.Forms.Screen.PrimaryScreen?.DeviceName != target.Device)
+                RunDisplaySwitch("/internal"); // the old way, only if that failed and the virtual one is the only other
         }
         catch { }
     }
@@ -571,6 +669,28 @@ public sealed class SecondScreen : IDisposable
         int w = Math.Min(r.Right - r.Left, d.Width), hgt = Math.Min(r.Bottom - r.Top, d.Height);
         SetWindowPos(h, IntPtr.Zero, d.Left + (d.Width - w) / 2, d.Top + (d.Height - hgt) / 2, w, hgt, 0x0014 /* NOZORDER|NOACTIVATE */);
         if (wasMax) ShowWindow(h, 3);
+    }
+
+    /// <summary>
+    /// Takes one display out of the desktop (Windows' way: give it no size), leaving every other
+    /// screen exactly as it was. True when Windows took it.
+    /// </summary>
+    public static bool Detach(string device)
+    {
+        try
+        {
+            var dm = new DEVMODE { dmSize = (short)Marshal.SizeOf<DEVMODE>(), dmDeviceName = device };
+            dm.dmFields = 0x20 | 0x80000 | 0x100000; // DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT
+            dm.dmPelsWidth = 0; dm.dmPelsHeight = 0; dm.dmPositionX = 0; dm.dmPositionY = 0;
+            int r = ChangeDisplaySettingsEx(device, ref dm, IntPtr.Zero, 0x01 | 0x10000000, IntPtr.Zero); // CDS_UPDATEREGISTRY | CDS_NORESET
+            if (r != 0) return false;
+            r = ChangeDisplaySettingsEx(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero); // apply
+            Thread.Sleep(400);
+            bool gone = !System.Windows.Forms.Screen.AllScreens.Any(s => s.DeviceName == device);
+            Diag.Log("second screen: virtual display " + (gone ? "switched off" : "still on (" + r + ")"));
+            return gone;
+        }
+        catch { return false; }
     }
 
     /// <summary>A display from a virtual display driver (Virtual Display Driver's monitor id is MTT1337).</summary>
@@ -872,5 +992,6 @@ public sealed class SecondScreen : IDisposable
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string device, int mode, ref DEVMODE dm);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsEx(string? device, IntPtr dm, IntPtr hwnd, int flags, IntPtr param);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsEx(string device, ref DEVMODE dm, IntPtr hwnd, int flags, IntPtr param);
 }

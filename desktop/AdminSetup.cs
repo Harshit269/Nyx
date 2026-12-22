@@ -35,7 +35,7 @@ public static class AdminSetup
             return (p.ExitCode, null);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
-        { return (null, "Windows' question was answered No, so nothing was installed. Press the button again and tap Yes."); }
+        { return (null, "Windows' question was answered No, so nothing was installed. Press the button again and click Yes."); }
         catch (Exception ex) { return (null, "Couldn't start the installer: " + ex.Message); }
     }
 

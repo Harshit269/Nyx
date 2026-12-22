@@ -62,6 +62,8 @@ public sealed class WifiPairing : IDisposable
                 throw new InvalidDataException("On the phone, open Nyx and tap Pair first.");
             if (pub["t"]?.ToString() == "nyx_pair_no" && pub["why"]?.ToString() == "denied")
                 throw new InvalidDataException("Deny was pressed on the phone. To pair after all, tap Pair a laptop there first.");
+            if (pub["t"]?.ToString() == "nyx_pair_no" && pub["why"]?.ToString() == "busy")
+                throw new InvalidDataException("The phone is still showing another pairing code. Answer it there (or wait two minutes), then press Pair again.");
             if (pub["t"]?.ToString() != "nyx_pair_pub" || pub["phone"]?.ToString() != expectedPhoneId)
                 throw new InvalidDataException("The phone did not answer the pairing request.");
             byte[] pubPhone = Convert.FromBase64String(pub["pub"]!.ToString());

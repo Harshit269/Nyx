@@ -87,7 +87,7 @@ public static class Updates
         using var http = Http(TimeSpan.FromMinutes(20));
         using var res = await http.GetAsync(r.Url, HttpCompletionOption.ResponseHeadersRead, ct);
         res.EnsureSuccessStatusCode();
-        await using var body = await res.Content.ReadAsStreamAsync(ct);
+        await using var body = new IdleTimeoutStream(await res.Content.ReadAsStreamAsync(ct), TimeSpan.FromSeconds(60));
         await SaveAsync(body, r.Size, r.Sha256, to, progress, ct);
     }
 

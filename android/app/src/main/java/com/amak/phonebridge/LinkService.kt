@@ -97,7 +97,14 @@ class LinkService : Service() {
 
     private val netWatch = object : android.net.ConnectivityManager.NetworkCallback() {
         override fun onAvailable(n: android.net.Network) = Announce.hurry()
-        override fun onLost(n: android.net.Network) = Announce.hurry()
+        override fun onLost(n: android.net.Network) {
+            Announce.hurry()
+            // Wi-Fi switched off: a Wi-Fi link is gone for sure, so say so now instead of in ~80 s
+            main.postDelayed({
+                val l = link
+                if (l != null && l.kind == "Wi-Fi") thread(name = "wifi-check") { if (wifiIp().isEmpty() && link === l) l.close() }
+            }, 3000)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -190,8 +197,26 @@ class LinkService : Service() {
         send(JSONObject().put("t", "mirror_no_control").put("canFix", ControlSwitch.canToggle(this)))
     }
 
+    fun currentLink(): Link? = link
+
+    /** Ends the current link (after unpairing): the laptop can't come back without pairing again. */
+    fun dropLink() {
+        val l = link ?: return
+        thread(name = "drop-link") { try { l.close() } catch (e: Exception) {} }
+    }
+
+    /** Ends everything this phone streams to a laptop: its screen, mic, sound, camera and second screen. */
+    private fun stopStreams() {
+        try { MirrorService.stopFromLaptop() } catch (e: Exception) {}
+        try { MicService.stopFromLaptop() } catch (e: Exception) {}
+        try { AudioShareService.stopFromLaptop() } catch (e: Exception) {}
+        try { CameraActivity.stopFromLaptop(null) } catch (e: Exception) {}
+        try { ScreenActivity.stopFromLaptop(null) } catch (e: Exception) {}
+    }
+
     override fun onDestroy() {
         running = false
+        stopStreams()
         ClipShare.stopListening(this)
         MediaWatch.stop()
         LaptopMedia.clear(this)
@@ -269,6 +294,8 @@ class LinkService : Service() {
 
     /** A laptop asking to link. [code] is set for Wi-Fi pairing: it must match the laptop's. */
     class Pending(val address: String, val name: String, val code: String = "") {
+        /** Ties the notification's Allow / Deny to this exact question, not just to whoever asked. */
+        val id: Long = java.security.SecureRandom().nextLong()
         val done = java.util.concurrent.CountDownLatch(1)
         @Volatile var allowed = false
     }
@@ -287,10 +314,13 @@ class LinkService : Service() {
     /** Show the question (notification + main screen) and wait for Allow / Deny. */
     private fun ask(p: Pending, seconds: Long): Boolean {
         // one question at a time: another laptop can't push this one away (or get it refused).
-        // The same laptop asking again replaces its own older question.
+        // The same laptop asking again to link over Bluetooth replaces its own older question.
         synchronized(askLock) {
             val old = pending
             if (old != null && old.address != p.address) return false
+            // a pairing code on screen is never swapped for another one: the laptop's id travels in
+            // the clear, so "the same laptop asking again" could be someone else on the Wi-Fi
+            if (old != null && (old.code.isNotEmpty() || p.code.isNotEmpty())) return false
             pending = p
             old?.done?.countDown()
         }
@@ -322,6 +352,7 @@ class LinkService : Service() {
         if (!Announce.mayPair(Pairing.count(this))) { line(JSONObject().put("t", "nyx_pair_no").put("why", "closed")); return }
         if (commit.size != 32) return
         if (recentlyDenied("wifi:$laptopId")) { line(JSONObject().put("t", "nyx_pair_no").put("why", "denied")); return }
+        if (pending != null) { line(JSONObject().put("t", "nyx_pair_no").put("why", "busy")); return }
 
         val keys = PairCrypto.newKeyPair()
         val pubPhone = PairCrypto.publicBytes(keys)
@@ -338,10 +369,21 @@ class LinkService : Service() {
         main.removeCallbacks(deadline)
         main.postDelayed(deadline, 300_000)
         s.soTimeout = 130_000 // the person needs time to compare the codes
-        val allowed = ask(Pending("wifi:$laptopId", laptopName, code), 120)
+        // the laptop's answer can come before or after yours. Read it as it comes, so a laptop that
+        // cancels or goes away takes its code off this screen at once (instead of blocking a retry)
+        val q = Pending("wifi:$laptopId", laptopName, code)
+        val next = java.util.concurrent.CompletableFuture<String?>()
+        thread(name = "pair-answer") {
+            val got = try { input.readLine() } catch (e: Exception) { null }
+            next.complete(got)
+            val no = got == null || try { JSONObject(got).optString("t") != "nyx_pair_ok" } catch (e: Throwable) { true }
+            if (no && q.done.count > 0) { q.allowed = false; q.done.countDown() }
+        }
+        val allowed = ask(q, 120)
         if (!allowed) { line(JSONObject().put("t", "nyx_pair_no")); return }
         line(JSONObject().put("t", "nyx_pair_ok"))
-        val answer = JSONObject(input.readLine() ?: return)
+        val got = try { next.get(130, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { null }
+        val answer = JSONObject(got ?: return)
         if (answer.optString("t") != "nyx_pair_ok") return
         Pairing.pair(this, laptopId, laptopName, LinkCipher.b64(secret))
         Announce.closePairing()
@@ -357,9 +399,10 @@ class LinkService : Service() {
 
     fun recentlyDenied(address: String) = (deniedUntil[address] ?: 0L) > System.currentTimeMillis()
 
-    fun resolve(address: String, allow: Boolean) {
+    fun resolve(address: String, allow: Boolean, id: Long? = null) {
         val p = pending ?: return
         if (p.address != address) return
+        if (id != null && p.id != id) return // a button left over from an earlier question
         if (allow && !address.startsWith("wifi:")) Pairing.approveBt(this, address)
         if (!allow) deniedUntil[address] = System.currentTimeMillis() + 10 * 60 * 1000
         p.allowed = allow
@@ -373,6 +416,7 @@ class LinkService : Service() {
             val i = Intent(this, ApprovalReceiver::class.java)
                 .putExtra(ApprovalReceiver.EXTRA_ADDRESS, p.address)
                 .putExtra(ApprovalReceiver.EXTRA_ALLOW, allow)
+                .putExtra(ApprovalReceiver.EXTRA_ID, p.id)
             return android.app.PendingIntent.getBroadcast(this, if (allow) 1 else 2, i,
                 android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
         }
@@ -512,7 +556,9 @@ class LinkService : Service() {
             counted = false
             input.maxLen = 4 * 1024 * 1024
             runLink(l, input)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Throwable, not Exception: a stranger's deeply nested JSON overflows the parser's stack,
+            // and a StackOverflowError left uncaught here would take the whole app down
             try { s.close() } catch (e2: Exception) {}
         } finally {
             main.removeCallbacks(deadline)
@@ -530,6 +576,14 @@ class LinkService : Service() {
         var sock: DatagramSocket? = null
         while (running) {
             try {
+                // a laptop that went quiet while the phone slept: end the link now, so the phone
+                // shows the truth and announces itself again
+                link?.let {
+                    if (Link.stale(it.heardAt, android.os.SystemClock.elapsedRealtime())) {
+                        android.util.Log.w("Nyx", "link: nothing from the laptop for " + (android.os.SystemClock.elapsedRealtime() - it.heardAt) / 1000 + " s, ended")
+                        it.close()
+                    }
+                }
                 val current = link
                 // announced even before pairing, so the laptop can offer "Pair" without Bluetooth
                 if ((current == null || current.kind == "Bluetooth") && wifiIp().isNotEmpty() && beaconDue()) {
@@ -580,8 +634,11 @@ class LinkService : Service() {
     private val linkLock = Any()
 
     private fun runLink(l: Link, input: LineIn) {
+        var why = "replaced"
         synchronized(linkLock) {
             if (!running) { try { l.close() } catch (e: Exception) {}; return }
+            // counted from now, not from the handshake: a slow Allow mustn't make a new link look stale
+            l.heardAt = android.os.SystemClock.elapsedRealtime()
             val old = link
             link = l
             linkKind = l.kind
@@ -623,8 +680,10 @@ class LinkService : Service() {
             // only now tell the screen: anything it asks for goes out after the hello
             emit(JSONObject().put("t", "link").put("kind", l.kind))
             PcState.linked()
+            why = "the laptop closed it"
             while (running && link === l) {
                 val raw = input.readLine() ?: break
+                l.heardAt = android.os.SystemClock.elapsedRealtime()
                 if (raw.isBlank()) continue
                 // a Wi-Fi line that fails to decrypt is tampering or a broken link: end it
                 val line = l.cipher?.open(raw) ?: raw
@@ -635,6 +694,7 @@ class LinkService : Service() {
                 }
             }
         } catch (e: Exception) {
+            why = e.javaClass.simpleName
         } finally {
             try { l.close() } catch (e: Exception) {}
             val mine = synchronized(linkLock) {
@@ -642,7 +702,11 @@ class LinkService : Service() {
                 (link === l).also { if (it) { link = null; linkKind = ""; Live.laptopGone(this) } }
             }
             if (mine) {
+                android.util.Log.i("Nyx", "link: " + l.kind + " link ended, " + why)
                 FileShare.abortAll(this) // half-received files from this link are thrown away
+                // the screen, mic and sound shared with that laptop stop too, unless it's back within a
+                // few seconds (a Wi-Fi blip): otherwise the phone keeps recording and stays awake for nobody
+                main.postDelayed({ if (link == null) stopStreams() }, 15_000)
                 PcState.gone()
                 Announce.hurry()
                 NyxWidget.refresh(this)
@@ -663,12 +727,14 @@ class LinkService : Service() {
      * Writes one message and waits until it's on the wire, so a big file is sent at the
      * link's pace instead of piling up in memory. Returns false when there's no link.
      */
-    fun sendNow(o: JSONObject): Boolean {
+    fun sendNow(o: JSONObject, only: Link? = null): Boolean {
         val text = o.toString()
         return try {
             io.submit<Boolean> {
                 padNow()
                 val l = link ?: return@submit false
+                // a file's pieces go only over the link it started on: a newer link never saw its start
+                if (only != null && l !== only) return@submit false
                 try {
                     val line = l.cipher?.seal(text) ?: text
                     l.output.write((line + "\n").toByteArray(Charsets.UTF_8))
@@ -690,9 +756,10 @@ class LinkService : Service() {
             var problem: String? = null
             val laptop = Pairing.current(this)?.second?.optString("name")?.ifEmpty { null } ?: "your laptop"
             for (f in files) {
+                var on: Link? = null
                 problem = FileShare.send(this, f, laptop) { msg ->
-                    if (msg.optString("t") == "file_start") sendingNames[msg.optString("id")] = f.name
-                    sendNow(msg)
+                    if (msg.optString("t") == "file_start") { sendingNames[msg.optString("id")] = f.name; on = link }
+                    sendNow(msg, on)
                 } ?: problem
             }
             if (problem != null) FileShare.sentResult(this, files.firstOrNull()?.name ?: "file", false, problem)
@@ -896,7 +963,14 @@ class LinkService : Service() {
                 val key = LinkCipher.unb64(c.getString("key"))
                 if (key.size == 32) MicService.offer(this, key)
             }
-            "mic_stop", "mic_error" -> MicService.stopFromLaptop()
+            "mic_stop" -> MicService.stopFromLaptop()
+            "mic_error" -> {
+                MicService.stopFromLaptop()
+                // the laptop said why (VB-Cable missing, say): show it here too, not just "Mic off"
+                c.optString("msg").take(300).takeIf { it.isNotBlank() }?.let { msg ->
+                    main.post { android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show() }
+                }
+            }
             // screen mirroring over Wi-Fi
             "mirror_offer" -> {
                 val key = LinkCipher.unb64(c.getString("key"))

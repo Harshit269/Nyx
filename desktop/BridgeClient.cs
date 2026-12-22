@@ -224,8 +224,12 @@ public sealed class BridgeClient
         _ = Task.Run(() => ReadLoopAsync(link));
     }
 
+    /// <summary>Why the last link ended, for the log: "the phone closed it", or what broke.</summary>
+    public string LastEnd { get; private set; } = "";
+
     async Task ReadLoopAsync(Link link)
     {
+        string why = "the phone closed it";
         try
         {
             var reader = new LineReader(link.In);
@@ -239,15 +243,20 @@ public sealed class BridgeClient
                 Dispatch(link.Cipher != null ? link.Cipher.Open(line) : line);
             }
         }
-        catch
+        catch (Exception ex)
         {
             // socket dropped, or a forged frame
+            why = ex is CryptographicException ? "a message failed its check"
+                : ex is ObjectDisposedException ? "ended here"
+                : ex.InnerException is SocketException se ? "network: " + se.SocketErrorCode
+                : ex is SocketException se2 ? "network: " + se2.SocketErrorCode
+                : ex.GetType().Name;
         }
 
         // only if this is still the live link: a newer one that just took over stays up
         bool mine = ReferenceEquals(Interlocked.CompareExchange(ref _linkField, null, link), link);
         try { link.Owner.Dispose(); } catch { }
-        if (mine) Disconnected?.Invoke();
+        if (mine) { LastEnd = why; Disconnected?.Invoke(); }
     }
 
     void Dispatch(string text)

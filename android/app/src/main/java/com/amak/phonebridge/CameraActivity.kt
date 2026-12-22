@@ -89,6 +89,7 @@ class CameraActivity : Activity() {
                 .setContentText("Your laptop wants this phone's camera. Tap to start.")
                 .setContentIntent(pi).setAutoCancel(true).setTimeoutAfter(60_000).build()
             try { nm.notify(NOTIF_ID, n) } catch (e: Exception) {}
+            AskCheck.blocked(app, CHANNEL, "camera")
         }
 
         fun stopFromLaptop(why: String?) {
@@ -227,8 +228,13 @@ class CameraActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
-        // the floating window was closed (or picture-in-picture isn't allowed): the camera stops
-        if (!isInPictureInPictureMode && !isChangingConfigurations) finish()
+        // the floating window was closed (or picture-in-picture isn't allowed): the camera stops.
+        // The phone locking does that too: tell the laptop that's why.
+        if (!isInPictureInPictureMode && !isChangingConfigurations) {
+            if (getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true || !getSystemService(android.os.PowerManager::class.java).isInteractive)
+                stopWhy = "locked"
+            finish()
+        }
     }
 
     // ------------------------------------------------------------ session
@@ -243,6 +249,7 @@ class CameraActivity : Activity() {
         if (key == null) { say("Asking the laptop…"); svc.send(JSONObject().put("t", "cam_request")); return }
         pendingKey = null
         streaming = true
+        WifiAwake.give(wifi); wifi = WifiAwake.take(this, "nyx:camera")
         say("Connecting to the laptop…")
         Thread { stream(key) }.start()
     }
@@ -391,16 +398,34 @@ class CameraActivity : Activity() {
                         override fun onConfigureFailed(s: CameraCaptureSession) { main.post { say("The camera couldn't start.") } }
                     }, h) } catch (e: Exception) { main.post { say("The camera couldn't start.") } }
                 }
-                override fun onDisconnected(cam: CameraDevice) { cam.close(); camera = null }
-                override fun onError(cam: CameraDevice, error: Int) {
-                    cam.close(); camera = null
-                    main.post { say("The camera is busy (another app may be using it).") }
-                }
+                // another app (a call, WhatsApp) took the camera: say so on both sides and end cleanly,
+                // instead of a frozen picture that each side blames on the other
+                override fun onDisconnected(cam: CameraDevice) { cam.close(); main.post { takenAway() } }
+                override fun onError(cam: CameraDevice, error: Int) { cam.close(); main.post { takenAway() } }
             }, h)
         } catch (e: SecurityException) { say("Nyx needs the camera permission to be a webcam.")
         } catch (e: Exception) { // in use, switched off in Android's settings, or gone
             closeCamera()
             say("The camera couldn't start. Another app may be using it.")
+        }
+    }
+
+    private var wifi: android.net.wifi.WifiManager.WifiLock? = null
+
+    /** Why the webcam ended, for the laptop ("" = you stopped it). */
+    private var stopWhy = ""
+
+    private fun takenAway() {
+        if (isFinishing || isDestroyed) return
+        closeCamera()
+        stopWhy = "busy"
+        say("Another app took the camera (a call?). Start the webcam again when it's free.")
+        if (streaming) {
+            streaming = false
+            synchronized(lock) { lock.notifyAll() }
+            try { server?.close() } catch (e: Exception) {}
+            try { socket?.close() } catch (e: Exception) {}
+            LinkService.instance?.send(JSONObject().put("t", "cam_stop").put("why", "busy"))
         }
     }
 
@@ -466,8 +491,9 @@ class CameraActivity : Activity() {
         try { server?.close() } catch (e: Exception) {}
         try { socket?.close() } catch (e: Exception) {}
         orientation?.disable()
+        WifiAwake.give(wifi); wifi = null
         closeCamera()
-        if (was) LinkService.instance?.send(JSONObject().put("t", "cam_stop"))
+        if (was) LinkService.instance?.send(JSONObject().put("t", "cam_stop").put("why", stopWhy))
         super.onDestroy()
     }
 }

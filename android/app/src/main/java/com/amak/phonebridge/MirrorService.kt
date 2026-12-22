@@ -82,6 +82,7 @@ class MirrorService : Service() {
                 .setContentIntent(pi).setAutoCancel(true).setTimeoutAfter(60_000).build()
             try { nm.notify(OFFER_ID, n) } catch (e: Exception) {}
             popUp(app, start)
+            AskCheck.blocked(app, CHANNEL, "mirror")
         }
 
         /**
@@ -150,18 +151,20 @@ class MirrorService : Service() {
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
             else startForeground(NOTIF_ID, n)
-        } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }
+        } catch (e: Exception) { failed("failed"); stopSelf(); return START_NOT_STICKY }
+        // already mirroring: a second "Start" (two requests were answered) must not end this one
+        if (instance != null) return START_NOT_STICKY
 
         val code = intent?.getIntExtra("code", 0) ?: 0
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra("data", Intent::class.java)
                             else @Suppress("DEPRECATION") intent?.getParcelableExtra("data")
         val key = pendingKey
-        if (code != Activity.RESULT_OK || data == null || key == null) { finish(tell = false); return START_NOT_STICKY }
+        if (code != Activity.RESULT_OK || data == null || key == null) { failed("expired"); finish(tell = false); return START_NOT_STICKY }
         pendingKey = null
         instance = this
 
         val mpm = getSystemService(MediaProjectionManager::class.java)
-        val mp = try { mpm.getMediaProjection(code, data) } catch (e: Exception) { null } ?: run { finish(tell = false); return START_NOT_STICKY }
+        val mp = try { mpm.getMediaProjection(code, data) } catch (e: Exception) { null } ?: run { failed("failed"); finish(tell = false); return START_NOT_STICKY }
         projection = mp
         mp.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() { finish(tell = true) } // stopped from the status bar, or the phone locked
@@ -371,6 +374,11 @@ class MirrorService : Service() {
 
     private var sound: AudioCapture? = null
 
+    /** Mirroring couldn't start after you tapped Start: the laptop says why, not "nobody answered". */
+    private fun failed(why: String) {
+        LinkService.instance?.send(JSONObject().put("t", "mirror_stop").put("why", why))
+    }
+
     fun finish(tell: Boolean) {
         val was = streaming
         streaming = false
@@ -435,7 +443,7 @@ class MirrorStartActivity : Activity() {
             override fun run() {
                 when {
                     MirrorService.pendingKey != null -> { MirrorService.waiting = false; ask() }
-                    System.currentTimeMillis() - started > 6000 -> {
+                    System.currentTimeMillis() - started > 15_000 -> { // the laptop may first try scrcpy (up to ~12 s)
                         MirrorService.waiting = false
                         android.widget.Toast.makeText(this@MirrorStartActivity, "The laptop didn't answer. Open Nyx on the laptop.", android.widget.Toast.LENGTH_LONG).show()
                         finish()
@@ -469,6 +477,7 @@ class MirrorStartActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (MirrorService.running) { finish(); return } // an extra question from a second request: the mirror already runs
         if (resultCode == RESULT_OK && data != null)
             startForegroundService(Intent(this, MirrorService::class.java).putExtra("code", resultCode).putExtra("data", data))
         else {

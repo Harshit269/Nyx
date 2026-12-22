@@ -61,8 +61,8 @@ public static class CallDrivers
 
         if (AdminSetup.ReadIfMatches(zip, CableSize, CableSha256) == null)
             return "The download isn't the VB-Cable pack Nyx knows (VB-Audio may have updated it), so Nyx didn't install it. Get it from vb-audio.com/Cable instead.";
-        say?.Report(quiet ? "Installing… Windows asks first: tap Yes."
-                          : "Windows asks first: tap Yes. Then press Install Driver in VB-Cable's window.");
+        say?.Report(quiet ? "Installing… Windows asks first: click Yes."
+                          : "Windows asks first: click Yes. Then press Install Driver in VB-Cable's window.");
         // the admin copy of Nyx checks the installer's signature and runs it from a locked folder
         var (code, problem) = await AdminSetup.RunAsync(TimeSpan.FromMinutes(10), CableArg, zip, quiet ? "quiet" : "window");
         try { File.Delete(zip); } catch { }
@@ -111,7 +111,7 @@ public static class CallDrivers
     {
         if (!VirtualCam.Installed && FindObsCamera() is null)
         {
-            say?.Report("Downloading and installing OBS Studio (about 150 MB). Windows asks first: tap Yes.");
+            say?.Report("Downloading and installing OBS Studio (about 150 MB). Windows asks first: click Yes.");
             var problem = await WingetAsync(ObsId, "OBS", "Get OBS", ct);
             if (problem != null && FindObsCamera() is null && !VirtualCam.Installed) return problem; // already there counts as done
         }
@@ -120,7 +120,7 @@ public static class CallDrivers
         // OBS is there but its camera isn't registered with Windows yet: do what OBS's own Start Virtual Camera does once
         var dll = FindObsCamera();
         if (dll == null) return "OBS is installed, but its virtual camera wasn't found. Open OBS once, press Start Virtual Camera, then come back.";
-        say?.Report("Switching on OBS's virtual camera… Windows asks first: tap Yes.");
+        say?.Report("Switching on OBS's virtual camera… Windows asks first: click Yes.");
         var regsvr = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "regsvr32.exe");
         var r = await RunAsAdminAsync(regsvr, ct, "/s", dll);
         Diag.Log("obs: camera registered: " + (r ?? "ok"));
@@ -133,7 +133,7 @@ public static class CallDrivers
     public static async Task<string?> SetUpPadDriverAsync(IProgress<string>? say, CancellationToken ct = default)
     {
         if (ViGEmPort.Installed()) return null;
-        say?.Report("Downloading and installing the ViGEmBus driver. Windows asks first: tap Yes.");
+        say?.Report("Downloading and installing the ViGEmBus driver. Windows asks first: click Yes.");
         var problem = await WingetAsync("ViGEm.ViGEmBus", "the controller driver", "Get the controller driver", ct);
         if (ViGEmPort.Installed()) return null;
         return problem ?? "The driver is installed. Restart the laptop so Windows starts it, then come back.";
@@ -172,7 +172,7 @@ public static class CallDrivers
                 || ((uint)code & 0xFFFF0000u) == 0x80070000u && ((uint)code & 0xFFFFu) is 0x2EE7u or 0x2EFDu or 0x2EE2u)
                 return "winget couldn't reach its catalogue. Check the internet connection, then press " + button + " again.";
             if (text.Contains("1223") || text.Contains("cancel", StringComparison.OrdinalIgnoreCase))
-                return "Windows' question was answered No, so " + what + " wasn't installed. Press " + button + " again and tap Yes.";
+                return "Windows' question was answered No, so " + what + " wasn't installed. Press " + button + " again and click Yes.";
             return "winget couldn't install " + what + " (0x" + code.ToString("X8") + "): " + Last(text);
         }
         catch (OperationCanceledException)
@@ -221,7 +221,7 @@ public static class CallDrivers
             await p.WaitForExitAsync(ct);
             return p.ExitCode == 0 ? null : "The installer stopped with code " + p.ExitCode + ". Restart the laptop and try again.";
         }
-        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { return "Windows' question was answered No, so nothing was installed. Press the button again and tap Yes."; }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { return "Windows' question was answered No, so nothing was installed. Press the button again and click Yes."; }
         catch (Exception ex) { return "Couldn't start the installer: " + ex.Message; }
     }
 

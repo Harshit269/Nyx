@@ -32,13 +32,14 @@ public sealed class PhoneAudio : IDisposable
             using var tcp = new TcpClient { NoDelay = true };
             _tcp = tcp;
             await StreamDoor.ConnectAsync(tcp, phoneIp, port, _stop.Token);
-            tcp.ReceiveTimeout = 0; // silence on the phone sends nothing for a while; that's fine
+            tcp.ReceiveTimeout = 10_000; // the phone sends every 20 ms, silence included: ten quiet seconds means it's gone
             var net = tcp.GetStream();
             Status?.Invoke("Playing your phone's sound here. Some apps (calls, some streaming apps) don't allow it.");
             var p = player;
             await Task.Factory.StartNew(() => Pump(net, p), _stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
         catch (OperationCanceledException) { }
+        catch (PhoneMic.SoundDeviceException ex) { Status?.Invoke(ex.Message + " Check the laptop's sound output in Windows' Sound settings, then press Play phone audio again."); }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
         {
             Status?.Invoke(_stop.IsCancellationRequested ? "Phone audio stopped." : "The phone stopped sending its sound.");

@@ -127,6 +127,8 @@ public class LaptopRemoteTests : IDisposable
     [Theory]
     [InlineData("setup.exe", true)]
     [InlineData("run.PS1", true)]
+    [InlineData("photos.zip", true)]
+    [InlineData("old.DOC", true)]
     [InlineData("photo.jpg", false)]
     [InlineData("report.pdf", false)]
     public void Only_things_that_run_get_the_mark(string name, bool marked)

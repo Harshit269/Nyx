@@ -41,7 +41,7 @@ public static class ScrcpyDownload
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Nyx");
         using var res = await http.GetAsync(Url, HttpCompletionOption.ResponseHeadersRead, ct);
         res.EnsureSuccessStatusCode();
-        await using var body = await res.Content.ReadAsStreamAsync(ct);
+        await using var body = new IdleTimeoutStream(await res.Content.ReadAsStreamAsync(ct), TimeSpan.FromSeconds(60));
         await InstallFromAsync(body, Size, Sha256, Folder, progress, ct);
     }
 

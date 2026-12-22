@@ -50,7 +50,7 @@ public static class FileTransfer
     {
         get
         {
-            string dir = FolderForTests ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Nyx");
+            string dir = FolderForTests ?? Path.Combine(KnownFolders.Downloads, "Nyx");
             Directory.CreateDirectory(dir);
             return dir;
         }
@@ -87,7 +87,7 @@ public static class FileTransfer
     {
         try
         {
-            string dir = folder ?? FolderForTests ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Nyx");
+            string dir = folder ?? FolderForTests ?? Path.Combine(KnownFolders.Downloads, "Nyx");
             if (!Directory.Exists(dir)) return;
             foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*.part"))
                 if (DateTime.UtcNow - f.LastWriteTimeUtc > TimeSpan.FromDays(1) && _incoming.Values.All(i => i.Temp != f.FullName)) TryDelete(f.FullName);
@@ -194,7 +194,9 @@ public static class FileTransfer
     {
         ".exe", ".msi", ".msix", ".appx", ".bat", ".cmd", ".com", ".scr", ".pif", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta",
         ".py", ".pyw", ".psm1", ".psd1", ".ps1xml", ".wsh", ".wsc", ".sct", ".application", ".appref-ms", ".settingcontent-ms", ".library-ms", ".search-ms", ".inf", ".theme", ".msp", ".msu", ".msixbundle", ".appxbundle", ".appinstaller", ".gadget", ".xll", ".xlam", ".dotm", ".xltm", ".ppam", ".potm", ".ppsm", ".one", ".html", ".htm", ".mht", ".svg", ".rdp",
-        ".lnk", ".url", ".reg", ".jar", ".cpl", ".dll", ".iso", ".img", ".vhd", ".vhdx", ".docm", ".xlsm", ".pptm", ".chm", ".msc"
+        ".lnk", ".url", ".reg", ".jar", ".cpl", ".dll", ".iso", ".img", ".vhd", ".vhdx", ".docm", ".xlsm", ".pptm", ".chm", ".msc",
+        // archives pass the mark on to what's inside them; old Office files can carry macros
+        ".zip", ".7z", ".rar", ".cab", ".tar", ".gz", ".doc", ".xls", ".ppt", ".pps", ".dot", ".xlt", ".pot", ".xla", ".rtf"
     };
 
     /// <summary>Things that can run get Windows' "from the internet" mark, so it asks before running them.</summary>
@@ -259,7 +261,8 @@ public static class FileTransfer
                 sent += n;
                 progress?.Invoke(info.Length > 0 ? (double)sent / info.Length : 1);
             }
-            await send(new JsonObject { ["t"] = "file_end", ["id"] = id, ["size"] = sent, ["sha256"] = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant() });
+            if (!await send(new JsonObject { ["t"] = "file_end", ["id"] = id, ["size"] = sent, ["sha256"] = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant() }))
+                return "The link dropped while sending.";
             return null;
         }
         catch (OperationCanceledException)

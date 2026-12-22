@@ -309,6 +309,19 @@ object Updates {
         }
     }
 
+    private fun askLater(c: Context, ask: Intent) {
+        try {
+            val nm = c.getSystemService(android.app.NotificationManager::class.java)
+            nm.createNotificationChannel(android.app.NotificationChannel("nyx_update_ask", "Updates", android.app.NotificationManager.IMPORTANCE_HIGH))
+            val pi = PendingIntent.getActivity(c, 7341, ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            nm.notify(7341, android.app.Notification.Builder(c, "nyx_update_ask")
+                .setSmallIcon(R.drawable.ic_stat_nyx)
+                .setContentTitle("Nyx update ready")
+                .setContentText("Tap to install it.")
+                .setContentIntent(pi).setAutoCancel(true).setTimeoutAfter(15 * 60_000).build())
+        } catch (e: Exception) {}
+    }
+
     /** Android's answers while installing. */
     class Result : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -317,13 +330,15 @@ object Updates {
                     @Suppress("DEPRECATION")
                     val ask = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                               else i.getParcelableExtra(Intent.EXTRA_INTENT)
-                    try {
-                        c.startActivity(ask!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                        // the question is up: pressing Update again is fine if it was dismissed
-                        say("Tap Update in Android's question.", false)
-                    } catch (e: Exception) { say("Android couldn't show its question. Open Nyx and try again.", false) }
+                    if (ask == null) { say("Android couldn't show its question. Open Nyx and try again.", false); return }
+                    ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    // Android 10+ quietly ignores this when Nyx isn't on screen (you switched apps
+                    // during the download), so the question also waits in a notification
+                    try { c.startActivity(ask) } catch (e: Exception) {}
+                    askLater(c, ask)
+                    say("Tap Update in Android's question (or in Nyx's notification).", false)
                 }
-                PackageInstaller.STATUS_SUCCESS -> say("", false)
+                PackageInstaller.STATUS_SUCCESS -> { try { c.getSystemService(android.app.NotificationManager::class.java).cancel(7341) } catch (e: Exception) {}; say("", false) }
                 PackageInstaller.STATUS_FAILURE_ABORTED -> say("Not updated: cancelled.", false)
                 PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
                     say("Android won't install it over this copy. Get the new one from the website.", false)

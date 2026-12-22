@@ -203,7 +203,7 @@
                                 <Border x:Name="UpdateBanner" Visibility="Collapsed" Margin="0,10,0,0" Padding="12,8"
                                         CornerRadius="10" Background="{DynamicResource Tile2}" BorderBrush="{DynamicResource Red}" BorderThickness="1">
                                     <TextBlock TextWrapping="Wrap" FontSize="13"
-                                               Text="Your phone has an older Nyx. Install the latest Nyx-phone.apk on it for notifications, Find phone and clearer error messages."/>
+                                               Text="Your phone has an older Nyx. On the phone, open Nyx and tap Update (or get it from harshit269.github.io/Nyx) for notifications, Find phone and clearer error messages."/>
                                 </Border>
                                 <TextBlock x:Name="WallHint" Style="{StaticResource Sub}" Margin="0,6,0,0" Visibility="Collapsed"/>
 
@@ -261,7 +261,14 @@
                                         </ListBox.ItemTemplate>
                                     </ListBox>
                                     <TextBlock x:Name="DeviceEmpty" Style="{StaticResource Sub}" Margin="0,6,0,0" Visibility="Collapsed"
-                                               Text="No paired phones yet. Pair yours in Windows Bluetooth settings, then refresh."/>
+                                               TextWrapping="Wrap" Text="No phone yet. Install Nyx on your Android phone (harshit269.github.io/Nyx), open it and keep it on this Wi-Fi: it shows up here with a Pair button. No shared Wi-Fi? Pair the phone in Windows Bluetooth settings, then refresh."/>
+                                </StackPanel>
+
+                                <StackPanel x:Name="FirewallPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                                    <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap"
+                                               Text="Windows Firewall is keeping your phone out, so Nyx can't find it or pair. Allow Nyx in once (Windows asks you to confirm)."/>
+                                    <Button x:Name="FirewallBtn" Content="Allow Nyx through the firewall" Style="{StaticResource BtnInk}"
+                                            Click="FirewallBtn_Click" Margin="0,8,0,0" Height="36" Tag="18"/>
                                 </StackPanel>
 
                                 <Button x:Name="ConnectBtn" Content="Connect" Style="{StaticResource BtnInk}"
@@ -1318,7 +1325,7 @@
                                                 <TextBlock Style="{StaticResource Sub}" Text="Opens quietly when you sign in."/>
                                             </StackPanel>
                                         </CheckBox>
-                                        <CheckBox x:Name="AutoReconnect" Margin="0,18,0,0" IsChecked="True"
+                                        <CheckBox x:Name="AutoReconnect" Margin="0,18,0,0" IsChecked="True" Click="AutoReconnect_Click"
                                                   ToolTip="When the Bluetooth link drops, try again every few seconds. On Wi-Fi, Nyx reconnects by itself as soon as your phone is back.">
                                             <StackPanel>
                                                 <TextBlock Text="Reconnect automatically" TextWrapping="Wrap"/>
@@ -1357,7 +1364,7 @@
                                         <StackPanel>
                                             <TextBlock Text="About" Style="{StaticResource H2}"/>
                                             <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0"
-                                                       Text="Calls, texts and notifications from your Android phone, over Bluetooth or encrypted Wi-Fi. No account, no cloud."/>
+                                                       Text="Calls, texts and notifications from your Android phone, over Wi-Fi, a USB cable or Bluetooth, always encrypted. No account, no cloud."/>
                                             <TextBlock x:Name="VersionText" Style="{StaticResource Meta}" Margin="0,8,0,0"/>
                                         </StackPanel>
                                     </DockPanel>

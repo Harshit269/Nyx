@@ -151,7 +151,7 @@ public partial class MainWindow
         catch (OperationCanceledException) { problem = "The download took too long. Try again."; }
         catch (InvalidDataException ex) { problem = ex.Message; }
         catch (UnauthorizedAccessException) { problem = "Nyx can't write to its own folder. Move Nyx somewhere like Downloads, or get the new version with What's new."; }
-        catch (Exception ex) { problem = "Couldn't update: " + ex.Message; }
+        catch (Exception ex) { Diag.Log("update: " + ex.Message); problem = "Couldn't update: " + ErrorText.Plain(ex) + "."; }
         _updating = false;
         UpdateBtn.IsEnabled = UpdateLaterBtn.IsEnabled = true;
         try { File.Delete(temp); } catch { }
