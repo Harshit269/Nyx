@@ -61,7 +61,7 @@ public partial class MainWindow
                 if (!control) { _ = _client.TrySendAsync(new JsonObject { ["t"] = "remote_off" }); break; }
                 TimerCommand(S(m, "cmd"));
                 break;
-            case "get_lyrics": _ = SendLyrics(); break;
+            case "get_lyrics": _ = SendLyrics(S(m, "of") == "phone"); break;
             case "get_files":
                 // only a link that proved itself: a Bluetooth one only says who it is
                 if (!_client.IsVerified) { _ = _client.TrySendAsync(new JsonObject { ["t"] = "pc_files", ["on"] = true, ["folder"] = m["folder"] == null ? -1 : RemoteInput.Int(m, "folder"), ["way"] = S(m, "way"), ["msg"] = "Files need the Wi-Fi or USB link." }); break; }
@@ -125,14 +125,21 @@ public partial class MainWindow
         finally { _pcReading = false; }
     }
 
-    /// <summary>The lyrics of the song on this laptop. The phone can't ask for any other.</summary>
-    async Task SendLyrics()
+    /// <summary>
+    /// The lyrics of the song on this laptop, or of the one the phone said it's playing (its own
+    /// player shows them too). The phone can't ask for any other song.
+    /// </summary>
+    async Task SendLyrics(bool phoneSong = false)
     {
-        var song = _pcMedia.Song;
+        var p = _phoneSong;
+        (string Title, string Artist, string Album, int Seconds) song = !phoneSong ? _pcMedia.Song
+            : p == null ? ("", "", "", 0)
+            : (S(p, "title"), S(p, "artist"), S(p, "album"), (int)Math.Round(Math.Max(0, Ms(p, "dur")) / 1000.0));
         var o = new JsonObject { ["t"] = "lyrics", ["title"] = song.Title, ["artist"] = song.Artist };
+        bool allowed = phoneSong ? PhoneMusicBox.IsChecked == true : LaptopMediaBox.IsChecked == true;
         try
         {
-            var got = LaptopMediaBox.IsChecked == true && song.Title.Length > 0
+            var got = allowed && song.Title.Length > 0
                 ? await Lyrics.GetAsync(song.Title, song.Artist, song.Album, song.Seconds, CancellationToken.None) : null;
             if (got?.From is { } by) o["by"] = new JsonObject { ["name"] = by.Name, ["url"] = by.Url, ["who"] = by.Who, ["whoUrl"] = by.WhoUrl };
             if (got == null) o["none"] = true;

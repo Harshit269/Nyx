@@ -531,7 +531,11 @@ class LinkService : Service() {
             val auth = JSONObject(input.readLine() ?: throw java.io.IOException("closed"))
             if (auth.optString("t") == "nyx_pair") { wifiPair(s, input, out, auth, deadline); return }
             val laptopId = auth.getString("laptop")
-            val entry = Pairing.laptop(this, laptopId) ?: throw SecurityException("unknown laptop")
+            val entry = Pairing.laptop(this, laptopId) ?: run {
+                // say why, so that laptop can tell its user to pair again (instead of a bare hang-up)
+                try { out.write((JSONObject().put("t", "nyx_auth_no").put("why", "unpaired").toString() + "\n").toByteArray(Charsets.UTF_8)); out.flush() } catch (e: Exception) {}
+                throw SecurityException("unknown laptop")
+            }
             val secret = LinkCipher.unb64(SecretBox.open(entry.getString("secret")) ?: throw SecurityException("the Keystore lost it"))
             val nLaptop = LinkCipher.unb64(auth.getString("n"))
             if (nLaptop.size != 16) throw SecurityException("bad hello")

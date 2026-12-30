@@ -30,6 +30,12 @@ public partial class App : Application
         }
 
         // started as admin by "Get the virtual display": install the driver, nothing else
+        // Windows Settings > Apps > Nyx > Uninstall: close the running Nyx, remove this one
+        if (e.Args.Length == 1 && e.Args[0] == Installer.UninstallArg)
+        {
+            Shutdown(Installer.RunUninstall(() => { try { EventWaitHandle.OpenExisting(QuitName).Set(); } catch { } }));
+            return;
+        }
         // started as admin by "Allow Nyx through the firewall": that one change, nothing else
         if (e.Args.Length == 1 && e.Args[0] == Firewall.Arg)
         {
@@ -88,6 +94,7 @@ public partial class App : Application
         _quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, QuitName);
         _quitWait = ThreadPool.RegisterWaitForSingleObject(_quitSignal, (_, _) => Dispatcher.BeginInvoke(() => (MainWindow as MainWindow)?.QuitFromTray()), null, -1, false);
         AppPrefs.FixStartPath();
+        Installer.RefreshEntry();
 
         // anything that would otherwise kill the app silently is written down first
         AppDomain.CurrentDomain.UnhandledException += (_, a) => { Log("unhandled", a.ExceptionObject as Exception); if (a.IsTerminating) TrayIcon.RemoveBeforeCrash(); };

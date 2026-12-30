@@ -181,8 +181,12 @@ public sealed class BridgeClient
                     ["mac"] = Convert.ToBase64String(LinkCipher.Mac(secret, "L", nPhone, nLaptop))
                 }.ToJsonString(), timeout.Token);
 
-                // 3. phone: its proof
-                var ok = JsonNode.Parse(await reader.ReadLineAsync(timeout.Token) ?? "")?.AsObject();
+                // 3. phone: its proof (or why not)
+                string answer = await reader.ReadLineAsync(timeout.Token) ?? "";
+                if (answer.Length == 0) throw new InvalidDataException("The phone ended the link without answering.");
+                var ok = JsonNode.Parse(answer)?.AsObject();
+                if (ok?["t"]?.ToString() == "nyx_auth_no")
+                    throw new NotPairedException();
                 var theirs = Convert.FromBase64String(ok?["mac"]?.ToString() ?? "");
                 if (ok?["t"]?.ToString() != "nyx_auth_ok" ||
                     !CryptographicOperations.FixedTimeEquals(theirs, LinkCipher.Mac(secret, "P", nLaptop, nPhone)))
@@ -391,3 +395,7 @@ public sealed class BridgeClient
         public override void Write(byte[] b, int o, int c) => throw new NotSupportedException();
     }
 }
+
+/// <summary>The phone says it doesn't know this laptop (it was unpaired on the phone).</summary>
+public sealed class NotPairedException() : Exception(
+    "Your phone doesn't know this laptop any more (it was unpaired on the phone). To link again: on the phone, open Nyx > Settings > Pair another laptop. Then here, open Settings > Phone control, press Forget under Paired phones, and press Pair when your phone appears.") { }

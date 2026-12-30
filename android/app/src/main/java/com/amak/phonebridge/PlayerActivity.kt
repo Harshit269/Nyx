@@ -75,7 +75,7 @@ class PlayerActivity : Activity() {
         override fun run() {
             follow()
             // words need a smoother clock than a progress bar, and a paused song none at all
-            val s = LaptopMedia.state
+            val s = NowPlaying.state
             main.postDelayed(this, if (s?.playing == true && lyrics?.timed == true) 60 else 400)
         }
     }
@@ -111,10 +111,10 @@ class PlayerActivity : Activity() {
         root.addView(shade, FrameLayout.LayoutParams(-1, -1))
         // a drawn look covers the whole screen (its edges are the screen's); its words go where the list would be
         stage = LyricStage(this)
-        stage.now = { LaptopMedia.state?.takeIf { it.length > 0 }?.now() ?: -1 }
-        stage.playing = { LaptopMedia.state?.playing == true }
-        stage.length = { LaptopMedia.state?.length ?: 0 }
-        stage.onSeek = { ms -> if (LaptopMedia.state?.canSeek == true) { touchedAt = 0; LaptopMedia.seek(ms); follow() } }
+        stage.now = { NowPlaying.state?.takeIf { it.length > 0 }?.now() ?: -1 }
+        stage.playing = { NowPlaying.state?.playing == true }
+        stage.length = { NowPlaying.state?.length ?: 0 }
+        stage.onSeek = { ms -> if (NowPlaying.state?.canSeek == true) { touchedAt = 0; NowPlaying.seek(ms); follow() } }
         root.addView(stage, FrameLayout.LayoutParams(-1, -1))
 
         val page = LinearLayout(this)
@@ -180,7 +180,7 @@ class PlayerActivity : Activity() {
         seek = DotSeek(this)
         seek.contentDescription = "Position in the song"
         seek.onDrag = { dragging = it >= 0; if (it >= 0) now.text = clock(it) }
-        seek.onSeek = { dragging = false; LaptopMedia.seek(it); touchedAt = 0; follow() }
+        seek.onSeek = { dragging = false; NowPlaying.seek(it); touchedAt = 0; follow() }
         controls.addView(seek, LinearLayout.LayoutParams(-1, -2))
         val times = LinearLayout(this)
         now = label("", 12f, dim, false)
@@ -191,9 +191,9 @@ class PlayerActivity : Activity() {
 
         val btns = LinearLayout(this)
         btns.gravity = Gravity.CENTER
-        prev = btn(R.drawable.ic_prev, "Previous", false) { LaptopMedia.command("prev") }
-        play = btn(R.drawable.ic_play, "Play or pause", true) { LaptopMedia.command("play_pause") }
-        next = btn(R.drawable.ic_next, "Next", false) { LaptopMedia.command("next") }
+        prev = btn(R.drawable.ic_prev, "Previous", false) { NowPlaying.command("prev") }
+        play = btn(R.drawable.ic_play, "Play or pause", true) { NowPlaying.command("play_pause") }
+        next = btn(R.drawable.ic_next, "Next", false) { NowPlaying.command("next") }
         btns.addView(prev, LinearLayout.LayoutParams(dp(60), dp(60)))
         btns.addView(play, LinearLayout.LayoutParams(dp(72), dp(72)).also { it.marginStart = dp(22); it.marginEnd = dp(22) })
         btns.addView(next, LinearLayout.LayoutParams(dp(60), dp(60)))
@@ -237,7 +237,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun render() {
-        val s = LaptopMedia.state
+        val s = NowPlaying.state
         if (s == null) { finish(); return }
         title.text = s.title
         artist.text = listOf(s.artist, s.app).filter { it.isNotEmpty() }.joinToString(" · ")
@@ -427,7 +427,9 @@ class PlayerActivity : Activity() {
         words.removeAllViews()
         line = -2
         tell("Looking for the lyrics…")
-        LinkService.instance?.send(JSONObject().put("t", "get_lyrics"))
+        // lyrics come through the laptop either way; for this phone's song it looks up the one this phone told it about
+        if (NowPlaying.fromPhone && LinkService.linkKind.isEmpty()) { tell("The lyrics come through your laptop. Link it, then open this again."); return }
+        LinkService.instance?.send(JSONObject().put("t", "get_lyrics").put("of", if (NowPlaying.fromPhone) "phone" else "laptop"))
         val asked = song
         main.postDelayed({ if (song == asked && lyrics == null && say.text == "Looking for the lyrics…") tell("The laptop didn't answer. It needs Nyx 1.9.") }, 30_000)
     }
@@ -451,9 +453,9 @@ class PlayerActivity : Activity() {
         by.text = credit(SongLyrics.credit(o))
         untimedNote()
         for (x in l.lines) {
-            val t = label(x.text, if (l.timed) 24f else 17f, if (l.timed && (LaptopMedia.state?.length ?: 0) > 0) dim else ink, l.timed)
+            val t = label(x.text, if (l.timed) 24f else 17f, if (l.timed && (NowPlaying.state?.length ?: 0) > 0) dim else ink, l.timed)
             t.setPadding(0, dp(if (l.timed) 9 else 4), 0, dp(if (l.timed) 9 else 4))
-            if (l.timed) t.setOnClickListener { if (LaptopMedia.state?.canSeek == true) { touchedAt = 0; LaptopMedia.seek(x.start.toLong()); follow() } }
+            if (l.timed) t.setOnClickListener { if (NowPlaying.state?.canSeek == true) { touchedAt = 0; NowPlaying.seek(x.start.toLong()); follow() } }
             words.addView(t, LinearLayout.LayoutParams(-1, -2))
         }
         words.setPadding(0, dp(if (l.timed) 40 else 8), 0, dp(if (l.timed) 240 else 24))
@@ -477,7 +479,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun follow() {
-        val s = LaptopMedia.state ?: return
+        val s = NowPlaying.state ?: return
         val at = s.now()
         seek.pos = at
         if (!dragging) now.text = if (s.length > 0) clock(at) else ""

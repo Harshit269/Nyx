@@ -11,7 +11,7 @@ class AlbumsTest {
         assertEquals("WhatsApp Images", Albums.name("WhatsApp Images", "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/"))
         assertEquals("WhatsApp Images · Sent", Albums.name("Sent", "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/Sent/"))
         assertEquals("Pictures", Albums.name("Pictures", "Pictures/"))
-        assertEquals("Pictures", Albums.name("", ""))
+        assertEquals("Phone storage", Albums.name("", "")) // the top folder, not the Pictures album
         assertEquals("Trips", Albums.name("", "DCIM/Trips/"))
         assertEquals(60, Albums.name("x".repeat(300), "a/").length)
     }
@@ -30,5 +30,11 @@ class AlbumsTest {
     @Test fun ids() {
         assertTrue(Albums.valid("all")); assertTrue(Albums.valid("-1739773001")); assertTrue(Albums.valid("42"))
         for (bad in listOf("", "1 OR 1=1", "--1", "../", "all ", "1".repeat(20))) assertFalse(bad, Albums.valid(bad))
+    }
+
+    @Test fun a_picture_in_the_top_folder_is_not_called_pictures() {
+        assertEquals("Phone storage", Albums.name("", ""))
+        assertEquals("Phone storage", Albums.name("0", "/"))
+        assertEquals("Pictures", Albums.name("Pictures", "Pictures/"))
     }
 }

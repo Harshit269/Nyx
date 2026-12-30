@@ -58,6 +58,7 @@ class AudioShareService : Service() {
                 .setContentIntent(pi).setAutoCancel(true).setTimeoutAfter(60_000).build()
             try { nm.notify(OFFER_ID, n) } catch (e: Exception) {}
             MirrorService.popUp(app, start)
+            AskCheck.blocked(app, CHANNEL, "audio")
         }
 
         fun stopFromLaptop() { pendingKey = null; instance?.finish(tell = false) }

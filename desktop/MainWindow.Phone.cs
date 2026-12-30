@@ -32,7 +32,8 @@ public partial class MainWindow
             v.Command += SendMediaCmd;
             v.Seek += ms =>
             {
-                if (_client.IsConnected && PhoneMusicBox.IsChecked == true)
+                if (_mediaFrom == "laptop") _ = _pcMedia.CommandAsync("seek", (int)Math.Min(int.MaxValue, ms));
+                else if (_client.IsConnected && PhoneMusicBox.IsChecked == true)
                     _ = _client.TrySendAsync(new JsonObject { ["t"] = "media_cmd", ["cmd"] = "seek", ["pos"] = ms });
             };
             v.Closed += () => { if (LyricsBtn.IsVisible) LyricsBtn.Focus(); };
@@ -43,8 +44,12 @@ public partial class MainWindow
         _media.Command += cmd => Dispatcher.InvokeAsync(() => SendMediaCmd(cmd));
         // and the other way: what plays on this laptop, on the phone
         LaptopMediaBox.IsChecked = AppPrefs.Get("laptopMedia", true);
-        _pcMedia.Changed += o => Dispatcher.InvokeAsync(() => { if (_client.IsConnected) _ = _client.TrySendAsync(o); });
-        if (LaptopMediaBox.IsChecked == true) _ = _pcMedia.StartAsync();
+        _pcMedia.Changed += o => Dispatcher.InvokeAsync(() =>
+        {
+            OnLaptopMedia(o); // this laptop's Now playing card
+            if (_client.IsConnected && LaptopMediaBox.IsChecked == true) _ = _client.TrySendAsync(o); // and the phone's
+        });
+        _ = _pcMedia.StartAsync(); // always: the card shows this laptop's music too
         Closed += (_, _) => _pcMedia.Dispose();
         Closed += (_, _) => _media.Dispose();
         // a mirror left open from before Nyx (re)started gets its sound controls too
@@ -76,7 +81,7 @@ public partial class MainWindow
         {
             case "media": ShowMedia(m); return true;
             case "get_pc_media": if (LaptopMediaBox.IsChecked == true) _pcMedia.Resend(); return true; // switched on again there
-            case "pc_media_cmd": _ = _pcMedia.CommandAsync(S(m, "cmd"), RemoteInput.Int(m, "pos")); return true; // the phone's controls for this laptop's music
+            case "pc_media_cmd": if (LaptopMediaBox.IsChecked == true) _ = _pcMedia.CommandAsync(S(m, "cmd"), RemoteInput.Int(m, "pos")); return true; // the phone's controls for this laptop's music
         }
         if (LaptopMessage(t, m) || FocusMessage(t, m)) return true;
         bool handled = false;
@@ -114,16 +119,82 @@ public partial class MainWindow
 
     // ------------------------------------------------------------------ now playing
 
+    // the latest from each side, and which the card shows ("phone", "laptop" or "")
+    JsonObject? _phoneSong, _laptopSong;
+    DateTime _phoneStarted, _laptopStarted, _phonePaused, _laptopPaused;
+    System.Windows.Threading.DispatcherTimer? _mediaRecheck;
+    string _mediaFrom = "";
+    bool _phoneMusicOff;
+
+    /// <summary>The phone's music: Windows' own media controls follow it, and the card may show it.</summary>
     void ShowMedia(JsonObject m)
     {
         bool here = PhoneMusicBox.IsChecked == true;
         bool none = !here || B(m, "none") || string.IsNullOrEmpty(S(m, "title"));
+        _phoneMusicOff = here && B(m, "off");
+        _phoneStarted = Started(_phoneSong, none ? null : m, _phoneStarted);
+        _phonePaused = Paused(_phoneSong, none ? null : m, _phonePaused);
+        _phoneSong = none ? null : m;
+        if (none) _media.Clear();
+        else if (!_demo) _media.Show(S(m, "title"), S(m, "artist"), S(m, "album"), B(m, "playing"), B(m, "canNext"), B(m, "canPrev"), Art(S(m, "art")));
+        ShowNowPlaying();
+    }
+
+    /// <summary>This laptop's music (Spotify, a browser, the radio...), for the card.</summary>
+    void OnLaptopMedia(JsonObject o)
+    {
+        bool none = B(o, "none") || string.IsNullOrEmpty(S(o, "title"));
+        _laptopStarted = Started(_laptopSong, none ? null : o, _laptopStarted);
+        _laptopPaused = Paused(_laptopSong, none ? null : o, _laptopPaused);
+        _laptopSong = none ? null : o;
+        ShowNowPlaying();
+    }
+
+    /// <summary>When this side last began playing (a new song playing counts as beginning).</summary>
+    static DateTime Started(JsonObject? was, JsonObject? now, DateTime before)
+    {
+        if (now == null || now["playing"]?.GetValue<bool>() != true) return before;
+        bool wasPlaying = was?["playing"]?.GetValue<bool>() == true;
+        bool sameSong = was != null && S(was, "title") == S(now, "title") && S(was, "app") == S(now, "app");
+        return wasPlaying && sameSong ? before : DateTime.UtcNow;
+    }
+
+    /// <summary>When this side last stopped playing (a pause, or its song went away).</summary>
+    static DateTime Paused(JsonObject? was, JsonObject? now, DateTime before) =>
+        was?["playing"]?.GetValue<bool>() == true && now?["playing"]?.GetValue<bool>() != true ? DateTime.UtcNow : before;
+
+    static byte[]? Art(string b64)
+    {
+        if (b64.Length is 0 or >= 400_000) return null;
+        try { return Convert.FromBase64String(b64); } catch { return null; }
+    }
+
+    void ShowNowPlaying()
+    {
+        static bool Playing(JsonObject? s) => s?["playing"]?.GetValue<bool>() == true;
+        _mediaFrom = MediaPick.Choose(new(_phoneSong != null, Playing(_phoneSong), _phoneStarted, _phonePaused),
+                                      new(_laptopSong != null, Playing(_laptopSong), _laptopStarted, _laptopPaused), _mediaFrom, DateTime.UtcNow);
+        // a paused song keeping the card gives way after a while, even with nothing else changing
+        if (_mediaRecheck == null)
+        {
+            _mediaRecheck = new() { Interval = MediaPick.Linger + TimeSpan.FromSeconds(1) };
+            _mediaRecheck.Tick += (_, _) => { _mediaRecheck.Stop(); ShowNowPlaying(); };
+        }
+        _mediaRecheck.Stop();
+        if (_phoneSong != null && _laptopSong != null && Playing(_phoneSong) != Playing(_laptopSong)) _mediaRecheck.Start();
+        ShowCard(_mediaFrom == "laptop" ? _laptopSong! : _mediaFrom == "phone" ? _phoneSong! : new JsonObject { ["none"] = true });
+    }
+
+    void ShowCard(JsonObject m)
+    {
+        bool here = PhoneMusicBox.IsChecked == true;
+        bool none = B(m, "none") || string.IsNullOrEmpty(S(m, "title"));
         if (none)
         {
-            MediaTitle.Text = here ? "Nothing playing" : "Music control is off";
-            MediaArtist.Text = !here ? "Switch it on in Settings to see and control your phone's music."
-                : B(m, "off") ? "Switched off on your phone: Nyx > Settings > Music controls."
-                : "Music and videos playing on your phone show here.";
+            MediaTitle.Text = "Nothing playing";
+            MediaArtist.Text = !here ? "Music on this laptop shows here. (Your phone's music is off in Settings.)"
+                : _phoneMusicOff ? "Music on this laptop shows here. Your phone's is switched off there: Nyx > Settings > Music controls."
+                : "Music playing on your phone or on this laptop shows here.";
             MediaApp.Text = "";
             ShowCover(null);
             _coverShown = "";
@@ -135,19 +206,18 @@ public partial class MainWindow
             _lyricsCard.Song("", "", "", false, false, false, false, false, -1, -1, 1);
             _mediaPlaying = false;
             MediaPlaying(false);
-            _media.Clear();
             return;
         }
         string title = S(m, "title"), artist = S(m, "artist"), album = S(m, "album");
         _mediaPlaying = B(m, "playing");
         MediaTitle.Text = title;
         MediaArtist.Text = artist.Length > 0 ? artist : album;
-        MediaApp.Text = S(m, "app");
-        byte[]? art = null;
+        string app = S(m, "app");
+        MediaApp.Text = _mediaFrom == "laptop" ? (app.Length > 0 ? app + " · on this laptop" : "On this laptop")
+                                               : (app.Length > 0 ? app + " · on your phone" : "On your phone");
         var b64 = S(m, "art");
         if (b64.Length is > 0 and < 400_000)
         {
-            try { art = Convert.FromBase64String(b64); } catch { art = null; }
             // the same picture comes with every play, pause and seek: only a new one is worth redrawing (and re-blurring)
             if (b64 != _coverShown) { _coverShown = b64; ShowCover(PhoneMedia.Picture(b64)); }
         }
@@ -165,7 +235,6 @@ public partial class MainWindow
         MediaPrevBtn.IsEnabled = B(m, "canPrev");
         MediaNextBtn.IsEnabled = B(m, "canNext");
         MediaPlaying(_mediaPlaying);
-        if (!_demo) _media.Show(title, artist, album, _mediaPlaying, B(m, "canNext"), B(m, "canPrev"), art);
     }
 
     static long Ms(JsonObject m, string k) => m[k] is JsonValue v && v.TryGetValue(out long n) && n is >= 0 and <= 86_400_000 ? n : -1;
@@ -290,6 +359,7 @@ public partial class MainWindow
 
     void SendMediaCmd(string cmd)
     {
+        if (_mediaFrom == "laptop") { _ = _pcMedia.CommandAsync(cmd); return; } // this laptop's own music
         if (!_client.IsConnected || PhoneMusicBox.IsChecked != true) return;
         _ = _client.TrySendAsync(new JsonObject { ["t"] = "media_cmd", ["cmd"] = cmd });
     }
@@ -298,7 +368,9 @@ public partial class MainWindow
     {
         bool on = LaptopMediaBox.IsChecked == true;
         AppPrefs.Set("laptopMedia", on);
-        if (on) _ = _pcMedia.StartAsync(); else _pcMedia.Stop();
+        // the card here keeps showing it either way; this only says whether the phone sees it too
+        if (on) _pcMedia.Resend();
+        else if (_client.IsConnected) _ = _client.TrySendAsync(new JsonObject { ["t"] = "pc_media", ["none"] = true });
     }
 
     void MediaControls_Click(object sender, RoutedEventArgs e)

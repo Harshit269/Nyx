@@ -19,11 +19,23 @@ class ShareActivity : Activity() {
         // open a link there without you knowing: so it asks first.
         val from = if (Build.VERSION.SDK_INT >= 34) try { launchedFromPackage } catch (e: Exception) { null } else null
         if (from != null && from !in TRUSTED && from != packageName) { confirm(from); return }
+        // Android only names the sender when that app agrees to it, and its own share sheet usually
+        // doesn't (seen on Android 14), so "unknown" is the normal case. Files are fine then: they can
+        // only be ones that app could read anyway, and they land as downloads. But opening a link
+        // or changing the laptop's clipboard happens there by itself, so those ask first.
+        if (from == null && silentOnLaptop()) { confirm(null); return }
         go()
     }
 
-    private fun confirm(from: String) {
-        val who = try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(from, 0)).toString() } catch (e: Exception) { from }
+    /** A link to open or text for the clipboard: what would take effect on the laptop unseen. */
+    private fun silentOnLaptop(): Boolean {
+        val uris = try { urisOf(intent) } catch (e: Exception) { emptyList() }
+        val text = try { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() } catch (e: Exception) { null }
+        return uris.isEmpty() && !text.isNullOrBlank()
+    }
+
+    private fun confirm(from: String?) {
+        val who = if (from == null) "An app" else try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(from, 0)).toString() } catch (e: Exception) { from }
         val text = try { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() } catch (e: Exception) { null }
         val count = try { urisOf(intent).size } catch (e: Exception) { 0 }
         val what = when {
@@ -34,7 +46,11 @@ class ShareActivity : Activity() {
         }
         android.app.AlertDialog.Builder(this)
             .setTitle("Send to your laptop?")
-            .setMessage("$who wants to send $what to your laptop.")
+            .setMessage(when {
+                count == 0 && Links.find(text) != null -> "$who wants to open this link in your laptop's browser:\n\n" + Links.find(text)
+                count == 0 && !text.isNullOrBlank() -> "$who wants to put this on your laptop's clipboard:\n\n$what"
+                else -> "$who wants to send $what to your laptop."
+            })
             .setPositiveButton("Send") { _, _ -> go() }
             .setNegativeButton("Cancel") { _, _ -> finish() }
             .setOnCancelListener { finish() }

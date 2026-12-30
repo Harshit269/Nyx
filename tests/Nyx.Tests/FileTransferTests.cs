@@ -154,3 +154,14 @@ public class FileTransferTests : IDisposable
         Assert.False(reply!["ok"]!.GetValue<bool>());
     }
 }
+
+public class ReceivingLineTests
+{
+    [Fact]
+    public void Shows_percent_and_megabytes()
+    {
+        Assert.Equal("Receiving v.mp4 from your phone… 70% (105.0 of 150.0 MB)",
+            PhoneBridge.FileTransfer.ReceivingLine("v.mp4", 105L * 1024 * 1024, 150L * 1024 * 1024));
+        Assert.Equal("Receiving v.mp4 from your phone…", PhoneBridge.FileTransfer.ReceivingLine("v.mp4", 10, -1));
+    }
+}

@@ -60,3 +60,46 @@ public class IdleTimeoutStreamTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.ReadAsync(new byte[16], cts.Token).AsTask());
     }
 }
+
+public class SecretsStayOutOfTextTests
+{
+    [Fact]
+    public void A_paired_phone_never_prints_its_secret()
+    {
+        var p = new PairedPhone("id1", "My phone", "c2VjcmV0LXNlY3JldC1zZWNyZXQ=");
+        Assert.DoesNotContain("c2VjcmV0", p.ToString());
+        Assert.DoesNotContain("c2VjcmV0", new MainWindow.PairedRow(p, "My phone", "linked now").ToString());
+    }
+}
+
+public class DialerTests
+{
+    [Theory]
+    [InlineData('0', true)] [InlineData('9', true)] [InlineData('*', true)] [InlineData('#', true)] [InlineData('+', true)]
+    [InlineData('a', false)] [InlineData(' ', false)] [InlineData('-', false)] [InlineData('٣', false)]
+    public void Only_pad_keys_dial(char c, bool dials) => Assert.Equal(dials, PhoneBridge.Dialer.IsDialChar(c));
+}
+
+public class DialerKeyTests
+{
+    [Fact]
+    public void Wpf_still_says_which_keys_are_extended() =>
+        Assert.NotNull(typeof(System.Windows.Input.KeyEventArgs).GetProperty("IsExtendedKey",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic));
+
+    [Fact]
+    public void Number_pad_keys_without_num_lock_are_digits()
+    {
+        Assert.Equal('1', PhoneBridge.Dialer.NumPadWithoutNumLock(System.Windows.Input.Key.End));
+        Assert.Equal('5', PhoneBridge.Dialer.NumPadWithoutNumLock(System.Windows.Input.Key.Clear));
+        Assert.Null(PhoneBridge.Dialer.NumPadWithoutNumLock(System.Windows.Input.Key.A));
+    }
+}
+
+public class StreamingTests
+{
+    [Theory]
+    [InlineData("obs64", true)] [InlineData("OBS64", true)] [InlineData("Streamlabs OBS", true)] [InlineData("CptHost", true)]
+    [InlineData("chrome", false)] [InlineData("Discord", false)] [InlineData("explorer", false)]
+    public void Knows_streaming_apps(string name, bool streams) => Assert.Equal(streams, PhoneBridge.Streaming.IsStreamingApp(name));
+}

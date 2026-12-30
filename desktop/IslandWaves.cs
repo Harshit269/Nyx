@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -34,7 +34,7 @@ public sealed class SoundLevels
     {
         bool live = SoundBands.Live;
         if (live) SoundBands.ReadDb(_db);
-        _phase += 0.06;
+        _phase += 0.09; // (all these per step are for 20 steps a second)
         for (int i = 0; i < _count; i++)
         {
             double target;
@@ -46,12 +46,12 @@ public sealed class SoundLevels
             if (live && db > SoundBands.Silent + 1)
             {
                 if (double.IsNaN(_avg[i])) { _avg[i] = db; _peak[i] = db + 6; }
-                _avg[i] = _avg[i] * 0.97 + db * 0.03;                               // about the last second
-                _peak[i] = Math.Max(db, Math.Max(_avg[i] + 6, _peak[i] - 0.04));    // forgets a loud part over a few seconds
+                _avg[i] = _avg[i] * 0.955 + db * 0.045;                             // about the last second
+                _peak[i] = Math.Max(db, Math.Max(_avg[i] + 6, _peak[i] - 0.06));    // forgets a loud part over a few seconds
                 target = Normalised(db, _avg[i], _peak[i]);
             }
             else target = 0.1 + 0.06 * Math.Sin(_phase + i * 0.7); // nothing to hear: barely moving
-            _shown[i] = target > _shown[i] ? _shown[i] + (target - _shown[i]) * 0.6 : _shown[i] * 0.88 + target * 0.12;
+            _shown[i] = target > _shown[i] ? _shown[i] + (target - _shown[i]) * 0.6 : _shown[i] * 0.83 + target * 0.17;
         }
     }
 
@@ -98,8 +98,8 @@ public sealed class IslandWaves : Window
         Left = 0;
         Top = 0;
         Height = MaxHigh + 8;
-        Width = SystemParameters.PrimaryScreenWidth;
-        _frame = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+        Width = 10; // Follow sizes it to the lines
+        _frame = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(50) }; // as the pill's bars
         _frame.Tick += (_, _) => { _levels.Step(); _lines.InvalidateVisual(); };
         SourceInitialized += (_, _) =>
         {
@@ -124,7 +124,12 @@ public sealed class IslandWaves : Window
             _edge.Freeze();
         }
         _k = scale;
-        Width = SystemParameters.PrimaryScreenWidth;
+        // only as wide as the lines reach: a screen-wide see-through window redrawn 30 times a
+        // second took a third of a processor core and made everything stutter
+        double reach = (10 + (PerSide - 1) * Spacing + Thick + 6) * scale;
+        double left = Math.Floor(centre - half - reach), width = Math.Ceiling(2 * (half + reach));
+        if (Math.Abs(Left - left) > 0.5) Left = left;
+        if (Math.Abs(Width - width) > 0.5) Width = width;
         Height = (MaxHigh + 8) * scale;
         if (!IsVisible) Show();
         _bands ??= SoundBands.Watch();
@@ -153,7 +158,7 @@ public sealed class IslandWaves : Window
                 double h = Math.Max(2, w._levels[i] * MaxHigh * fade) * k;
                 double off = w._half + (10 + i * Spacing) * k, mid = w._centre - w.Left; // (screen units to this window's)
                 foreach (double x in new[] { mid - off, mid + off })
-                    dc.DrawRoundedRectangle(fill, edge, new Rect(x - Thick * k / 2, -Thick, Thick * k, h + Thick), Thick * k / 2, Thick * k / 2);
+                    dc.DrawRoundedRectangle(fill, null, new Rect(x - Thick * k / 2, -Thick, Thick * k, h + Thick), Thick * k / 2, Thick * k / 2);
             }
         }
     }

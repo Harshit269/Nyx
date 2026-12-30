@@ -100,6 +100,7 @@ class ScreenActivity : Activity() {
             offerW = w.coerceIn(0, 8192); offerH = h.coerceIn(0, 8192)
             val open = current
             if (open != null) { open.runOnUiThread { open.begin() }; return }
+            if (AskCheck.openIfInFront(c.applicationContext, Intent(c.applicationContext, ScreenActivity::class.java))) return
             notifyOffer(c.applicationContext)
         }
 
@@ -150,6 +151,7 @@ class ScreenActivity : Activity() {
                 .setTimeoutAfter(60_000)
                 .build()
             try { nm.notify(NOTIF_ID, n) } catch (e: Exception) {}
+            AskCheck.blocked(c, CHANNEL, "screen")
         }
     }
 

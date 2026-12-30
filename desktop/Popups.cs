@@ -122,9 +122,12 @@ public sealed class ToastWindow : FloatingPanel
 
     readonly string _subject;
     readonly bool _keep;
+    Action? Reveal; // shows the hidden words, with a fresh countdown
 
-    ToastWindow(string from, string title, string body, Action? onClick, int seconds, bool keep) : base("Tile", 380)
+    ToastWindow(string from, string title, string body, Action? onClick, int seconds, bool keep, bool hidden = false) : base("Tile", 380)
     {
+        // streaming: the words wait behind Show, and the window stays out of the stream either way
+        if (hidden) SourceInitialized += (_, _) => Streaming.KeepOffCaptures(this);
         _subject = from + "\n" + title;
         _keep = keep;
         Loaded += (_, _) => Stack();
@@ -169,15 +172,33 @@ public sealed class ToastWindow : FloatingPanel
         var panel = new StackPanel();
         panel.Children.Add(head);
         var words = new StackPanel { Margin = new Thickness(0, 0, 4, 14) };
-        if (title.Length > 0) words.Children.Add(MakeText(title, "Ink", 14.5, FontWeights.SemiBold));
-        if (body.Length > 0)
+        void Fill()
         {
-            var text = MakeText(body, "Ink2", 13, FontWeights.Normal);
-            text.TextWrapping = TextWrapping.Wrap;
-            text.MaxHeight = 40;           // two lines, then …
-            text.LineHeight = 19;
-            text.Margin = new Thickness(0, title.Length > 0 ? 3 : 0, 0, 0);
-            words.Children.Add(text);
+            words.Children.Clear();
+            if (title.Length > 0) words.Children.Add(MakeText(title, "Ink", 14.5, FontWeights.SemiBold));
+            if (body.Length > 0)
+            {
+                var text = MakeText(body, "Ink2", 13, FontWeights.Normal);
+                text.TextWrapping = TextWrapping.Wrap;
+                text.MaxHeight = 40;           // two lines, then …
+                text.LineHeight = 19;
+                text.Margin = new Thickness(0, title.Length > 0 ? 3 : 0, 0, 0);
+                words.Children.Add(text);
+            }
+        }
+        bool shown = !hidden;
+        if (shown) Fill();
+        else
+        {
+            var row = new DockPanel { LastChildFill = true };
+            var show = new Button { Style = Theme.StyleOf("BtnQuiet"), Content = "Show", Padding = new Thickness(14, 4, 14, 4), Cursor = Cursors.Hand, ToolTip = "Show it here. It stays out of your stream." };
+            DockPanel.SetDock(show, Dock.Right);
+            row.Children.Add(show);
+            var note = MakeText("Hidden while you're streaming", "Ink", 14.5, FontWeights.SemiBold);
+            note.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(note);
+            words.Children.Add(row);
+            show.Click += (_, e) => { e.Handled = true; shown = true; Fill(); Reveal?.Invoke(); };
         }
         panel.Children.Add(words);
 
@@ -194,9 +215,20 @@ public sealed class ToastWindow : FloatingPanel
         panel.Children.Add(bar);
         Card.Child = panel;
 
+        // hidden, it waits longer: there's a Show to press first; once shown, a fresh read
+        if (hidden) seconds = Math.Max(seconds, 12);
         var countdown = new DoubleAnimation(1, 0, TimeSpan.FromSeconds(seconds));
         var clock = countdown.CreateClock();
-        clock.Completed += (_, _) => Dismiss();
+        Reveal = () =>
+        {
+            var again = new DoubleAnimation(1, 0, TimeSpan.FromSeconds(6)).CreateClock();
+            again.Completed += (c, _) => { if (ReferenceEquals(c, clock)) Dismiss(); };
+            clock.Controller?.Stop();
+            clock = again;
+            shrink.ApplyAnimationClock(ScaleTransform.ScaleXProperty, again);
+            if (IsMouseOver) again.Controller?.Pause();
+        };
+        clock.Completed += (c, _) => { if (ReferenceEquals(c, clock)) Dismiss(); }; // (not an old one replaced by Show)
         shrink.ApplyAnimationClock(ScaleTransform.ScaleXProperty, clock);
 
         MouseEnter += (_, _) => { clock.Controller?.Pause(); close.Opacity = 1; };
@@ -204,6 +236,8 @@ public sealed class ToastWindow : FloatingPanel
 
         MouseLeftButtonUp += (_, _) =>
         {
+            // still hidden: a click shows it here, rather than opening Nyx (full of notifications) on the stream
+            if (!shown) { shown = true; Fill(); Reveal?.Invoke(); return; }
             if (onClick != null) { onClick(); Dismiss(); return; }
             var main = Application.Current.MainWindow;
             if (main != null)
@@ -225,14 +259,15 @@ public sealed class ToastWindow : FloatingPanel
     /// <param name="onClick">What a click does; by default it brings Nyx to the front.</param>
     /// <param name="from">Who it's from, shown small on top: an app name, a contact, or Nyx itself.</param>
     /// <param name="keep">Something you may need to act on in time (a restart you can cancel): nothing pushes it out.</param>
-    public static void Show(string title, string body, Action? onClick = null, int seconds = 6, string from = "Nyx", bool always = false, bool keep = false)
+    /// <param name="personal">From the phone (a notification, a text, a file's name): hidden behind Show while you stream.</param>
+    public static void Show(string title, string body, Action? onClick = null, int seconds = 6, string from = "Nyx", bool always = false, bool keep = false, bool personal = false)
     {
         // no pop-ups over a game or full-screen app (unless it must be seen, like a shutdown you can still cancel)
         if (!always && !Quiet.PopUpsAllowed()) return;
         if (from.Length == 0) from = "Nyx";
         foreach (var gone in Leaving(Shown.Select(t => (t._subject, t._keep)).ToList(), from + "\n" + title).Select(i => Shown[i]).ToList())
             try { Shown.Remove(gone); gone.Close(); } catch { }
-        var toast = new ToastWindow(from, title, body, onClick, seconds, keep);
+        var toast = new ToastWindow(from, title, body, onClick, seconds, keep, hidden: personal && Streaming.Active);
         Shown.Add(toast);
         toast.Show();
     }
@@ -280,6 +315,7 @@ public sealed class CallWindow : FloatingPanel
     {
         Title = "Incoming call";
         ShowActivated = false; // never steal the keyboard from whatever the user is typing
+        if (Streaming.Active) SourceInitialized += (_, _) => Streaming.KeepOffCaptures(this); // who's calling stays off the stream
         Card.Padding = new Thickness(18);
         Card.SetResourceReference(Border.BorderBrushProperty, "Line");
         Card.BorderThickness = new Thickness(1);

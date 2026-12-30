@@ -201,7 +201,7 @@ class MainActivity : Activity() {
     private lateinit var editBar: View
     private var editing = false
     private val cells = LinkedHashMap<String, FrameLayout>()
-    private val cardNames = mapOf("status" to "Laptop", "music" to "Now playing", "volume" to "Volume", "brightness" to "Brightness",
+    private val cardNames = mapOf("status" to "Laptop", "music" to "Now playing", "volume" to "Laptop volume", "brightness" to "Laptop brightness",
         "shortcuts" to "Shortcuts", "controls" to "Control the laptop", "stats" to "How it's doing", "log" to "On and off")
 
     private fun homeCards() = HomeCards.parse(getSharedPreferences("ui", MODE_PRIVATE).getString("home", null))
@@ -483,21 +483,25 @@ class MainActivity : Activity() {
 
     /** Recent photos and screenshots on the laptop: asks Android for photo access once. */
     private fun togglePhotos() {
+        val perms = if (android.os.Build.VERSION.SDK_INT >= 34)
+            arrayOf(PhotoShare.permission(), android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        else arrayOf(PhotoShare.permission())
         if (PhotoShare.allowed(this)) {
-            android.app.AlertDialog.Builder(this)
+            // Android 14+: "Select photos" lets the laptop see only the ones you picked
+            val some = checkSelfPermission(PhotoShare.permission()) != PackageManager.PERMISSION_GRANTED
+            val d = android.app.AlertDialog.Builder(this)
                 .setTitle("Photos on laptop")
-                .setMessage("Your laptop shows your photo albums as small previews, and gets a full picture only when you click it there. To stop, remove Nyx's photo access in Android's settings.")
+                .setMessage((if (some) "Your laptop sees only the photos you picked. " else "") +
+                    "It shows your photo albums as small previews, and gets a full picture only when you click it there. To stop, remove Nyx's photo access in Android's settings.")
                 .setPositiveButton("Open settings") { _, _ ->
                     startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         android.net.Uri.fromParts("package", packageName, null)))
                 }
                 .setNegativeButton("Keep on", null)
-                .keep()
+            if (some) d.setNeutralButton("Choose photos") { _, _ -> requestPermissions(perms, PHOTOS_PERM) }
+            d.keep()
             return
         }
-        val perms = if (android.os.Build.VERSION.SDK_INT >= 34)
-            arrayOf(PhotoShare.permission(), android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-        else arrayOf(PhotoShare.permission())
         requestPermissions(perms, PHOTOS_PERM)
     }
     private lateinit var micButton: TextView // the microphone tile's label
@@ -533,18 +537,34 @@ class MainActivity : Activity() {
 
     /** Taps from the laptop need Nyx's accessibility switch on; Android 13+ may lock it first. */
     private fun allowControl() {
+        // Android's pages here carry strong warnings: say what to tap and why it's safe, and wait
+        // for the person to read it (a toast is gone before they've understood it)
         if (controlUnlockNext()) {
-            // the next press goes back to the switch, so nobody is sent round in circles
-            getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("tried_control", false).apply()
-            toast("Tap ⋮ (top right) > Allow restricted settings, then come back.")
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
+            explain("Unlock laptop control",
+                "Android locks this for apps that aren't from the Play Store.\n\nOn the next page, tap ⋮ at the top right, then Allow restricted settings. Then come back here and press Allow laptop control again.") {
+                // the next press goes back to the switch, so nobody is sent round in circles
+                getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("tried_control", false).apply()
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
+            }
             return
         }
-        getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("tried_control", true).apply()
-        toast(if (Build.VERSION.SDK_INT >= 33)
-            "Turn on Nyx: control from laptop. Greyed out? Tap it, come back, press Unlock."
-        else "Turn on Nyx: control from laptop.")
-        ControlSwitch.openSwitch(this)
+        explain("Allow laptop control",
+            "So you can tap and swipe on this phone from the laptop's mirror window.\n\n" +
+            "Android calls this an accessibility service and shows a strong warning. Nyx uses it only while the mirror is open, reads nothing on your screen, and switches it off again afterwards (so bank apps keep working).\n\n" +
+            "On the next page, tap Nyx: control from laptop and switch it on." +
+            (if (Build.VERSION.SDK_INT >= 33) " If it's greyed out, tap it once, come back here and press Unlock laptop control." else "")) {
+            getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("tried_control", true).apply()
+            ControlSwitch.openSwitch(this)
+        }
+    }
+
+    private fun explain(title: String, text: String, go: () -> Unit) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(text)
+            .setPositiveButton("Open settings") { _, _ -> go(); refreshMicButton() }
+            .setNegativeButton("Not now", null)
+            .show()
     }
 
     private fun refreshMicButton() {
@@ -562,6 +582,7 @@ class MainActivity : Activity() {
             if (PhotoShare.allowed(this)) {
                 PhotoShare.start(this)
                 PhotoShare.sendList(this) // the laptop's photo card fills in now
+                PhotoShare.sendAlbums(this) // and its Photos page, instead of "No photos yet" until Refresh
                 toast("Your photos now show on the laptop.")
             } else toast("Nyx needs photo access to show your photos on the laptop.")
         }
@@ -783,14 +804,14 @@ class MainActivity : Activity() {
         inner.addView(row, margins(top = 12))
         musicSeek = DotSeek(this)
         musicSeek.contentDescription = "Position in the song"
-        musicSeek.onSeek = { LaptopMedia.seek(it) }
+        musicSeek.onSeek = { NowPlaying.seek(it) }
         inner.addView(musicSeek, margins(top = 8))
 
         val btns = LinearLayout(this)
         btns.orientation = LinearLayout.HORIZONTAL
-        musicPrev = mediaButton(R.drawable.ic_prev, primary = false, "Previous") { LaptopMedia.command("prev") }
-        musicPlay = mediaButton(R.drawable.ic_play, primary = true, "Play or pause") { LaptopMedia.command("play_pause") }
-        musicNext = mediaButton(R.drawable.ic_next, primary = false, "Next") { LaptopMedia.command("next") }
+        musicPrev = mediaButton(R.drawable.ic_prev, primary = false, "Previous") { NowPlaying.command("prev") }
+        musicPlay = mediaButton(R.drawable.ic_play, primary = true, "Play or pause") { NowPlaying.command("play_pause") }
+        musicNext = mediaButton(R.drawable.ic_next, primary = false, "Next") { NowPlaying.command("next") }
         for ((i, b) in listOf(musicPrev, musicPlay, musicNext).withIndex())
             btns.addView(b, LinearLayout.LayoutParams(0, dp(48), 1f).also { if (i > 0) it.marginStart = dp(8) })
         inner.addView(btns, margins(top = 8))
@@ -829,10 +850,11 @@ class MainActivity : Activity() {
 
     private fun renderLaptopMusic() {
         if (!::musicTile.isInitialized) return
-        val s = LaptopMedia.state
+        val s = NowPlaying.state
         musicTile.visibility = if (s == null) View.GONE else View.VISIBLE
         fitCells()
         if (s == null) return
+        musicCap.text = (if (NowPlaying.fromPhone) "Playing on this phone" else "Playing on your laptop").uppercase()
         musicTitle.text = s.title
         musicArtist.text = listOf(s.artist, s.app).filter { it.isNotEmpty() }.joinToString(" · ")
         if (s.art != null) musicArt.setImageBitmap(s.art) else { musicArt.setImageResource(R.drawable.ic_speaker); musicArt.scaleType = ImageView.ScaleType.CENTER }
@@ -982,7 +1004,8 @@ class MainActivity : Activity() {
             it.says = "Bridge"
         }
         sw.addView(bridgeSwitch, LinearLayout.LayoutParams(dp(58), dp(34)))
-        sw.setOnClickListener { toggleBridge() }
+        sw.setOnClickListener { toggleBridge() } // a bigger place to tap; screen readers use the switch itself
+        sw.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         top.addView(sw, LinearLayout.LayoutParams(-2, dp(48)))
         t.addView(top)
         heroTop = top
@@ -1040,7 +1063,7 @@ class MainActivity : Activity() {
     private fun volumeCard(): View {
         volumeText = text("", 14f, P.text2, bold = true)
         volume = slider("Laptop volume") { PcState.set("volume", it); volumeText.text = "$it%" }
-        val (t, i) = sliderCard(R.drawable.ic_speaker, "Volume", volumeText, volume)
+        val (t, i) = sliderCard(R.drawable.ic_speaker, "Laptop volume", volumeText, volume)
         volumeTile = t
         muteBtn = i
         i.isClickable = true
@@ -1052,7 +1075,7 @@ class MainActivity : Activity() {
     private fun brightCard(): View {
         brightText = text("", 14f, P.text2, bold = true)
         bright = slider("Laptop brightness") { PcState.set("brightness", it); brightText.text = "$it%" }
-        val (t, i) = sliderCard(R.drawable.ic_sun, "Brightness", brightText, bright)
+        val (t, i) = sliderCard(R.drawable.ic_sun, "Laptop brightness", brightText, bright)
         brightTile = t
         i.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         return t
@@ -2149,6 +2172,11 @@ class MainActivity : Activity() {
 
     private val timeFmt = java.text.SimpleDateFormat("EEE d MMM, HH:mm", java.util.Locale.getDefault())
 
+    /** The name the laptop lists this phone by (what its beacon announces). */
+    private fun myName(): String = try {
+        Settings.Global.getString(contentResolver, "device_name")?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) { null } ?: (Build.MANUFACTURER + " " + Build.MODEL) // the same as LinkService.deviceName
+
     private fun renderLaptop() {
         if (!::heroName.isInitialized) return
         val cur = Pairing.current(this)
@@ -2172,8 +2200,9 @@ class MainActivity : Activity() {
             running && (LinkService.status.startsWith("error") || LinkService.status == "Bluetooth is off") && cur != null ->
                 LinkService.status.replaceFirstChar { it.uppercase() } + ". Wi-Fi and USB still link by themselves."
             !running -> "Turn the bridge on so your laptop can reach this phone."
-            pairLeft > 0 -> "For ${pairLeft / 1000 + 1} more seconds. On the laptop, press Pair next to this phone and check both show the same code."
-            cur == null -> "On the same Wi-Fi, press Pair in Nyx on the laptop and check both show the same code."
+            pairLeft > 0 -> "For ${pairLeft / 1000 + 1} more seconds. On the laptop, press Pair next to \"${myName()}\" and check both show the same code."
+            // first time: the next step happens on the laptop, so say exactly what to do there
+            cur == null -> "Now go to your laptop. Open Nyx there (no Nyx yet? get it at harshit269.github.io/Nyx) and press Pair next to \"${myName()}\". Keep both on the same Wi-Fi."
             else -> cur.second.optLong("last_seen", 0).let {
                 if (it > 0) "Last seen " + timeFmt.format(java.util.Date(it)) + ". Links by itself on the same Wi-Fi or your hotspot."
                 else "Links by itself when both are on the same Wi-Fi."
@@ -2320,7 +2349,7 @@ class MainActivity : Activity() {
         // off, the tile's own Turn on button says it all: no second switch and "Off" above it
         showBridge(bridgeRunning())
         renderLaptop()
-        LaptopMedia.state?.let { musicSeek.pos = it.now() }
+        NowPlaying.state?.let { musicSeek.pos = it.now() }
         PcState.watch(true, tab == 0 && statsTile.isShown && !editing && statsTile.getGlobalVisibleRect(android.graphics.Rect()))
     }
 
@@ -2463,6 +2492,9 @@ class MainActivity : Activity() {
     /** The row's On or Off at its right end. */
     private fun valueOf(row: LinearLayout, value: String): TextView {
         val v = text(value, 14f, P.text2, bold = true)
+        // with large text, a long value ("Same as phone") would leave the title one word per line
+        v.maxWidth = (resources.configuration.screenWidthDp * resources.displayMetrics.density * 0.3f).toInt()
+        v.gravity = Gravity.END
         row.addView(v)
         return v
     }

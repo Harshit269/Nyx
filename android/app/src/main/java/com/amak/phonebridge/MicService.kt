@@ -62,6 +62,7 @@ class MicService : Service() {
             val svc = instance
             if (svc != null) { svc.begin(); return }
             val app = c.applicationContext
+            if (AskCheck.openIfInFront(app, Intent(app, MainActivity::class.java).setAction(ACTION_START))) return
             val nm = app.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Microphone", NotificationManager.IMPORTANCE_HIGH))
             // opens Nyx for a moment, which may start the microphone (a hidden app can't)

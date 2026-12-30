@@ -7,7 +7,7 @@
         FontFamily="{StaticResource UiFont}" FontSize="14"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal"
         WindowStartupLocation="CenterScreen"
-        PreviewKeyDown="Window_PreviewKeyDown" AllowDrop="True" DragEnter="Window_DragEnter" DragOver="Window_DragOver" DragLeave="Window_DragLeave" Drop="Window_Drop"
+        PreviewKeyDown="Window_PreviewKeyDown" PreviewTextInput="Window_PreviewTextInput" AllowDrop="True" DragEnter="Window_DragEnter" DragOver="Window_DragOver" DragLeave="Window_DragLeave" Drop="Window_Drop"
         Loaded="Window_Loaded" Closing="Window_Closing" Closed="Window_Closed" Activated="Window_Activated">
     <Grid x:Name="Everything">
         <Grid.ColumnDefinitions>
@@ -113,6 +113,23 @@
                 </StackPanel>
             </DockPanel>
 
+            <!-- run from Downloads: offer to install properly (Start menu, removable in Settings > Apps) -->
+            <Border x:Name="InstallNotice" Grid.Row="1" Margin="28,0,28,12" Padding="20,12,12,12" CornerRadius="20" Visibility="Collapsed"
+                    Background="{DynamicResource Tile}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                        <Button Style="{StaticResource BtnQuiet}" Content="Don't ask again" Click="InstallNever_Click"/>
+                        <Button Style="{StaticResource BtnQuiet}" Content="Not now" Click="InstallLater_Click"/>
+                        <Button x:Name="InstallBtn" Style="{StaticResource BtnInk}" Content="Install" Margin="8,0,0,0" Click="Install_Click"/>
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Install Nyx on this laptop?" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="InstallSub" Style="{StaticResource Sub}" Margin="0,1,0,0" TextWrapping="Wrap"
+                                   Text="Puts Nyx in your Start menu so you can find it again, and lets you remove it from Settings > Apps. It starts quietly when you sign in, so calls and texts keep coming (turn that off in Settings). No admin needed."/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
             <!-- a newer Nyx is out: on every page until it's updated or put off -->
             <Border x:Name="UpdateNotice" Grid.Row="1" Margin="28,0,28,12" Padding="20,12,12,12" CornerRadius="20" Visibility="Collapsed"
                     Background="{DynamicResource Tile}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
@@ -200,6 +217,31 @@
 
                                 <TextBlock x:Name="StatusText" Style="{StaticResource Sub}" Margin="0,12,0,0"
                                            Text="Pick your phone below, then connect."/>
+
+                                <!-- first time, nothing paired: three plain steps, with a code the phone's camera can scan -->
+                                <Border x:Name="StartPanel" Visibility="Collapsed" Margin="0,14,0,0" Padding="14,12" CornerRadius="16"
+                                        Background="{DynamicResource Tile2}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+                                    <StackPanel>
+                                        <TextBlock Text="Set up in 3 steps" FontWeight="SemiBold" FontSize="15"/>
+                                        <DockPanel Margin="0,10,0,0">
+                                            <Border DockPanel.Dock="Right" Background="White" CornerRadius="8" Padding="4" Margin="12,0,0,0" VerticalAlignment="Top">
+                                                <Image x:Name="StartQr" Width="104" Height="104" RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                                       AutomationProperties.Name="Code to scan with your phone's camera: it opens the Nyx download page"/>
+                                            </Border>
+                                            <StackPanel>
+                                                <TextBlock FontWeight="SemiBold" TextWrapping="Wrap" Text="1. Get Nyx on your phone"/>
+                                                <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                           Text="Open your phone's camera and point it at this square. Tap the link that appears, then Get the Android app. (Or type harshit269.github.io/Nyx in the phone's browser.)"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <TextBlock FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,0" Text="2. Open Nyx on the phone"/>
+                                        <TextBlock x:Name="StartStep2" Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                   Text="Follow its short setup. Keep the phone on the same Wi-Fi as this laptop."/>
+                                        <TextBlock FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,0" Text="3. Press Pair"/>
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                   Text="Your phone shows up just below with a Pair button. Both screens then show the same 6 digits: press Codes match here and Allow on the phone."/>
+                                    </StackPanel>
+                                </Border>
                                 <Border x:Name="UpdateBanner" Visibility="Collapsed" Margin="0,10,0,0" Padding="12,8"
                                         CornerRadius="10" Background="{DynamicResource Tile2}" BorderBrush="{DynamicResource Red}" BorderThickness="1">
                                     <TextBlock TextWrapping="Wrap" FontSize="13"
@@ -266,8 +308,8 @@
 
                                 <StackPanel x:Name="FirewallPanel" Visibility="Collapsed" Margin="0,12,0,0">
                                     <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap"
-                                               Text="Windows Firewall is keeping your phone out, so Nyx can't find it or pair. Allow Nyx in once (Windows asks you to confirm)."/>
-                                    <Button x:Name="FirewallBtn" Content="Allow Nyx through the firewall" Style="{StaticResource BtnInk}"
+                                               Text="Windows is blocking Nyx, so it can't find your phone. Press the button below, then click Yes when Windows asks. You only do this once."/>
+                                    <Button x:Name="FirewallBtn" Content="Let Nyx find my phone" Style="{StaticResource BtnInk}"
                                             Click="FirewallBtn_Click" Margin="0,8,0,0" Height="36" Tag="18"/>
                                 </StackPanel>
 
@@ -374,8 +416,8 @@
                                         </ListBox.ItemTemplate>
                                     </ListBox>
                                     <StackPanel x:Name="UnreadEmpty" Margin="0,10,0,6">
-                                        <TextBlock Text="Quiet so far" FontWeight="SemiBold"/>
-                                        <TextBlock Style="{StaticResource Sub}" Margin="0,2,0,0" Text="WhatsApp, Instagram and your other apps' notifications land here while they're on your phone."/>
+                                        <TextBlock x:Name="UnreadEmptyTitle" Text="Quiet so far" FontWeight="SemiBold"/>
+                                        <TextBlock x:Name="UnreadEmptySub" Style="{StaticResource Sub}" Margin="0,2,0,0" Text="WhatsApp, Instagram and your other apps' notifications land here while they're on your phone."/>
                                     </StackPanel>
                                 </Grid>
                             </DockPanel>
@@ -1032,9 +1074,9 @@
 
                         <Border Grid.ColumnSpan="2" Style="{StaticResource TileBox}" Margin="6">
                             <StackPanel>
-                                <TextBlock Text="scrcpy" Style="{StaticResource Cap}"/>
+                                <TextBlock Text="scrcpy (optional)" Style="{StaticResource Cap}"/>
                                 <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,8"
-                                           Text="See and control your phone in a window. Video is too heavy for Bluetooth, so mirroring runs through scrcpy over USB or Wi-Fi."/>
+                                           Text="You don't need this to see your phone: Mirror over Wi-Fi works without it. scrcpy is a free extra that gives sharper mirroring with a USB cable (developer options needed)."/>
                                 <DockPanel x:Name="ScrcpyPick" Margin="0,0,0,10">
                                     <Button DockPanel.Dock="Right" Content="Browse" Margin="8,0,0,0" Click="BrowseScrcpy_Click"/>
                                     <Button x:Name="InstallScrcpyBtn" DockPanel.Dock="Right" Content="Download scrcpy" Style="{StaticResource BtnInk}" Margin="8,0,0,0" Click="InstallScrcpy_Click" Visibility="Collapsed"/>
@@ -1056,7 +1098,7 @@
                             <StackPanel>
                                 <TextBlock Text="USB cable" Style="{StaticResource Cap}"/>
                                 <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0"
-                                           Text="Turn on USB debugging in the phone's developer options, plug it in, and allow this computer when the phone asks."/>
+                                           Text="For people who use developer options: turn on USB debugging, plug the phone in, and allow this computer when the phone asks. Most people want Wi-Fi, next to this."/>
                                 <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
                                     <Button Content="Mirror over USB" Style="{StaticResource BtnInk}" Click="MirrorUsb_Click"/>
                                     <CheckBox x:Name="UsbSoundBox" Content="With sound" IsChecked="True" Margin="16,0,0,0" VerticalAlignment="Center"
@@ -1069,16 +1111,20 @@
                             <StackPanel>
                                 <TextBlock Text="Wi-Fi, no cable" Style="{StaticResource Cap}"/>
                                 <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap"
-                                           Text="Your phone's screen in a window, over Wi-Fi. No developer options: the phone asks to share its screen, you tap Start. Click to tap, drag to swipe, right-click for Back."/>
-                                <DockPanel Margin="0,12,0,0">
-                                    <TextBlock Text="Phone address" FontSize="13" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <TextBox x:Name="PhoneIpBox" Tag="Fills in when connected" AutomationProperties.Name="Phone IP address"/>
-                                </DockPanel>
+                                           Text="Your phone's screen in a window. Press the button, then tap Start on the phone. Click to tap, drag to swipe, right-click for Back."/>
                                 <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                                     <Button Content="Mirror over Wi-Fi" Style="{StaticResource BtnInk}" Click="MirrorWifi_Click"/>
                                     <CheckBox x:Name="MirrorSoundBox" Content="With sound" IsChecked="True" Margin="16,0,0,0" VerticalAlignment="Center"
                                               Click="MirrorSound_Click" ToolTip="The phone's audio plays on this laptop too"/>
                                 </StackPanel>
+                                <Button x:Name="MirrorAdvancedBtn" Style="{StaticResource BtnQuiet}" HorizontalAlignment="Left" Margin="0,10,0,0"
+                                        Content="Advanced options (for developer options)" Click="MirrorAdvanced_Click"/>
+                                <!-- everything that needs developer options, ports or scrcpy: out of a beginner's way -->
+                                <StackPanel x:Name="MirrorAdvanced" Visibility="Collapsed">
+                                <DockPanel Margin="0,12,0,0">
+                                    <TextBlock Text="Phone address" FontSize="13" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                    <TextBox x:Name="PhoneIpBox" Tag="Fills in when connected" AutomationProperties.Name="Phone IP address"/>
+                                </DockPanel>
                                 <CheckBox x:Name="WifiAdbBox" Content="USB quality over Wi-Fi (scrcpy)" Margin="0,12,0,0" Click="WifiAdb_Click"
                                           ToolTip="Up to 120 fps, notifications stay visible, all sound. Whenever the phone is plugged in, Nyx turns on Wi-Fi debugging until the phone restarts; Mirror over Wi-Fi then uses scrcpy. New devices still need you to tap Allow on the phone. Best off on public Wi-Fi."/>
                                 <WrapPanel Margin="0,4,0,0">
@@ -1106,6 +1152,7 @@
                                 <TextBlock Margin="0,12,0,0" FontSize="12.5">
                                     <Hyperlink Click="EnableTcpip_Click" Foreground="{DynamicResource Ink2}">Android 10 or older? Use the cable once instead</Hyperlink>
                                 </TextBlock>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 
@@ -1337,6 +1384,20 @@
                                             <StackPanel>
                                                 <TextBlock Text="Lock the laptop when your phone leaves" TextWrapping="Wrap"/>
                                                 <TextBlock Style="{StaticResource Sub}" Text="After a minute apart with the laptop unused. You get a 15-second warning."/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <CheckBox x:Name="StreamHideBox" Margin="0,18,0,0" IsChecked="True" Click="StreamHide_Click"
+                                                  ToolTip="While OBS, Streamlabs, XSplit, Twitch Studio, PRISM, vMix or Wirecast is open, or Zoom is sharing your screen, pop-ups show only which app they're from, with a Show button. Your stream never sees them, shown or not.">
+                                            <StackPanel>
+                                                <TextBlock Text="Hide notifications while I stream" TextWrapping="Wrap"/>
+                                                <TextBlock Style="{StaticResource Sub}" Text="Pop-ups say only which app, with a Show button, and stay out of the stream."/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <CheckBox x:Name="StreamHideAlwaysBox" Margin="0,18,0,0" Click="StreamHideAlways_Click"
+                                                  ToolTip="For Discord, Google Meet and other browser calls: Nyx can't tell when those share your screen.">
+                                            <StackPanel>
+                                                <TextBlock Text="Hide them all the time" TextWrapping="Wrap"/>
+                                                <TextBlock Style="{StaticResource Sub}" Text="For sharing with Discord or Meet, which Nyx can't notice."/>
                                             </StackPanel>
                                         </CheckBox>
                                     </StackPanel>

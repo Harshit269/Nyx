@@ -41,6 +41,7 @@ public sealed partial class Lyrics
     /// </summary>
     public static async Task<Lyrics?> GetAsync(string title, string artist, string album, int seconds, CancellationToken stop, bool credited = true)
     {
+        (title, artist) = Split(title, artist);
         string key = title + "\n" + artist + "\n" + seconds;
         if (Cache.TryGetValue(key, out var had) && (credited || had?.From?.Name != Unison)) return had;
         if (!CanAsk(title, artist)) return null; // a reel or a video: nobody to look under
@@ -67,6 +68,21 @@ public sealed partial class Lyrics
 
     /// <summary>LRCLIB refuses an exact look-up for anything longer (in seconds).</summary>
     const int LongestSong = 3600;
+
+    /// <summary>
+    /// Radio streams and browser players often leave the artist out and say "Artist - Title" as the
+    /// title: that's the song to look for. A title with no such dash stays as it is.
+    /// </summary>
+    internal static (string Title, string Artist) Split(string title, string artist)
+    {
+        if (FirstArtist(artist).Length > 0) return (title, artist);
+        var m = Regex.Match(title, @"^\s*(?<a>[^\-–—|]+?)\s+[-–—|]\s+(?<t>.+?)\s*$");
+        if (!m.Success) return (title, artist);
+        // what videos add after the name: "(Official Video)", "[Lyrics]", "| 4K"
+        var t = Regex.Replace(m.Groups["t"].Value, @"\s*[\(\[][^\)\]]*\b(official|video|audio|lyrics?|visuali[sz]er|hd|4k|mv)\b[^\)\]]*[\)\]]", "", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, @"\s+\|.*$", "").Trim();
+        return t.Length > 0 ? (t, m.Groups["a"].Value.Trim()) : (title, artist);
+    }
 
     internal static bool CanAsk(string title, string artist) => title.Trim().Length > 0 && FirstArtist(artist).Length > 0;
 

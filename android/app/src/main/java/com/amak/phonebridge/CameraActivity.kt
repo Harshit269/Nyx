@@ -79,6 +79,7 @@ class CameraActivity : Activity() {
             val open = current
             if (open != null) { open.runOnUiThread { open.begin() }; return }
             val app = c.applicationContext
+            if (AskCheck.openIfInFront(app, Intent(app, CameraActivity::class.java))) return
             val nm = app.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Webcam", NotificationManager.IMPORTANCE_HIGH))
             val pi = PendingIntent.getActivity(app, 43, Intent(app, CameraActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -168,8 +169,8 @@ class CameraActivity : Activity() {
         try { getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) } catch (e: Exception) {}
         if (Build.VERSION.SDK_INT >= 31) setPictureInPictureParams(pipParams())
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(arrayOf(Manifest.permission.CAMERA), PERM)
-        begin()
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), PERM) // begin() once it's answered
+        else begin()
     }
 
     private fun pill(text: String, colour: Int, onClick: () -> Unit) = TextView(this).apply {
@@ -242,6 +243,9 @@ class CameraActivity : Activity() {
     /** Start with the key the laptop sent, or ask the laptop for one. */
     fun begin() {
         if (streaming) return
+        // no frames can come before the camera is allowed, and the laptop gives up on a silent
+        // stream after 10 s: someone reading Android's question would lose the webcam
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
         val svc = LinkService.instance
         if (svc == null || LinkService.linkKind.isEmpty()) { say("The laptop isn't linked. Open Nyx on the laptop, then try again."); return }
         if (!LinkService.onNetwork) { say("The webcam needs the Wi-Fi link. Put both on the same Wi-Fi."); return }
@@ -304,8 +308,12 @@ class CameraActivity : Activity() {
             else say("Nyx needs the microphone permission to be the laptop's microphone.")
             return
         }
-        if (requestCode == PERM && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) openCamera()
-        else if (requestCode == PERM) say("Nyx needs the camera permission to be a webcam.")
+        if (requestCode == PERM && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) { openCamera(); begin() }
+        else if (requestCode == PERM) {
+            say("Nyx needs the camera permission to be a webcam.")
+            pendingKey = null
+            LinkService.instance?.send(JSONObject().put("t", "cam_stop").put("why", "denied")) // not left "Starting…"
+        }
     }
 
     private fun cameraId(cm: CameraManager): String? {

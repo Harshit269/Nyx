@@ -6,7 +6,12 @@ using System.Text.Json.Nodes;
 
 namespace PhoneBridge;
 
-public sealed record PairedPhone(string Id, string Name, string Secret);
+public sealed record PairedPhone(string Id, string Name, string Secret)
+{
+    // a record's own ToString lists every field, the secret included, and WPF hands ToString to
+    // screen readers and UI Automation (any program on the laptop can read that): never the secret
+    public override string ToString() => Name;
+}
 
 /// <summary>
 /// Phones this laptop has paired with, and this laptop's own id. A pairing is made once,

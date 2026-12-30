@@ -63,7 +63,13 @@ object FileShare {
             }
             // some apps share links that don't report a name: use the end of the path instead
             if (name == "file") uri.lastPathSegment?.takeIf { it.isNotBlank() }?.let { name = it }
-            val input = c.contentResolver.openInputStream(uri) ?: return null
+            // Android's index can hold an old size (a file changed after it was listed); the laptop
+            // refuses a file that isn't the size announced, so ask the open file itself when it can say
+            val fd = try { c.contentResolver.openFileDescriptor(uri, "r") } catch (e: Exception) { null }
+            val input = if (fd != null) {
+                if (fd.statSize >= 0) size = fd.statSize
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(fd)
+            } else c.contentResolver.openInputStream(uri) ?: return null
             Outgoing(safeName(name), size, input)
         } catch (e: Exception) {
             null

@@ -15,10 +15,31 @@ object AskCheck {
     fun blocked(c: Context, channel: String, what: String): Boolean {
         val nm = c.getSystemService(NotificationManager::class.java) ?: return false
         val channelOff = try { nm.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE } catch (e: Exception) { false }
-        if (nm.areNotificationsEnabled() && !channelOff) return false
+        if (nm.areNotificationsEnabled() && !channelOff) { lockedNow(c, what); return false }
         if (inFront()) return false // Nyx is open: it shows the question itself
         LinkService.instance?.send(JSONObject().put("t", "ask_blocked").put("what", what))
         return true
+    }
+
+    /**
+     * A locked or dark phone shows the question only after it's unlocked, so the laptop says so
+     * now, instead of a minute later "nobody answered". The notification still waits.
+     */
+    private fun lockedNow(c: Context, what: String) {
+        val locked = try {
+            c.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true ||
+                c.getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
+        } catch (e: Exception) { false }
+        if (locked) LinkService.instance?.send(JSONObject().put("t", "ask_locked").put("what", what))
+    }
+
+    /**
+     * With Nyx on screen, opens [screen] straight away instead of asking through a notification
+     * (an app in front may open its own screens; only a hidden one has to ask). True if it did.
+     */
+    fun openIfInFront(c: Context, screen: android.content.Intent): Boolean {
+        if (!inFront()) return false
+        return try { c.startActivity(screen.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); true } catch (e: Exception) { false }
     }
 
     private fun inFront(): Boolean = try {

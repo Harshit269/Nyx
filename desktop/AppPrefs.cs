@@ -113,6 +113,8 @@ public static class AppPrefs
     public static void FixStartPath()
     {
         if (!Updates.IsReleaseExe) return;
+        // an old download opened again mustn't take sign-in over from the installed copy
+        if (!Installer.RunningInstalled && File.Exists(Installer.InstalledExe)) return;
         try
         {
             using var k = Registry.CurrentUser.OpenSubKey(RunKey, true);

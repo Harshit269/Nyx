@@ -146,6 +146,7 @@ public sealed class AlbumItem
     public Visibility Many => Covers.Count > 2 ? Visibility.Visible : Visibility.Collapsed;
     public string CountText => Count == 1 ? "1 picture" : Count.ToString("N0") + " pictures";
     public string Tip => Name + ", " + CountText;
+    public override string ToString() => Tip; // what a screen reader says for the album, not the class name
 
     internal static string IconOf(string kind) => kind switch
     {

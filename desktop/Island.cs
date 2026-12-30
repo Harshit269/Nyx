@@ -24,6 +24,9 @@ public sealed partial class Island : Window
     const double PillH = 34, PillMinW = 132, Top0 = 6, Shadow = 18, BarW = 96, BarH = 6;
 
     readonly Border _body = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, ClipToBounds = true, BorderThickness = new Thickness(1), SnapsToDevicePixels = true };
+    // the shadow is drawn by a plain shape of its own behind the body: as an effect on the body
+    // itself, every move of the sound bars made Windows blur the shadow again, 30 times a second
+    readonly Border _shade = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, SnapsToDevicePixels = true };
     readonly Grid _pill = new() { Height = PillH, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top };
     readonly StackPanel _pillRow = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     readonly Grid _hover = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top };
@@ -60,8 +63,16 @@ public sealed partial class Island : Window
 
         _body.SetResourceReference(Border.BorderBrushProperty, "Line");
         _body.Margin = new Thickness(0, Top0, 0, 0);
-        _body.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Direction = 270, Opacity = 0.35, Color = Colors.Black };
-        _body.SizeChanged += (_, _) => _body.CornerRadius = new CornerRadius(Math.Min(26, _body.ActualHeight / 2));
+        _shade.Margin = _body.Margin;
+        _shade.Background = Brushes.Black;
+        _shade.Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Direction = 270, Opacity = 0.35, Color = Colors.Black };
+        _body.SizeChanged += (_, _) =>
+        {
+            _body.CornerRadius = new CornerRadius(Math.Min(26, _body.ActualHeight / 2));
+            _shade.Width = _body.ActualWidth;
+            _shade.Height = _body.ActualHeight;
+            _shade.CornerRadius = _body.CornerRadius;
+        };
         _body.Width = PillMinW;
         _body.Height = PillH;
 
@@ -93,12 +104,14 @@ public sealed partial class Island : Window
         // the strip above the pill counts too: a pointer pushed to the top of the screen opens it
         _strip.Fill = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)); // alpha 1: unseen, but it takes the pointer
         _hover.Children.Add(_strip);
+        _hover.Children.Add(_shade);
         _hover.Children.Add(_body);
         var root = new Grid();
         root.Children.Add(_hover);
         root.LayoutTransform = _scale;
         Content = root;
         _body.RenderTransform = _tuck;
+        _shade.RenderTransform = _tuck; // tucks away with it
 
         _openLater = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
         _openLater.Tick += (_, _) => { _openLater.Stop(); if (_hover.IsMouseOver) Open(); };
@@ -114,7 +127,8 @@ public sealed partial class Island : Window
         _lineTick.Tick += (_, _) => { if (!_open) Pill(); };
         _tuckLater = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
         _tuckLater.Tick += (_, _) => { _tuckLater.Stop(); Tuck(); };
-        _bars = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+        // 20 a second: smooth enough for a level meter, and a third less drawing than 30
+        _bars = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(50) };
         _bars.Tick += (_, _) => Bars();
 
         _hover.MouseEnter += (_, _) => { _closeLater.Stop(); _leftAt = DateTime.MaxValue; Tuck(); Pill(); if (_hoverOpens && !_open) _openLater.Start(); };
@@ -168,6 +182,7 @@ public sealed partial class Island : Window
         _k = SizeOf(AppPrefs.GetText("islandSize", "100")) / 100.0;
         _scale.ScaleX = _scale.ScaleY = _k;
         Width = Math.Ceiling((IslandPanel.Wide + 2 * Shadow) * _k);
+        FitClosed();
         if (IsLoaded) Place();
         if (_open) SizeToPanel(); // a new size while it's open
         Pill();
@@ -248,6 +263,18 @@ public sealed partial class Island : Window
         }, DispatcherPriority.Loaded);
     }
 
+    /// <summary>
+    /// Closed, the window is only as tall as the pill. A see-through window is redrawn whole on
+    /// every frame of the sound bars, so a 600-pixel one that's mostly empty cost real time and
+    /// made the island stutter while other apps started. Opening makes it tall again.
+    /// </summary>
+    void FitClosed()
+    {
+        if (_open) return;
+        double h = Math.Ceiling((Top0 + Math.Max(PillH, _strip.Height) + 4 + Shadow * 2) * _k);
+        if (Math.Abs(Height - h) > 0.5) Height = h;
+    }
+
     void SizeToPanel()
     {
         if (!_open) return;
@@ -274,6 +301,8 @@ public sealed partial class Island : Window
         Pill(animate: !now, springy: false);
         Lines();
         _tuckLater.Start();
+        // shrink the window once the panel has faded and the pill has its size back
+        _ = Task.Delay(now ? 50 : 450).ContinueWith(_ => Dispatcher.InvokeAsync(FitClosed), TaskScheduler.Default);
     }
 
     void Morph(double w, double h, bool springy, bool animate = true)

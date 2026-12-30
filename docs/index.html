@@ -443,6 +443,15 @@
     .js .head h2 { clip-path: none !important; }
     html { scroll-behavior: auto; }
   }
+  #android{scroll-margin-top:84px}
+  /* after the Windows download starts: what the next screens will say, and what to press */
+  .nexthelp{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:60;width:min(520px,calc(100vw - 32px));
+    background:var(--toast);color:var(--ink);border:1px solid var(--line2);border-radius:var(--r);padding:20px 22px 18px;
+    box-shadow:0 20px 60px var(--shadow);backdrop-filter:blur(12px);font-size:15px;line-height:1.5;max-height:calc(100vh - 48px);overflow:auto}
+  .nexthelp h4{margin:0 0 10px;font:700 15px/1.3 var(--mono);letter-spacing:.02em}
+  .nexthelp ol{margin:0;padding-left:20px}
+  .nexthelp li{margin:6px 0}
+  .nexthelp .x{position:absolute;top:10px;right:12px;background:none;border:0;color:var(--mute);font-size:22px;cursor:pointer;line-height:1}
 </style>
 </head>
 <body>
@@ -469,7 +478,7 @@
 
 <header>
   <div class="wrap">
-    <a class="logo" href="#">NYX<span class="reddot"></span></a><span class="ver">v1.13.0</span>
+    <a class="logo" href="#">NYX<span class="reddot"></span></a><span class="ver">v1.14.0</span>
     <nav>
       <a class="hide-sm" href="#features">Features</a>
       <a class="hide-sm" href="#how">How it works</a>
@@ -497,7 +506,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
           Get the Android app</a>
       </div>
-      <div class="meta mono fade-up" style="--d:1.2s"><span>Windows 10 / 11</span><span>Android 8+</span><span class="js-version">Version 1.13.0</span><span>Free · MIT</span></div>
+      <div class="meta mono fade-up" style="--d:1.2s"><span>Windows 10 / 11</span><span>Android 8+</span><span class="js-version">Version 1.14.0</span><span>Free · MIT</span></div>
 
       <div class="stage fade-up" style="--d:1.3s" id="stage">
         <div class="frame dots laptop" id="laptop"><img class="dk" src="img/overview-dark.webp" width="1440" height="844" alt="Nyx on Windows: the Overview page with the phone, what's playing, notifications and quick actions"><img class="lt" src="img/overview-light.webp" width="1440" height="844" alt="Nyx on Windows: the Overview page with the phone, what's playing, notifications and quick actions"></div>
@@ -702,11 +711,11 @@
             Nyx for Windows <small>.exe</small></a>
           <p class="req">Windows 10 (May 2020 Update or newer) or Windows 11, 64-bit. Nothing else to install for texts, calls, files and mirroring; the webcam, mic, second screen and controller add a free driver the first time you use them (Nyx asks first).</p>
         </div>
-        <div class="card rise tilt" style="--d:.08s">
+        <div class="card rise tilt" id="android" style="--d:.08s">
 
           <h3>Android</h3>
           <ol class="steps">
-            <li><span>Download on your phone and open the file. Allow your browser to install apps if asked.</span></li>
+            <li><span>Download on your phone and open the file. Your phone will warn about this kind of file and may ask to scan it: that's normal for apps not from the Play Store. Tap <b>Download anyway</b>, allow your browser to install apps if asked, then <b>Install</b> (or <b>Install anyway</b>).<br><small>Nothing happens when you tap Open? Find <b>Nyx-phone.apk</b> in your Files app, under Downloads, and tap it there. If the phone shows a settings page instead (it may call the app Files, Chrome or even "MTP Host"), turn on <b>Allow from this source</b>, go back, and tap the file once more.</small></span></li>
             <li><span>In Nyx, follow <b>Set up</b>. When it's done, the phone is ready to pair.</span></li>
             <li><span>On the laptop, press <b>Pair</b> next to your phone. If the codes match, press <b>Codes match</b> there and <b>Allow</b> on the phone.</span></li>
           </ol>
@@ -912,6 +921,9 @@
   if (onAndroid) {
     var ctas = $(".ctas"), win = $(".js-dl-win", ctas), apk = $(".js-dl-apk", ctas);
     win.classList.remove("primary"); apk.classList.add("primary"); ctas.insertBefore(apk, win);
+    // the download steps too: the phone's own card first (the laptop's QR code links straight to it)
+    var droid = $("#android"), dl = droid && droid.parentNode;
+    if (dl) dl.insertBefore(droid, dl.firstElementChild);
   } else if (!/Windows/i.test(ua)) {
     // a Mac, iPhone or Linux visitor: say who each download is for before they get the wrong one
     var note = document.createElement("p");
@@ -919,6 +931,44 @@
     note.textContent = "Nyx is for a Windows laptop and an Android phone. On an iPhone, notifications work over Bluetooth (beta) with only the Windows app.";
     $(".ctas").insertAdjacentElement("afterend", note);
   }
+
+  // ---- the Windows download just started: say what the next screens will look like, right now,
+  // when people meet them (a scary blue "Windows protected your PC" is where most give up)
+  $$(".js-dl-win").forEach(function (a) {
+    a.addEventListener("click", function () {
+      if (onAndroid || document.querySelector(".nexthelp")) return;
+      var box = document.createElement("div");
+      box.className = "nexthelp";
+      box.setAttribute("role", "dialog");
+      box.setAttribute("aria-label", "What happens next");
+      box.innerHTML = '<button class="x" aria-label="Close">×</button><h4>Next, on this laptop</h4><ol>' +
+        '<li>Open <b>Nyx-windows-x64.exe</b> from your browser\'s downloads (top right, or the bottom bar). If the browser says it isn\'t commonly downloaded, choose <b>Keep</b>.</li>' +
+        '<li>If Windows shows a blue <b>Windows protected your PC</b> screen, click <b>More info</b>, then <b>Run anyway</b>. Windows says this about apps without a paid certificate; Nyx is open source and checked on every release.</li>' +
+        '<li>When Windows asks whether Nyx may use your networks, click <b>Allow</b>.</li>' +
+        '<li>Nyx opens. Press <b>Install</b> at the top, then follow its 3 steps to add your phone.</li></ol>';
+      document.body.appendChild(box);
+      box.querySelector(".x").addEventListener("click", function () { box.remove(); });
+    });
+  });
+
+  // ---- a link to a part of the page (the laptop's QR code opens #android): land on it once the
+  // page has its final layout, not where it was before the cards and pictures settled
+  (function () {
+    var t = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
+    if (!t) return;
+    // the animated sections above change the page's height for a moment: keep aiming until it holds
+    var steady = 0, tries = 0;
+    var aim = function () {
+      t.scrollIntoView({ block: "start" });
+      var top = t.getBoundingClientRect().top;
+      steady = Math.abs(top - parseFloat(getComputedStyle(t).scrollMarginTop || 0)) < 6 ? steady + 1 : 0;
+      if (steady < 4 && ++tries < 40) setTimeout(aim, 120);
+    };
+    aim();
+    // someone scrolling by themselves takes over
+    addEventListener("wheel", function () { tries = 99; }, { passive: true, once: true });
+    addEventListener("touchstart", function () { tries = 99; }, { passive: true, once: true });
+  })();
 
   // ---- headline: letters light up one by one, the comma in red
   (function () {

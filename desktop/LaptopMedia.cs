@@ -195,7 +195,8 @@ public sealed class LaptopMedia : IDisposable
         var s = aumid;
         int bang = s.LastIndexOf('!');
         if (bang > 0) s = s[..bang];
-        s = Path.GetFileNameWithoutExtension(s.Split('\\', '/').Last());
+        s = s.Split('\\', '/').Last();
+        if (s.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) s = s[..^4]; // only a real file's ending: "Microsoft.ZuneMusic_..." keeps its dots
         int us = s.IndexOf('_');
         if (us > 0) s = s[..us];               // Microsoft.ZuneMusic_8wekyb3d8bbwe -> Microsoft.ZuneMusic
         if (s.Contains('.')) s = s.Split('.').Last(); // SpotifyAB.SpotifyMusic -> SpotifyMusic

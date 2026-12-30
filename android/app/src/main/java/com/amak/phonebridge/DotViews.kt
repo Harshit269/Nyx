@@ -228,6 +228,15 @@ class PillSwitch(c: Context) : View(c) {
         setMeasuredDimension((56 * d).toInt(), (32 * d).toInt())
     }
 
+    /** Screen readers say "switch, on" (and offer "double-tap to toggle"), like Android's own. */
+    override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = android.widget.Switch::class.java.name
+        info.isCheckable = true
+        info.isChecked = checked
+        if (says.isNotEmpty()) info.contentDescription = says
+    }
+
     private fun blend(a: Int, b: Int, t: Float): Int {
         fun ch(s: Int) = ((a shr s and 0xFF) * (1 - t) + (b shr s and 0xFF) * t).toInt() shl s
         return ch(24) or ch(16) or ch(8) or ch(0)

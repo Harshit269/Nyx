@@ -33,7 +33,8 @@ public static class ErrorText
             HttpRequestException => "couldn't reach the internet",
             CryptographicException or System.Security.SecurityException => "the pairing check failed; pair the phone again",
             UnauthorizedAccessException => "Windows didn't allow access to that folder",
-            InvalidDataException => ex.Message, // ours, already written for people
+            InvalidDataException or NotPairedException => ex.Message, // ours, already written for people
+            System.Text.Json.JsonException => "the phone's answer didn't make sense (is Nyx up to date on both?)",
             IOException => "the connection broke",
             _ => ex.Message,
         };

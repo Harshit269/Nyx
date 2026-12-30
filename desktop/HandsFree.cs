@@ -12,8 +12,8 @@ public static class HandsFree
     static PhoneLineTransportDevice? _device;
 
     public const string NeedsInstall =
-        "You can answer, dial and hang up from here; the sound stays on your phone. Windows only passes call sound to apps " +
-        "installed from a package, and the Nyx download is a single file.";
+        "Answer, dial and hang up from here. The call's sound stays on your phone, so talk into the phone or into earbuds " +
+        "connected to it. (Windows hands call sound only to apps from the Microsoft Store, which Nyx isn't.)";
 
     /// <summary>True when Nyx runs as an installed (packaged) app, which call audio requires.</summary>
     public static bool IsInstalledApp

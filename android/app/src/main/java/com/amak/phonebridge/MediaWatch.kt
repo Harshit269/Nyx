@@ -97,6 +97,7 @@ object MediaWatch {
             bare = false
             lastSent = ""
             lastArtKey = ""
+            NowPlaying.phoneSong(null, "")
         }
     }
 
@@ -148,6 +149,8 @@ object MediaWatch {
     private fun send() {
         val svc = LinkService.instance ?: return
         val c = current
+        // Nyx's own Now playing card and player show this phone's music too
+        NowPlaying.phoneSong(if (bare) null else c, c?.let { appName(svc, it.packageName) }.orEmpty())
         val md = c?.metadata
         val title = if (bare) "" else md?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
         val o = JSONObject().put("t", "media")

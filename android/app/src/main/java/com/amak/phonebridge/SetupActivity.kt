@@ -133,7 +133,7 @@ class SetupActivity : Activity() {
             w.addView(label(s.name, 16f, P.ink, true))
             val locked = n in refused && !done(s) && s.special != "battery" // that one is never "blocked": you just said no
             w.addView(label(if (!locked) s.why else if (Build.VERSION.SDK_INT >= 33)
-                "Android blocked it. In App info, tap ⋮ (top right) > Allow restricted settings, then come back."
+                "Android blocked it, as it does for apps not from the Play Store. Tap App info, then the ⋮ at the top right, then Allow restricted settings. Come back here and tap Allow again."
                 else "Android didn't ask again. Allow it in App info.", 13f, P.text2, false), lp(2))
             r.addView(w, LinearLayout.LayoutParams(0, -2, 1f).also { it.marginStart = dp(14); it.marginEnd = dp(10) })
             if (done(s)) {
@@ -157,7 +157,10 @@ class SetupActivity : Activity() {
 
     private fun ask(n: Int, s: Step) {
         when (s.special) {
-            "notif" -> { refused.add(n); startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            "notif" -> explainThen(
+                "Next: Android's notification page",
+                "Find Nyx in the list and switch it on. Android will warn that Nyx can read all your notifications: that's how they appear on your laptop. They go only to your own paired laptop, encrypted, never to the internet."
+            ) { refused.add(n); startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
             "battery" -> try {
                 @android.annotation.SuppressLint("BatteryLife") // Nyx is a companion link: it has to hear the laptop while idle
                 val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))
@@ -176,6 +179,16 @@ class SetupActivity : Activity() {
         val s = steps.getOrNull(code) ?: return
         if (!done(s)) refused.add(code)
         render()
+    }
+
+    /** A system page is about to open with a warning: say what to tap there, and why it's fine, first. */
+    private fun explainThen(title: String, text: String, go: () -> Unit) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(text)
+            .setPositiveButton("Open it") { _, _ -> go() }
+            .setNegativeButton("Not now", null)
+            .show()
     }
 
     private fun appInfo() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))

@@ -58,8 +58,7 @@ object LaptopMedia {
                 if (o.has("pos")) o.optLong("pos").coerceIn(0, 86_400_000) else if (keepArt) was?.now() ?: 0 else 0,
                 android.os.SystemClock.elapsedRealtime(), o.optBoolean("canSeek"))
             show(app)
-            onChange?.invoke()
-            onPlayer?.invoke()
+            NowPlaying.laptopChanged()
             NyxWidget.refresh(app)
         }
     }
@@ -71,8 +70,7 @@ object LaptopMedia {
             session?.let { it.isActive = false; it.release() }
             session = null
             try { ctx.getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) } catch (e: Exception) {}
-            onChange?.invoke()
-            onPlayer?.invoke()
+            NowPlaying.laptopChanged()
             NyxWidget.refresh(ctx)
         }
     }

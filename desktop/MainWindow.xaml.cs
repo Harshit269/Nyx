@@ -119,6 +119,10 @@ public partial class MainWindow : Window
         AllowControlBox.IsChecked = AppPrefs.Get("allowControl", true);
         AllowControlChanged();
         StartWithWindowsBox.IsChecked = AppPrefs.StartWithWindows;
+        StreamHideBox.IsChecked = Streaming.WhenStreaming;
+        StreamHideAlwaysBox.IsChecked = Streaming.Always;
+        // where the phone was last time, so Connect has somewhere to call after a restart
+        if (PhoneIpBox.Text.Trim().Length == 0 && AppPrefs.GetText("lastPhoneIp", "") is var lastIp && InputCheck.IsIPv4(lastIp)) PhoneIpBox.Text = lastIp;
         PopupsInGamesBox.IsChecked = AppPrefs.Get("popupsInGames", false);
         ClipSyncBox.IsChecked = AppPrefs.Get("clipSync", true);
         _clip.Attach(this);
@@ -146,6 +150,7 @@ public partial class MainWindow : Window
         WatchMirrorStatus();
         ScrcpyPath.Text = AppPrefs.GetText("scrcpyPath", "scrcpy"); // the one picked with Browse, remembered
         WifiAdbBox.IsChecked = AppPrefs.Get("wifiAdb", false); // it opens the phone's debugging port on the Wi-Fi: yours to choose
+        ShowMirrorAdvanced(AppPrefs.Get("mirrorAdvanced", false) || WifiAdbBox.IsChecked == true); // open for whoever already uses it
         var v = typeof(MainWindow).Assembly.GetName().Version;
         VersionText.Text = v == null ? "Nyx" : v.Build > 0 ? $"Nyx {v.Major}.{v.Minor}.{v.Build}" : $"Nyx {v.Major}.{v.Minor}";
         if (v != null) VersionDots.Text = $"V{v.Major}.{v.Minor}"; // the big dotted badge, never stale again
@@ -466,6 +471,12 @@ public partial class MainWindow : Window
         foreach (var n in _notifs.Where(n => !MessageRow.IsText(n)).Take(30)) _unread.Add(MessageRow.From(n));
         ClearUnreadBtn.Visibility = _unread.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         UnreadEmpty.Visibility = _unread.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        // texts are left out here (they have Messages), so "quiet" next to a bell saying 1 would look wrong
+        int texts = _notifs.Count(MessageRow.IsText);
+        UnreadEmptyTitle.Text = texts == 0 ? "Quiet so far" : "No app notifications";
+        UnreadEmptySub.Text = texts == 0
+            ? "WhatsApp, Instagram and your other apps' notifications land here while they're on your phone."
+            : (texts == 1 ? "1 new text is waiting in Messages." : texts + " new texts are waiting in Messages.");
 
         _recent.Clear();
         foreach (var c in _waConvs.Concat(_convs).Where(c => c.Unread > 0).OrderByDescending(c => c.LastTime).Take(30))
@@ -657,6 +668,7 @@ public partial class MainWindow : Window
         Enter(_pages[NavList.SelectedIndex]);
         if (!_demo) _lan.Start();
         _ = Task.Run(() => FileTransfer.CleanLeftovers());
+        RefreshInstallOffer();
         // give Windows' own "allow?" question a few seconds first, then check what it decided
         _ = Task.Delay(8000).ContinueWith(_ => Dispatcher.BeginInvoke(CheckFirewall));
         SetUpTray();
@@ -752,10 +764,18 @@ public partial class MainWindow : Window
         var files = paths.Where(System.IO.File.Exists).Take(201).ToList();
         if (files.Count > 200) { files.RemoveAt(200); ToastWindow.Show("The first 200 are sent", "Send the rest after them."); }
         if (files.Count == 0) { ToastWindow.Show("Nothing to send", "Only files can be sent, not folders."); return; }
-        if (!_client.IsConnected) { ToastWindow.Show("Phone not connected", "Connect your phone first, then send the files again."); return; }
+        if (!_client.IsConnected)
+        {
+            // kept, not refused: they go as soon as the phone links (that's usually seconds away)
+            SendQueue.Add(files);
+            ToastWindow.Show("Waiting for your phone", (files.Count == 1 ? "It goes" : "They go") + " as soon as your phone links.");
+            StatusText.Text = "Waiting for your phone to send " + (files.Count == 1 ? System.IO.Path.GetFileName(files[0]) : files.Count + " files") + ".";
+            return;
+        }
         if (_sendingFiles) { ToastWindow.Show("Still sending", "Wait for the current files to finish."); return; }
         _sendingFiles = true;
         int sent = 0;
+        bool waiting = false;
         try
         {
             for (int i = 0; i < files.Count; i++)
@@ -774,26 +794,40 @@ public partial class MainWindow : Window
                     lastPct = pct;
                     Dispatcher.InvokeAsync(() => StatusText.Text = $"Sending {prefix}{name} to your phone · {pct}%");
                 });
-                if (problem != null) { ToastWindow.Show("Couldn't send " + name, problem); break; }
+                if (problem != null)
+                {
+                    if (!_client.IsConnected || problem == FileTransfer.LinkDropped)
+                    {
+                        // the link died: Nyx relinks by itself, so finish the job then instead of dropping it
+                        var left = files.Skip(i).ToList();
+                        SendQueue.Add(left);
+                        waiting = true;
+                        Diag.Log("send: link dropped, " + left.Count + " file(s) wait for the phone");
+                        ToastWindow.Show("Sending paused", "Your phone's link dropped. Nyx sends " + (left.Count == 1 ? name : left.Count + " files") + " when it's back.");
+                    }
+                    else ToastWindow.Show("Couldn't send " + name, problem);
+                    break;
+                }
                 sent++;
             }
             StatusText.Text = sent < files.Count ? (sent == 0 ? "Not sent." : $"Sent {sent} of {files.Count} files to your phone.")
                 : sent == 1 ? "Sent to your phone." : $"Sent {sent} files to your phone.";
         }
         finally { _sendingFiles = false; }
-        SendQueuedFiles(); // anything handed over meanwhile
+        // anything handed over meanwhile (not what just failed: that waits for the next link, never a loop)
+        if (!waiting) SendQueuedFiles();
     }
 
     void OnFileReceived(FileTransfer.Received f)
     {
         if (OnPhotoArrived(f)) return; // a photo you clicked on the Photos page: opened, copied or shown
         StatusText.Text = f.Ok ? "Received " + f.Name + " from your phone." : "Couldn't receive " + f.Name + ".";
-        if (!f.Ok) { ToastWindow.Show("Couldn't receive " + f.Name, f.Message); return; }
+        if (!f.Ok) { ToastWindow.Show("Couldn't receive " + f.Name, f.Message, personal: true); return; }
         // click the notice to see the file in its folder (it is never opened by itself)
         ToastWindow.Show("Received " + f.Name, "From your phone · Downloads\\Nyx. Click to show it.", () =>
         {
             try { Process.Start(new ProcessStartInfo(Sys.Explorer) { ArgumentList = { "/select," + f.Path } }); } catch { }
-        }, 10);
+        }, 10, personal: true);
     }
 
     // drag files onto the window to send them
@@ -1093,10 +1127,26 @@ public partial class MainWindow : Window
     /// The list below holds Bluetooth phones only. A phone paired over Wi-Fi isn't in it, and then
     /// "no paired phones" would be wrong: say where it is instead.
     /// </summary>
+    /// <summary>The three-step guide: only while no phone has ever been paired here.</summary>
+    void RefreshStart()
+    {
+        bool show = PairStore.Phones.Count == 0 && !_client.IsConnected && _pairing == null;
+        StartPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show && StartQr.Source == null)
+            try { StartQr.Source = Qr.Make("https://harshit269.github.io/Nyx/#android").ToImage(); } catch { }
+        if (show) StatusText.Text = "Welcome! Follow the steps below to link your Android phone.";
+    }
+
+    /// <summary>Phones that said they no longer know this laptop, so the device list doesn't promise they link by themselves.</summary>
+    readonly HashSet<string> _unpairedOnPhone = new();
+    DateTime _recvShown;
+
     void SetEmptyText()
     {
         var wifi = PairStore.Phones.FirstOrDefault();
-        DeviceEmpty.Text = wifi != null
+        DeviceEmpty.Text = wifi != null && _unpairedOnPhone.Contains(wifi.Id)
+            ? wifi.Name + " was unpaired on the phone, so it can't link until you pair again: on the phone, Settings > Pair another laptop; here, Settings > Phone control > Forget, then Pair."
+            : wifi != null
             ? wifi.Name + " is paired over Wi-Fi: Nyx links by itself when it's on the same Wi-Fi with Nyx open, or press Connect. To link over Bluetooth too, pair it in Windows Bluetooth settings, then refresh."
             : "No phone yet. Install Nyx on your Android phone (harshit269.github.io/Nyx), open it and keep it on this Wi-Fi: it shows up here with a Pair button. No shared Wi-Fi? Pair the phone in Windows Bluetooth settings, then refresh.";
     }
@@ -1142,6 +1192,8 @@ public partial class MainWindow : Window
         StatusText.Text = detail;
         DevicePanel.Visibility = state == "off" ? Visibility.Visible : Visibility.Collapsed;
         if (state == "off" && DeviceEmpty != null) { SetEmptyText(); CheckFirewall(); }
+        if (state == "on" && FirewallPanel != null) FirewallPanel.Visibility = Visibility.Collapsed; // the phone got through: nothing to fix right now
+        if (StartPanel != null) RefreshStart();
         if (NearbyPanel != null) RefreshNearby();
         PhoneIcons.Visibility = state == "on" && _haveStatus ? Visibility.Visible : Visibility.Collapsed;
         ConnectedRow.Visibility = state == "off" ? Visibility.Collapsed : Visibility.Visible;
@@ -1191,7 +1243,10 @@ public partial class MainWindow : Window
         }
         if (DeviceList.SelectedItem is not DeviceEntry device)
         {
-            StatusText.Text = wifiError ?? "Pick a phone from the list first.";
+            // paired over Wi-Fi with no address to call yet: say what helps, not "pick from the list" (there is none)
+            StatusText.Text = wifiError ?? (PairStore.Phones.Count > 0
+                ? "Looking for " + (PairStore.Find(_phoneId) ?? PairStore.Phones[0]).Name + " on this Wi-Fi. Open Nyx on the phone: it links by itself when both are on the same Wi-Fi."
+                : "Pick a phone from the list first.");
             return;
         }
         _device = device;
@@ -1404,8 +1459,11 @@ public partial class MainWindow : Window
             }, Dispatcher);
     }
 
-    void RefreshNearby() =>
+    void RefreshNearby()
+    {
         NearbyPanel.Visibility = _nearby.Count > 0 && _pairing == null && !_client.IsConnected ? Visibility.Visible : Visibility.Collapsed;
+        if (StartPanel != null) RefreshStart();
+    }
 
     async void PairNearby_Click(object sender, RoutedEventArgs e)
     {
@@ -1532,14 +1590,18 @@ public partial class MainWindow : Window
             _linkKind = "Wi-Fi";
             _userDisconnected = false;
             _lanBackoff.Remove(backoffKey);
+            if (_unpairedOnPhone.Remove(pair.Id)) SetEmptyText();
             SetConn("on", pair.Name, "Connected over Wi-Fi, encrypted.");
         }
         catch (Exception ex)
         {
-            _lanBackoff[backoffKey] = DateTime.UtcNow.AddSeconds(15);
+            // unpaired on the phone: trying every 15 s can't help, so try now and then (it may be paired again)
+            _lanBackoff[backoffKey] = DateTime.UtcNow.AddSeconds(ex is NotPairedException ? 300 : 15);
+            if (ex is NotPairedException && _unpairedOnPhone.Add(pair.Id)) SetEmptyText();
             _linkKind = _client.Kind;
             if (!_client.IsConnected)
-                SetConn("off", "No phone connected", "Saw your phone on Wi-Fi but could not link: " + ErrorText.Plain(ex) + ". Nyx tries again by itself.");
+                SetConn("off", "No phone connected", ex is NotPairedException ? ex.Message
+                    : "Saw your phone on Wi-Fi but could not link: " + ErrorText.Plain(ex) + ". Nyx tries again by itself.");
         }
         finally
         {
@@ -1657,11 +1719,37 @@ public partial class MainWindow : Window
         Height = Math.Min(Height, area.Height - 16);
     }
 
+    /// <summary>The install offer: only for a downloaded copy, and never over the update banner.</summary>
+    void RefreshInstallOffer() =>
+        InstallNotice.Visibility = Installer.ShouldOffer && !_installHidden && UpdateNotice.Visibility != Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
+
+    bool _installHidden;
+
+    void InstallLater_Click(object sender, RoutedEventArgs e) { _installHidden = true; RefreshInstallOffer(); }
+
+    void InstallNever_Click(object sender, RoutedEventArgs e)
+    {
+        AppPrefs.Set("installDeclined", true);
+        RefreshInstallOffer();
+    }
+
+    void Install_Click(object sender, RoutedEventArgs e)
+    {
+        InstallBtn.IsEnabled = false;
+        string? problem = Installer.Install();
+        if (problem != null) { InstallSub.Text = problem; InstallBtn.IsEnabled = true; return; }
+        InstallSub.Text = "Installed. Nyx restarts from the Start menu copy in a moment.";
+        Installer.SwitchToInstalled();
+        QuitFromTray();
+    }
+
     /// <summary>Shows the firewall fix only while Windows is actually keeping the phone out.</summary>
     async void CheckFirewall()
     {
         if (_demo) return;
         bool blocked = await Task.Run(() => Firewall.Blocked() == true); // reading the rules takes a moment
+        if (_client.IsConnected) blocked = false; // linked anyway: don't nag
         bool was = FirewallPanel.Visibility == Visibility.Visible;
         FirewallPanel.Visibility = blocked ? Visibility.Visible : Visibility.Collapsed;
         if (blocked && !was) Diag.Log("firewall: Nyx can't hear the phone (blocked or not allowed on this network)");
@@ -1732,7 +1820,7 @@ public partial class MainWindow : Window
                     _ => "Connected over Bluetooth · Android " + S(m, "android")
                 });
                 string phoneIp = InputCheck.IsIPv4(_client.Address) ? _client.Address : InputCheck.IsIPv4(S(m, "ip")) ? S(m, "ip") : "";
-                if (phoneIp.Length > 0) PhoneIpBox.Text = phoneIp;
+                if (phoneIp.Length > 0) { PhoneIpBox.Text = phoneIp; AppPrefs.SetText("lastPhoneIp", phoneIp); } // Connect can call it there after a restart
                 if (m["notifAccess"] != null) ShowNotifAccess(B(m, "notifAccess"));
                 _phoneProto = m["proto"] is JsonNode pn && int.TryParse(pn.ToString(), out int pv) ? pv : 0;
                 _phoneHasScreen = B(m, "screen");
@@ -1859,7 +1947,7 @@ public partial class MainWindow : Window
                 if (!(Watching(PageSms) && ReferenceEquals(ConvList.SelectedItem, into)))
                 {
                     into.Unread++;
-                    if (!HeldForFocus("Messages") && !PoppedJustNow(sms.Body)) ToastWindow.Show(NameFor(sms.Address), sms.Body, from: "Messages");
+                    if (!HeldForFocus("Messages") && !PoppedJustNow(sms.Body)) ToastWindow.Show(NameFor(sms.Address), sms.Body, from: "Messages", personal: true);
                 }
                 RefreshEmptyStates();
                 break;
@@ -1955,6 +2043,13 @@ public partial class MainWindow : Window
                 var (reply, got) = FileTransfer.OnMessage(m);
                 if (reply != null) await _client.SendAsync(reply);
                 if (got != null) OnFileReceived(got);
+                // big files: show how far it's got, a few times a second at most
+                if (S(m, "t") == "file_part" && FileTransfer.Progress(S(m, "id")) is { } p && p.Size > 4_000_000
+                    && DateTime.UtcNow - _recvShown > TimeSpan.FromMilliseconds(400) && StatusText.Text.StartsWith("Receiving " + p.Name))
+                {
+                    _recvShown = DateTime.UtcNow;
+                    StatusText.Text = FileTransfer.ReceivingLine(p.Name, p.Got, p.Size);
+                }
                 break;
             }
 
@@ -2021,7 +2116,19 @@ public partial class MainWindow : Window
                 if (what == "mirror") MirrorStatus.Text = fix;
                 else if (what == "mic") MicState.Text = fix;
                 else if (what == "camera") WebcamState.Text = fix;
+                else if (what == "audio") AudioShareState.Text = fix;
+                else if (what == "screen") SecondScreenState.Text = fix;
                 ToastWindow.Show("Open Nyx on your phone", fix);
+                break;
+            }
+            case "ask_locked": // the phone is locked or dark: its question waits behind the lock screen
+            {
+                string what = S(m, "what"), fix = "Your phone is locked. Unlock it, then tap Nyx's notification there (it waits for a minute).";
+                if (what == "mirror") MirrorStatus.Text = fix;
+                else if (what == "mic") MicState.Text = fix;
+                else if (what == "camera") WebcamState.Text = fix;
+                else if (what == "audio") AudioShareState.Text = fix;
+                else if (what == "screen") SecondScreenState.Text = fix;
                 break;
             }
 
@@ -2065,6 +2172,7 @@ public partial class MainWindow : Window
                 {
                     case "busy": WebcamState.Text = "Another app on the phone took the camera (a call?). Start the webcam again when it's free."; break;
                     case "locked": WebcamState.Text = "The webcam stopped because the phone locked. Start it again with the phone unlocked."; break;
+                    case "denied": WebcamState.Text = "The phone said no to the camera. To use it: on the phone, Settings > Apps > Nyx > Permissions > Camera > Allow, then start again."; break;
                 }
                 break;
 
@@ -2202,7 +2310,10 @@ public partial class MainWindow : Window
         await RefreshWakeSetup();
     }
 
-    public sealed record PairedRow(PairedPhone Phone, string Name, string Now);
+    public sealed record PairedRow(PairedPhone Phone, string Name, string Now)
+    {
+        public override string ToString() => Now.Length > 0 ? Name + ", " + Now : Name; // never the pairing secret
+    }
 
     void RefreshPaired()
     {
@@ -2227,6 +2338,8 @@ public partial class MainWindow : Window
             CloseCallWindow();
             SetCall("idle", "", "");
         }
+        _unpairedOnPhone.Remove(p.Id);
+        SetEmptyText();
         RefreshPaired();
     }
 
@@ -2319,8 +2432,14 @@ public partial class MainWindow : Window
         BrowserExtStatus.Visibility = Visibility.Visible;
     }
 
-    void StartWithWindows_Click(object sender, RoutedEventArgs e) =>
+    void StreamHide_Click(object sender, RoutedEventArgs e) => AppPrefs.Set("streamHide", StreamHideBox.IsChecked == true);
+    void StreamHideAlways_Click(object sender, RoutedEventArgs e) => AppPrefs.Set("streamHideAlways", StreamHideAlwaysBox.IsChecked == true);
+
+    void StartWithWindows_Click(object sender, RoutedEventArgs e)
+    {
         AppPrefs.StartWithWindows = StartWithWindowsBox.IsChecked == true;
+        AppPrefs.Set("startChosen", true); // your choice stands: installing again won't switch it back on
+    }
 
     readonly HashSet<string> _permissionToasted = new();
     string? _contactHelp;
@@ -2608,7 +2727,7 @@ public partial class MainWindow : Window
         {
             // Focus: no pop-up; a new one is counted for the summary (an update to one isn't)
             if (_focus.On) { if (!had) HeldForFocus(item.App); }
-            else if (!PoppedJustNow(item.Text)) ToastWindow.Show(item.Title, item.Text, from: item.App);
+            else if (!PoppedJustNow(item.Text)) ToastWindow.Show(item.Title, item.Text, from: item.App, personal: true);
         }
     }
 
@@ -2871,8 +2990,45 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Esc on Messages closes the open conversation and goes back to the empty view.</summary>
-    void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    /// <summary>On the Calls page the keyboard dials, wherever you clicked last (not while typing in a box).</summary>
+    bool KeyboardDials => NavList.SelectedIndex == PageCall && Keyboard.FocusedElement is not TextBox && Keyboard.FocusedElement is not PasswordBox;
+
+    static readonly System.Reflection.PropertyInfo? ExtendedKeyInfo =
+        typeof(KeyEventArgs).GetProperty("IsExtendedKey", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+    /// <summary>True for the separate arrow and page keys (WPF knows, it just doesn't say so publicly).</summary>
+    static bool IsExtendedKey(KeyEventArgs e)
     {
+        if (ExtendedKeyInfo == null) return true; // can't tell: leave the key alone
+        try { return ExtendedKeyInfo.GetValue(e) is true; } catch { return true; }
+    }
+
+    void Window_PreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        // characters, not keys: the top row, the number pad and any keyboard layout all work
+        if (!KeyboardDials || e.Text.Length != 1 || !Dialer.IsDialChar(e.Text[0])) return;
+        DialBox.Text += e.Text;
+        DialBox.CaretIndex = DialBox.Text.Length;
+        e.Handled = true;
+    }
+
+    async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (KeyboardDials && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            if (e.Key == Key.Back) { Backspace_Click(this, e); e.Handled = true; return; }
+            // the number pad with Num Lock off sends End, Down and so on: still digits here (the arrow
+            // keys themselves are "extended" keys, so they keep moving around the page)
+            if (!IsExtendedKey(e) && Dialer.NumPadWithoutNumLock(e.Key) is char d)
+            {
+                DialBox.Text += d;
+                DialBox.CaretIndex = DialBox.Text.Length;
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.Delete) { DialBox.Text = ""; e.Handled = true; return; }
+            if (e.Key == Key.Enter && DialBox.Text.Trim().Length > 0) { e.Handled = true; await DialAsync(); return; }
+        }
         if (e.Key == Key.Escape && Home.Editing && !Home.Holding) { EditHome(false); e.Handled = true; return; }
         if (e.Key != Key.Escape || NavList.SelectedIndex != PageSms) return;
         if (ConvList.SelectedItem == null && !_composing) return;
@@ -4278,6 +4434,15 @@ public partial class MainWindow : Window
             : "Done: Mirror over Wi-Fi now starts without a question on the phone. Press again to undo.";
         if (ok) NoAskBtn.Content = allowed ? "Stop asking on the phone" : "Ask on the phone again";
         Diag.Log("mirror: no-ask " + (ok ? (allowed ? "off" : "on") : "failed"));
+    }
+
+    void MirrorAdvanced_Click(object sender, RoutedEventArgs e) => ShowMirrorAdvanced(MirrorAdvanced.Visibility != Visibility.Visible);
+
+    void ShowMirrorAdvanced(bool open)
+    {
+        MirrorAdvanced.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        MirrorAdvancedBtn.Content = open ? "Hide advanced options" : "Advanced options (for developer options)";
+        AppPrefs.Set("mirrorAdvanced", open);
     }
 
     void AutoReconnect_Click(object sender, RoutedEventArgs e) => AppPrefs.Set("autoReconnect", AutoReconnect.IsChecked == true);

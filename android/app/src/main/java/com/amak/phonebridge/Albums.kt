@@ -11,7 +11,10 @@ object Albums {
     /** @param path the folder, like "Pictures/Instagram/". */
     fun name(bucket: String, path: String): String {
         val parts = path.trim('/').split('/').filter { it.isNotBlank() }
-        val own = bucket.ifBlank { parts.lastOrNull() ?: "Pictures" }
+        // a picture straight in the phone's top folder has no folder name (Android may say "0"):
+        // "Pictures" would look like the real Pictures album
+        if (parts.isEmpty() && (bucket.isBlank() || bucket == "0")) return "Phone storage"
+        val own = bucket.ifBlank { parts.lastOrNull() ?: "Phone storage" }
         val above = parts.dropLast(1).lastOrNull()
         val text = if (own.lowercase() in vague && above != null && !above.equals(own, true)) "$above · $own" else own
         return text.take(60)

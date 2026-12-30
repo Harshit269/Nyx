@@ -42,6 +42,8 @@ public static class FileTransfer
         return n;
     }
 
+    public const string LinkDropped = "The link dropped while sending.";
+
     /// <summary>Tests point this at a temporary folder.</summary>
     internal static string? FolderForTests;
 
@@ -81,6 +83,20 @@ public static class FileTransfer
 
     /// <summary>True while a file is arriving.</summary>
     public static bool Receiving => _incoming.Count > 0;
+
+    /// <summary>How far one incoming file has got, for the "Receiving…" line. Null once it's done.</summary>
+    public static (string Name, long Got, long Size)? Progress(string id) =>
+        _incoming.TryGetValue(id, out var f) ? (f.Name, f.Got, f.Size) : null;
+
+    /// <summary>"Receiving x from your phone… 70% (105.9 of 150.0 MB)", or without numbers when the size isn't known.</summary>
+    public static string ReceivingLine(string name, long got, long size)
+    {
+        string line = "Receiving " + name + " from your phone…";
+        if (size <= 0 || got <= 0) return line;
+        double mb = 1024.0 * 1024;
+        int pct = (int)Math.Clamp(got * 100 / size, 0, 100);
+        return line + " " + pct + "% (" + (got / mb).ToString("0.0") + " of " + (size / mb).ToString("0.0") + " MB)";
+    }
 
     /// <summary>Half-received files left by a crash or a power cut: gone after a day.</summary>
     public static void CleanLeftovers(string? folder = null)
@@ -257,12 +273,12 @@ public static class FileTransfer
                 if (n <= 0) break;
                 sha.AppendData(buf, 0, n);
                 if (!await send(new JsonObject { ["t"] = "file_part", ["id"] = id, ["seq"] = seq++, ["data"] = Convert.ToBase64String(buf, 0, n) }))
-                    return "The link dropped while sending.";
+                    return LinkDropped;
                 sent += n;
                 progress?.Invoke(info.Length > 0 ? (double)sent / info.Length : 1);
             }
             if (!await send(new JsonObject { ["t"] = "file_end", ["id"] = id, ["size"] = sent, ["sha256"] = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant() }))
-                return "The link dropped while sending.";
+                return LinkDropped;
             return null;
         }
         catch (OperationCanceledException)

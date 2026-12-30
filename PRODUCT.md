@@ -1,4 +1,4 @@
-# Product (Nyx, formerly PhoneBridge)
+# Product (Nyx)
 
 <!-- impeccable:product-schema 1 -->
 
