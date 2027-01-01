@@ -12,7 +12,7 @@ public sealed class LaptopState
 
     public static (int Volume, bool Muted)? Volume()
     {
-        try { using var d = LaptopSound.Device.Default(); return d == null ? null : ((int)Math.Round(d.Volume * 100), d.Muted); }
+        try { using var d = SoundDevice.Default(); return d == null ? null : ((int)Math.Round(d.Volume * 100), d.Muted); }
         catch { return null; }
     }
 
@@ -20,7 +20,7 @@ public sealed class LaptopState
     {
         try
         {
-            using var d = LaptopSound.Device.Default();
+            using var d = SoundDevice.Default();
             if (d == null) return;
             d.Volume = Math.Clamp(percent, 0, 100) / 100f;
             if (percent > 0 && d.Muted) d.Muted = false;
@@ -30,7 +30,7 @@ public sealed class LaptopState
 
     public static void SetMuted(bool on)
     {
-        try { using var d = LaptopSound.Device.Default(); if (d != null) d.Muted = on; }
+        try { using var d = SoundDevice.Default(); if (d != null) d.Muted = on; }
         catch (Exception ex) { Diag.Log("volume: " + ex.GetType().Name); }
     }
 

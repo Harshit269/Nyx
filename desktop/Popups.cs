@@ -5,7 +5,6 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
-using System.Windows.Threading;
 
 namespace PhoneBridge;
 
@@ -23,6 +22,7 @@ public abstract class FloatingPanel : Window
 
     protected FloatingPanel(string surfaceKey, double width)
     {
+        Title = "Nyx pop-up"; // for screen readers (and never who it's from: streaming apps list the names of windows)
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Theme.Paint("Clear");
@@ -124,13 +124,20 @@ public sealed class ToastWindow : FloatingPanel
     readonly bool _keep;
     Action? Reveal; // shows the hidden words, with a fresh countdown
 
-    ToastWindow(string from, string title, string body, Action? onClick, int seconds, bool keep, bool hidden = false) : base("Tile", 380)
+    /// <summary>What's quiet now, and what the bell on a pop-up does (set once by the main window).</summary>
+    public static QuietList? QuietNow;
+    public static Action<PopSource, bool, TimeSpan?>? OnQuiet;
+    public static Action<string>? OnWake;
+
+    ToastWindow(string from, string title, string body, Action? onClick, int seconds, bool keep, bool hidden = false,
+                PopSource? who = null, (string Label, Action Run)[]? actions = null) : base("Tile", 380)
     {
         // streaming: the words wait behind Show, and the window stays out of the stream either way
         if (hidden) SourceInitialized += (_, _) => Streaming.KeepOffCaptures(this);
         _subject = from + "\n" + title;
         _keep = keep;
         Loaded += (_, _) => Stack();
+        SizeChanged += (_, _) => { if (IsLoaded) Stack(); }; // Show and the bell change its height: its bottom stays put
         ShowActivated = false;
         Cursor = Cursors.Hand;
         Card.Padding = new Thickness(16, 14, 12, 0);
@@ -149,6 +156,7 @@ public sealed class ToastWindow : FloatingPanel
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
             }
         };
+        bool nyx = from == "Nyx";
         var source = MakeText(from.ToUpperInvariant() + "  ·  now", "Ink2", 11, FontWeights.SemiBold);
         source.VerticalAlignment = VerticalAlignment.Center;
 
@@ -160,12 +168,25 @@ public sealed class ToastWindow : FloatingPanel
             Content = new LineIcon { Data = Theme.Geo("IconClose"), Width = 12, Height = 12 }
         };
         close.Click += (_, e) => { e.Handled = true; Dismiss(); };
+        System.Windows.Automation.AutomationProperties.SetName(close, "Dismiss");
+
+        // the bell: no more pop-ups from this person or app
+        var bell = new Button
+        {
+            Style = Theme.StyleOf("BtnQuiet"), Width = 26, Height = 26, Padding = new Thickness(0), Opacity = 0,
+            Margin = new Thickness(6, -4, -2, -4), ToolTip = "Stop pop-ups from this", Cursor = Cursors.Hand,
+            Visibility = who != null && QuietNow != null ? Visibility.Visible : Visibility.Collapsed,
+            Content = new LineIcon { Data = Theme.Geo("IconBellOff"), Width = 13, Height = 13 }
+        };
+        System.Windows.Automation.AutomationProperties.SetName(bell, "Stop pop-ups from this");
 
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 8), LastChildFill = true };
         DockPanel.SetDock(disc, Dock.Left);
         DockPanel.SetDock(close, Dock.Right);
+        DockPanel.SetDock(bell, Dock.Right);
         head.Children.Add(disc);
         head.Children.Add(close);
+        head.Children.Add(bell);
         head.Children.Add(source);
 
         // --- title and text
@@ -180,11 +201,23 @@ public sealed class ToastWindow : FloatingPanel
             {
                 var text = MakeText(body, "Ink2", 13, FontWeights.Normal);
                 text.TextWrapping = TextWrapping.Wrap;
-                text.MaxHeight = 40;           // two lines, then …
+                text.MaxHeight = nyx ? 96 : 40; // two lines of a message, then …; Nyx's own words tell you what to do, so all of them
                 text.LineHeight = 19;
                 text.Margin = new Thickness(0, title.Length > 0 ? 3 : 0, 0, 0);
                 words.Children.Add(text);
             }
+            if (actions is { Length: > 0 })
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-2, 10, 0, 0) };
+                foreach (var (label, run) in actions) row.Children.Add(Small(label, () => { run(); Dismiss(); }));
+                words.Children.Add(row);
+            }
+        }
+        static Button Small(string label, Action run)
+        {
+            var b = new Button { Style = Theme.StyleOf("Btn"), Content = label, Height = 30, Padding = new Thickness(13, 0, 13, 0), Margin = new Thickness(0, 0, 8, 0), FontSize = 12.5, Cursor = Cursors.Hand, Tag = "15" };
+            b.Click += (_, e) => { e.Handled = true; run(); };
+            return b;
         }
         bool shown = !hidden;
         if (shown) Fill();
@@ -215,6 +248,7 @@ public sealed class ToastWindow : FloatingPanel
         panel.Children.Add(bar);
         Card.Child = panel;
 
+        if (nyx) seconds = Math.Max(seconds, body.Length / 14); // time to read it
         // hidden, it waits longer: there's a Show to press first; once shown, a fresh read
         if (hidden) seconds = Math.Max(seconds, 12);
         var countdown = new DoubleAnimation(1, 0, TimeSpan.FromSeconds(seconds));
@@ -231,13 +265,48 @@ public sealed class ToastWindow : FloatingPanel
         clock.Completed += (c, _) => { if (ReferenceEquals(c, clock)) Dismiss(); }; // (not an old one replaced by Show)
         shrink.ApplyAnimationClock(ScaleTransform.ScaleXProperty, clock);
 
-        MouseEnter += (_, _) => { clock.Controller?.Pause(); close.Opacity = 1; };
-        MouseLeave += (_, _) => { clock.Controller?.Resume(); close.Opacity = 0; };
+        MouseEnter += (_, _) => { clock.Controller?.Pause(); close.Opacity = bell.Opacity = 1; };
+        MouseLeave += (_, _) => { clock.Controller?.Resume(); close.Opacity = bell.Opacity = 0; };
+
+        bool choosing = false;
+        bell.Click += (_, e) =>
+        {
+            e.Handled = true;
+            if (who is not { } sender || QuietNow == null) return;
+            choosing = shown = true;
+            words.Children.Clear();
+            words.Children.Add(QuietChooser.Build(sender, QuietNow,
+                (app, span) =>
+                {
+                    OnQuiet?.Invoke(sender, app, span);
+                    Done(QuietChooser.Say(app ? sender.AppName : sender.Chat, span), app ? sender.AppKey : sender.ChatKey);
+                },
+                key => { OnWake?.Invoke(key); Dismiss(); }));
+            bell.Visibility = Visibility.Collapsed;
+            Reveal?.Invoke(); // time to choose
+        };
+        // said and done, with a way back
+        void Done(string say, string key)
+        {
+            words.Children.Clear();
+            var row = new DockPanel { LastChildFill = true };
+            var undo = Small("Undo", () => { OnWake?.Invoke(key); Dismiss(); });
+            undo.Margin = new Thickness(8, 0, 0, 0);
+            DockPanel.SetDock(undo, Dock.Right);
+            row.Children.Add(undo);
+            var line = MakeText(say, "Ink", 14, FontWeights.SemiBold);
+            line.TextWrapping = TextWrapping.Wrap;
+            line.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(line);
+            words.Children.Add(row);
+            Reveal?.Invoke();
+        }
 
         MouseLeftButtonUp += (_, _) =>
         {
             // still hidden: a click shows it here, rather than opening Nyx (full of notifications) on the stream
             if (!shown) { shown = true; Fill(); Reveal?.Invoke(); return; }
+            if (choosing) return; // the buttons are what's asked for
             if (onClick != null) { onClick(); Dismiss(); return; }
             var main = Application.Current.MainWindow;
             if (main != null)
@@ -260,14 +329,17 @@ public sealed class ToastWindow : FloatingPanel
     /// <param name="from">Who it's from, shown small on top: an app name, a contact, or Nyx itself.</param>
     /// <param name="keep">Something you may need to act on in time (a restart you can cancel): nothing pushes it out.</param>
     /// <param name="personal">From the phone (a notification, a text, a file's name): hidden behind Show while you stream.</param>
-    public static void Show(string title, string body, Action? onClick = null, int seconds = 6, string from = "Nyx", bool always = false, bool keep = false, bool personal = false)
+    /// <param name="source">Who it's from, for its bell (stop pop-ups from this person or app).</param>
+    /// <param name="actions">Buttons under the words; each closes the pop-up.</param>
+    public static void Show(string title, string body, Action? onClick = null, int seconds = 6, string from = "Nyx", bool always = false, bool keep = false, bool personal = false,
+                            PopSource? source = null, (string Label, Action Run)[]? actions = null)
     {
         // no pop-ups over a game or full-screen app (unless it must be seen, like a shutdown you can still cancel)
-        if (!always && !Quiet.PopUpsAllowed()) return;
+        if (!always && Quiet.HeldFor() is { Length: > 0 } why) { Diag.Log("pop-up held: " + why); return; }
         if (from.Length == 0) from = "Nyx";
         foreach (var gone in Leaving(Shown.Select(t => (t._subject, t._keep)).ToList(), from + "\n" + title).Select(i => Shown[i]).ToList())
             try { Shown.Remove(gone); gone.Close(); } catch { }
-        var toast = new ToastWindow(from, title, body, onClick, seconds, keep, hidden: personal && Streaming.Active);
+        var toast = new ToastWindow(from, title, body, onClick, seconds, keep, hidden: personal && Streaming.Active, source, actions);
         Shown.Add(toast);
         toast.Show();
     }
@@ -311,7 +383,13 @@ public sealed class CallWindow : FloatingPanel
 {
     protected override bool PlaceAtTop => true;
 
-    public CallWindow(string name, string number, Action answer, Action decline) : base("Tile", 396)
+    readonly Button _answer;
+
+    /// <summary>Call sound can get ready while it's still ringing.</summary>
+    public void AnswersHere(bool here) => SetLabel(_answer, here ? "Answer here" : "Answer");
+
+    /// <param name="here">Answering here talks through this laptop (call sound is on and ready).</param>
+    public CallWindow(string name, string number, Action answer, Action decline, bool here = false) : base("Tile", 396)
     {
         Title = "Incoming call";
         ShowActivated = false; // never steal the keyboard from whatever the user is typing
@@ -358,7 +436,8 @@ public sealed class CallWindow : FloatingPanel
         top.Children.Add(who);
 
         var declineBtn = ActionButton("Decline", "BtnRed", 135);
-        var answerBtn = ActionButton("Answer", "BtnInk", 0);
+        var answerBtn = ActionButton(here ? "Answer here" : "Answer", "BtnInk", 0);
+        _answer = answerBtn;
         declineBtn.Click += (_, _) => { decline(); Dismiss(); };
         answerBtn.Click += (_, _) => { answer(); Dismiss(); };
 
@@ -389,8 +468,16 @@ public sealed class CallWindow : FloatingPanel
         };
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         row.Children.Add(icon);
-        row.Children.Add(new TextBlock { Text = label, FontSize = 14 });
-        return new Button { Style = Theme.StyleOf(styleKey), Content = row, Height = 44, Tag = "22" };
+        row.Children.Add(new TextBlock { FontSize = 14 });
+        var button = new Button { Style = Theme.StyleOf(styleKey), Content = row, Height = 44, Tag = "22" };
+        SetLabel(button, label);
+        return button;
+    }
+
+    static void SetLabel(Button button, string label)
+    {
+        ((TextBlock)((StackPanel)button.Content).Children[1]).Text = label;
+        System.Windows.Automation.AutomationProperties.SetName(button, label); // (an icon and a text have no name of their own)
     }
 
     static void Pulse(Ellipse ring)

@@ -146,6 +146,23 @@ public sealed class BridgeClient
     // ------------------------------------------------------------ Wi-Fi
 
     /// <summary>
+    /// The id that the phone behind this door goes by; "" when there's no Nyx. (Its word only: the proof is
+    /// <see cref="ConnectLanAsync"/>'s business.)
+    /// </summary>
+    public static async Task<string> WhoAsync(IPEndPoint door)
+    {
+        using var tcp = new TcpClient();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        try
+        {
+            await tcp.ConnectAsync(door, timeout.Token);
+            var hello = JsonNode.Parse(await new LineReader(tcp.GetStream()).ReadLineAsync(timeout.Token) ?? "") as JsonObject;
+            return hello?["t"]?.ToString() == "nyx_hello" ? hello["phone"]?.ToString() ?? "" : "";
+        }
+        catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException or System.Text.Json.JsonException) { return ""; }
+    }
+
+    /// <summary>
     /// Connects to a paired phone that announced itself on the local network, then runs
     /// the mutual handshake. Throws if the phone cannot prove it holds the pairing secret.
     /// </summary>
@@ -276,11 +293,10 @@ public sealed class BridgeClient
 
     public async Task SendAsync(JsonObject message)
     {
-        var link = _link;
-        if (link == null) return;
         await _sendLock.WaitAsync();
         try
         {
+            if (_link is not { } link) return; // (looked up only now: another link may have taken over while this waited)
             string text = message.ToJsonString();
             string line = link.Cipher != null ? link.Cipher.Seal(text) : text;
             await WriteLineAsync(link.Out, line, CancellationToken.None);

@@ -1,6 +1,5 @@
 package com.amak.phonebridge
 
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -35,13 +34,6 @@ class TodayCountTest {
     @Test fun same_key_same_words_is_not_new() {
         val m = TodayCount.marks(emptyList(), "k", "w", false)!!
         assertNull(TodayCount.marks(m, "k", "w", false))
-    }
-
-    @Test fun hours_put_each_arrival_in_its_hour_newest_last() {
-        val now = 100 * TodayCount.HOUR
-        val times = listOf(now - 10_000, now - 59 * 60_000, now - TodayCount.HOUR - 1, now - 11 * TodayCount.HOUR - 5, now - 12 * TodayCount.HOUR - 5, now + 5000)
-        val bars = TodayCount.hours(times, now)
-        assertArrayEquals(intArrayOf(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2), bars)
     }
 
     @Test fun keep_drops_anything_older_than_a_day() {

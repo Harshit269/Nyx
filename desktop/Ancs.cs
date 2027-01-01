@@ -141,7 +141,7 @@ public static class Ancs
         /// <returns>(answer, bytes used); (null, 0) = incomplete; (null, -1) = malformed.</returns>
         static (Answer?, int) TryParse(List<byte> b)
         {
-            int i = 0;
+            int i;
             if (b[0] == 0)
             {
                 if (b.Count < 5) return (null, 0);

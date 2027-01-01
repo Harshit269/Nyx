@@ -21,9 +21,6 @@
     <SolidColorBrush x:Key="DotOff"      Color="#272727"/>
     <SolidColorBrush x:Key="Toast"       Color="#F2F2F2"/>
     <SolidColorBrush x:Key="ToastInk"    Color="#0A0A0A"/>
-    <SolidColorBrush x:Key="ToastInk2"   Color="#555555"/>
     <SolidColorBrush x:Key="Shade"       Color="#FFFFFF"/>
     <SolidColorBrush x:Key="Clear"       Color="#00000000"/>
-    <Color x:Key="ShadowColor">#000000</Color>
-    <sys:Double xmlns:sys="clr-namespace:System;assembly=mscorlib" x:Key="ShadowOpacity">0.5</sys:Double>
 </ResourceDictionary>

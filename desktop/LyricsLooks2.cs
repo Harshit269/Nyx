@@ -75,8 +75,6 @@ internal abstract class SceneLook : LyricsLook
         int at = Showing(l, now);
         return at >= 0 ? at : l.At(now) + 1 < l.Lines.Count ? l.At(now) + 1 : -1;
     }
-
-    protected static Typeface Bold => new(Theme.Font("DisplayFont"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
 }
 
 // ====================================================================== Dots
@@ -140,11 +138,10 @@ internal sealed class DotPanel : FrameworkElement
         if (l == null || _line < 0 || _line >= l.Lines.Count) return;
         // letters 15 dots tall; wrap the words into up to three rows, smaller if they still don't fit
         var words = LyricsLook.Timing(l.Lines[_line]);
-        double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         var face = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Black, FontStretches.Normal);
         for (int px = 15; px >= 7; px -= 2)
         {
-            var glyphs = words.Select(x => (x.Start, Cells: Raster(x.Text, face, px, dip, out int gw, out int gh), W: gw, H: gh)).ToList();
+            var glyphs = words.Select(x => (x.Start, Cells: Raster(x.Text, face, px, out int gw, out int gh), W: gw, H: gh)).ToList();
             int maxW = (int)(_cols * 0.86), gap = Math.Max(3, px / 3), lineH = (int)(px * 1.45);
             var placed = new List<(int Start, List<(int, int)> Cells, Int32Rect Box)>();
             int x = 0, y = 0, rowsUsed = 1;
@@ -179,7 +176,7 @@ internal sealed class DotPanel : FrameworkElement
     }
 
     /// <summary>Which cells a word's letters cover, drawn small and read back.</summary>
-    static List<(int, int)> Raster(string text, Typeface face, int px, double dip, out int w, out int h)
+    static List<(int, int)> Raster(string text, Typeface face, int px, out int w, out int h)
     {
         var f = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, face, px, Brushes.White, 1);
         w = Math.Max(1, (int)Math.Ceiling(f.WidthIncludingTrailingWhitespace) + 1);
@@ -282,9 +279,7 @@ internal sealed class ClockLook : SceneLook
 
     protected override void Step(double now, double dt)
     {
-        var t = DateTime.Now;
-        bool h24 = CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern.Contains('H');
-        string hm = t.ToString(h24 ? "HH:mm" : "h:mm", CultureInfo.InvariantCulture);
+        string hm = Sys.Clock(DateTime.Now);
         if (_time.Text != hm) _time.Text = hm;
         if (_dot.Fill == null) OptionsChanged();
         _dot.Opacity = V.Moves && V.Playing ? 0.4 + 0.6 * (0.5 + 0.5 * Math.Sin(Clock * 2.4)) : 0.8;

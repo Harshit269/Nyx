@@ -13,7 +13,7 @@ namespace Nyx.Tests;
 /// </summary>
 public sealed class FakePhone : IDisposable
 {
-    public enum Mode { Honest, WrongSecret, WrongPhoneId, Silent, Garbage, BadProofAfterHello, TamperAfterLink, HugeLine }
+    public enum Mode { Honest, WrongSecret, WrongPhoneId, Silent, Garbage, BadProofAfterHello, TamperAfterLink, HugeLine, Deaf }
 
     readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     readonly byte[] _secret;
@@ -88,6 +88,8 @@ public sealed class FakePhone : IDisposable
                 await Line(new string('A', 5 * 1024 * 1024)); // over the 4 MB line limit
             }
             await Send(new JsonObject { ["t"] = "status", ["battery"] = 42, ["signal"] = 3, ["wifi"] = true, ["bt"] = true });
+
+            if (_mode == Mode.Deaf) { await Task.Delay(20_000); return; } // linked, but never reads
 
             // read what the laptop says back
             while (true)

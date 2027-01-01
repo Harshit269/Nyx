@@ -7,6 +7,9 @@ import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.database.Cursor
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -22,16 +25,15 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Photos and screenshots on the laptop. Only after you allow Nyx to see your photos
  * (Nyx > Photos on laptop). The laptop gets small previews of the newest pictures, and of an album
- * when you open it there; a full
- * picture is sent only when you click it on the laptop. New screenshots are announced, so
- * the laptop can show them straight away.
+ * when you open it there; a full picture is sent only when you click it on the laptop. New
+ * screenshots are announced, so the laptop can show them straight away.
  */
 object PhotoShare {
     const val LIMIT = 30
     private val thread = HandlerThread("nyx-photos").apply { start() }
     private val bg = Handler(thread.looper)
     private var observer: ContentObserver? = null
-    private var newest = 0L // DATE_ADDED (seconds) of the newest picture announced
+    private var newest: Pic? = null // the newest picture announced
     private val fetching = ConcurrentHashMap<String, Boolean>() // transfer ids of pictures the laptop asked for
 
     fun permission(): String =
@@ -55,7 +57,7 @@ object PhotoShare {
             ctx.contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, o)
             observer = o
         } catch (e: Exception) {}
-        bg.post { newest = query(ctx, 1).firstOrNull()?.added ?: 0L }
+        bg.post { newest = query(ctx, 1).firstOrNull() }
     }
 
     fun stop(ctx: Context) {
@@ -63,24 +65,23 @@ object PhotoShare {
         observer = null
     }
 
-    private class Pic(val id: Long, val name: String, val added: Long, val shot: Boolean, val uri: Uri, val album: String)
+    private class Pic(val id: Long, val name: String, val added: Long, val shot: Boolean, val uri: Uri, val album: String) {
+        fun after(o: Pic?) = o == null || later(added, id, o.added, o.id)
+    }
 
-    private fun query(ctx: Context, limit: Int, after: Long = 0L): List<Pic> {
+    /** The newest pictures first, or only those that came after one. */
+    private fun query(ctx: Context, limit: Int, after: Pic? = null): List<Pic> {
         val out = ArrayList<Pic>()
-        val cols = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME,
-            MediaStore.Images.Media.DATE_ADDED,
-            pathColumn(), MediaStore.Images.Media.BUCKET_ID)
-        val where = if (after > 0) "${MediaStore.Images.Media.DATE_ADDED} > ?" else null
-        val args = if (after > 0) arrayOf(after.toString()) else null
+        val where = if (after != null) "${MediaStore.Images.Media.DATE_ADDED} >= ?" else null
+        val args = if (after != null) arrayOf(after.added.toString()) else null
         try {
-            ctx.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cols, where, args,
-                "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
+            ctx.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, columns(), where, args, order)?.use { c ->
                 while (c.moveToNext() && out.size < limit) {
                     out.add(pic(c))
                 }
             }
         } catch (e: Exception) {}
-        return out
+        return out.filter { it.after(after) }
     }
 
     private fun pathColumn() = if (Build.VERSION.SDK_INT >= 29) MediaStore.Images.Media.RELATIVE_PATH else @Suppress("DEPRECATION") MediaStore.Images.Media.DATA
@@ -180,13 +181,24 @@ object PhotoShare {
     private fun thumb(ctx: Context, uri: Uri, side: Int = 320): String? = try {
         val b: Bitmap = if (Build.VERSION.SDK_INT >= 29) ctx.contentResolver.loadThumbnail(uri, Size(side, side), null)
         else {
-            val o = android.graphics.BitmapFactory.Options().apply { inSampleSize = 8 }
-            ctx.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o)!! }
+            val o = BitmapFactory.Options()
+            fun read() = ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, o) }
+            o.inJustDecodeBounds = true
+            read()
+            o.inJustDecodeBounds = false
+            o.inSampleSize = shrink(o.outWidth, o.outHeight, side)
+            upright(ctx, uri, read()!!)
         }
         val out = ByteArrayOutputStream()
         b.compress(Bitmap.CompressFormat.JPEG, 78, out)
         Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     } catch (e: Exception) { null }
+
+    /** Before Android 10 a small picture lies as the camera saved it: turn it the way the phone was held. */
+    private fun upright(ctx: Context, uri: Uri, b: Bitmap): Bitmap = try {
+        val turn = turnFor(ctx.contentResolver.openInputStream(uri)!!.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0) })
+        if (turn == 0) b else Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { setRotate(turn.toFloat()) }, true)
+    } catch (e: Exception) { b }
 
     private fun json(ctx: Context, p: Pic): JSONObject = JSONObject()
         .put("id", p.id.toString()).put("name", p.name).put("time", p.added * 1000).put("shot", p.shot).put("album", p.album)
@@ -198,7 +210,7 @@ object PhotoShare {
         if (!allowed(ctx)) { svc.send(JSONObject().put("t", "photos").put("allowed", false)); return@post }
         start(ctx)
         val pics = query(ctx, LIMIT)
-        pics.firstOrNull()?.let { if (it.added > newest) newest = it.added }
+        pics.firstOrNull()?.let { if (it.after(newest)) newest = it }
         val arr = JSONArray()
         pics.forEach { arr.put(json(ctx, it)) }
         svc.send(JSONObject().put("t", "photos").put("allowed", true).put("items", arr))
@@ -209,7 +221,7 @@ object PhotoShare {
         if (LinkService.linkKind.isEmpty() || !allowed(ctx)) return
         val fresh = query(ctx, 5, after = newest).reversed()
         for (p in fresh) {
-            newest = maxOf(newest, p.added)
+            newest = p
             svc.send(json(ctx, p).put("t", "photo_new"))
         }
     }
@@ -218,9 +230,9 @@ object PhotoShare {
     fun sendFull(ctx: Context, id: String, req: String) = bg.post {
         val svc = LinkService.instance ?: return@post
         val n = id.toLongOrNull() ?: return@post
-        if (!allowed(ctx)) return@post
         val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, n)
-        val f = FileShare.open(ctx, uri) ?: return@post
+        // deleted meanwhile, or your photos are no longer allowed
+        val f = (if (allowed(ctx)) FileShare.open(ctx, uri) else null) ?: run { notComing(req).forEach { svc.send(it) }; return@post }
         val laptop = Pairing.current(ctx)?.second?.optString("name")?.ifEmpty { null } ?: "your laptop"
         var sent = ""
         var on: Link? = null
@@ -230,4 +242,29 @@ object PhotoShare {
         }
         if (problem != null) fetching.remove(sent)
     }
+}
+
+/** Whether a picture came after another one. Several can share a second; Android's numbers only ever go up. */
+internal fun later(added: Long, id: Long, thanAdded: Long, thanId: Long) = added > thanAdded || (added == thanAdded && id > thanId)
+
+/** How far to turn a picture clockwise, from what the camera wrote into it (the same turns newer Androids make themselves). */
+internal fun turnFor(orientation: Int) = when (orientation) {
+    ExifInterface.ORIENTATION_ROTATE_90 -> 90
+    ExifInterface.ORIENTATION_ROTATE_180 -> 180
+    ExifInterface.ORIENTATION_ROTATE_270 -> 270
+    else -> 0
+}
+
+/** How many times smaller to read a picture for a preview: its long side comes out between [side] and twice that, like on newer Androids. */
+internal fun shrink(w: Int, h: Int, side: Int): Int {
+    var n = 1
+    while (maxOf(w, h) / (n * 2) >= side) n *= 2
+    return n
+}
+
+/** The answer for a picture that can't be sent: a file that stops as soon as it starts. Without it the laptop waits a minute. */
+internal fun notComing(req: String): List<JSONObject> {
+    val id = req.take(40)
+    return listOf(JSONObject().put("t", "file_start").put("id", id).put("name", "the picture").put("size", 0).put("req", id),
+        JSONObject().put("t", "file_cancel").put("id", id))
 }

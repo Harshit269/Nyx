@@ -32,6 +32,9 @@ public static class IslandData
 
     public static void Peek(string icon, string text, bool red = false) => Peeked?.Invoke(icon, text, red);
 
+    /// <summary>One that nobody asked for: not during a game.</summary>
+    static void News(string icon, string text) { if (Quiet.PopUpsAllowed()) Peek(icon, text); }
+
     /// <summary>Something any tile shows changed; tiles read what they need again.</summary>
     public static event Action? Changed;
     /// <summary>The timer just reached zero.</summary>
@@ -49,17 +52,17 @@ public static class IslandData
     {
         var p = new PhoneNow(name, on, battery, charging);
         if (p == Phone) return;
-        bool linked = on && !Phone.On && Phone.Name != "No phone" || on && !Phone.On;
+        bool linked = on && !Phone.On;
         bool lost = !on && Phone.On;
         Phone = p;
         Tell();
-        if (linked) Peek("phone", name + " linked");
-        else if (lost) Peek("phone", "Phone unlinked");
+        if (linked) News("phone", name + " linked");
+        else if (lost) News("phone", "Phone unlinked");
     }
 
     // ------------------------------------------------------------------ music
 
-    public sealed record Song(string Title, string Artist, string App, bool Playing, long Pos, long Length, bool CanSeek, bool CanNext, bool CanPrev, DateTime At, string Album = "")
+    public sealed record Song(string Title, string Artist, string App, bool Playing, long Pos, long Length, bool CanNext, bool CanPrev, DateTime At, string Album = "")
     {
         /// <summary>Where it is now, counting time since the app last said.</summary>
         public long Now => Length <= 0 ? 0 : Math.Clamp(Pos + (Playing ? (long)(DateTime.UtcNow - At).TotalMilliseconds : 0), 0, Length);
@@ -95,11 +98,11 @@ public static class IslandData
         bool B(string k) { try { return o[k]?.GetValue<bool>() == true; } catch { return false; } }
         long L(string k) { try { return o[k]?.GetValue<long>() ?? 0; } catch { return 0; } }
         var was = Music;
-        Music = new Song(Str("title"), Str("artist"), Str("app"), B("playing"), L("pos"), L("dur"), B("canSeek"), B("canNext"), B("canPrev"), DateTime.UtcNow, Str("album"));
+        Music = new Song(Str("title"), Str("artist"), Str("app"), B("playing"), L("pos"), L("dur"), B("canNext"), B("canPrev"), DateTime.UtcNow, Str("album"));
         if (o["art"]?.ToString() is { Length: > 0 } b64) Art = Picture(b64);
         else if (was == null || was.Title != Music.Title || was.Artist != Music.Artist) Art = null; // a new song brings its own
         WantLyrics();
-        if (Music.Playing && (was == null || was.Title != Music.Title) && LyricLine() == null) Peek("music", Music.Title + (Music.Artist.Length > 0 ? " · " + Music.Artist : ""));
+        if (Music.Playing && (was == null || was.Title != Music.Title) && LyricLine() == null) News("music", Music.Title + (Music.Artist.Length > 0 ? " · " + Music.Artist : ""));
         Tell();
     }
 
@@ -267,9 +270,7 @@ public static class IslandData
         }
         else
         {
-            bool fresh = _left == TimerSet;
-            TimerSet = Math.Clamp((fresh ? TimerSet : _left) + seconds, 60, 24 * 3600 - 60);
-            TimerSet = TimerSet / 60 * 60;
+            TimerSet = Math.Clamp(TimerSet + seconds, 60, 24 * 3600 - 60) / 60 * 60;
             _left = TimerSet;
         }
         Tell();

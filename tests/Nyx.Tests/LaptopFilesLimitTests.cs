@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.IO;
 using PhoneBridge;
 using Xunit;
 
@@ -21,7 +20,7 @@ public class LaptopFilesLimitTests
             Directory.CreateDirectory(deep);
             File.WriteAllText(Path.Combine(deep, "deep.txt"), "x");
             Assert.True(Path.Combine(deep, "deep.txt").Length > 300);
-            Assert.NotNull(LaptopFiles.Get(new[] { root }, 0, way + "/deep.txt", out var why1));
+            Assert.NotNull(LaptopFiles.Get(new[] { root }, 0, way + "/deep.txt", out _));
             Assert.Single(LaptopFiles.List(new[] { root }, 0, way)["items"]!.AsArray());
             // a big folder: the first 800, said so, quickly
             var big = Path.Combine(root, "big"); Directory.CreateDirectory(big);

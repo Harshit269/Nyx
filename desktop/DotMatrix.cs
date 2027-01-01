@@ -316,7 +316,8 @@ public class DotField : FrameworkElement
         // no pattern: a plain screen in the wallpaper's colour until the wallpaper itself arrives
         var brush = DotBrush ?? TryFindResource("Tile2") as Brush ?? Brushes.Gray;
         dc.DrawRectangle(brush, null, new Rect(RenderSize));
-    }}
+    }
+}
 
 /// <summary>
 /// A bar chart made of dots: one column per value, the newest column in red.

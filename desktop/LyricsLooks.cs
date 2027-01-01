@@ -104,8 +104,6 @@ internal abstract class LyricsLook : Grid
 
     // ------------------------------------------------------------------ shared bits
 
-    internal static double Ease(double t) { t = Math.Clamp(t, 0, 1); return 1 - Math.Pow(1 - t, 3); }
-
     /// <summary>The cover, softly, behind everything.</summary>
     protected static Image Backdrop(double opacity) => new()
     {
@@ -200,7 +198,7 @@ internal sealed class Transport : StackPanel
         HorizontalAlignment = center ? HorizontalAlignment.Center : HorizontalAlignment.Left;
         _bar.Picked += f => v.SeekTo(f);
         var times = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 2, 0, 0) };
-        _a = Small(); _b = Small();
+        _a = LyricsView.Small(); _b = LyricsView.Small();
         DockPanel.SetDock(_b, Dock.Right);
         times.Children.Add(_a);
         times.Children.Add(_b);
@@ -232,14 +230,6 @@ internal sealed class Transport : StackPanel
             Children.Add(where);
         }
         else Children.Add(row);
-    }
-
-    static TextBlock Small()
-    {
-        var t = new TextBlock { FontSize = 12 };
-        t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
-        System.Windows.Documents.Typography.SetNumeralAlignment(t, FontNumeralAlignment.Tabular);
-        return t;
     }
 
     public void Update()
@@ -376,9 +366,7 @@ internal sealed class StageLook : LyricsLook
         _clock += dt;
         FollowCheck();
         _transport.Tick(now);
-        var t = DateTime.Now;
-        bool h24 = CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern.Contains('H');
-        string hm = t.ToString(h24 ? "HH:mm" : "h:mm", CultureInfo.InvariantCulture);
+        string hm = Sys.Clock(DateTime.Now);
         if (_time.Text != hm) _time.Text = hm;
         _edge.Set(V.Accent, V.Glow, V.Moves && V.Playing ? 0.5 + 0.5 * Math.Sin(_clock * 1.7) : 0.5);
         if (V.Moves) _backScale.ScaleX = _backScale.ScaleY = 1.1 + 0.04 * Math.Sin(_clock * 0.09);
@@ -395,14 +383,14 @@ internal sealed class StageWords : FrameworkElement
     sealed class Word
     {
         public string Text = "";
-        public int Start, Line;
+        public int Start;
         public Geometry? Shape; // made when first shown, at the big size
         public Size Box;
     }
 
     Lyrics? _for;
     List<Word> _all = new();
-    double _at = -1.5, _songNow = -1, _clock, _quiet = 1, _shapedAt = -1, _bigSeen = -1, _bigAt;
+    double _at = -1.5, _clock, _quiet = 1, _shapedAt = -1, _bigSeen = -1, _bigAt;
     bool _gap = true;
     static readonly Typeface Face = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
     static readonly Brush Dark = Frozen(new SolidColorBrush(Color.FromRgb(0x12, 0x0E, 0x08)));
@@ -443,16 +431,15 @@ internal sealed class StageWords : FrameworkElement
         _for = l;
         _all = new();
         double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip, small = 40, max = Math.Max(200, ActualWidth * 0.82);
-        for (int i = 0; i < l.Lines.Count; i++)
-            foreach (var (text, start) in LyricsLook.Fitting(LyricsLook.Timing(l.Lines[i]),
+        foreach (var line in l.Lines)
+            foreach (var (text, start) in LyricsLook.Fitting(LyricsLook.Timing(line),
                 t => new FormattedText(t, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Face, small, Brushes.White, dip).WidthIncludingTrailingWhitespace * Big / small, max))
-                _all.Add(new Word { Text = text, Start = start, Line = i });
+                _all.Add(new Word { Text = text, Start = start });
     }
 
     public void Tick(double now, double dt)
     {
         _clock += dt;
-        _songNow = now;
         var l = _v.Words;
         // new words, or a new size once the window stops changing: shape the words again
         if (Math.Abs(Big - _bigSeen) > 0.5) { _bigSeen = Big; _bigAt = _clock; }
@@ -555,15 +542,13 @@ internal sealed class StageWords : FrameworkElement
                     Put(dc, word, c + new Vector(0, big * 0.016 * k * centre), scale, b);
                 }
             }
-            var face = new LinearGradientBrush(Color.FromRgb(0xFA, 0xF7, 0xF0), StageLook_Mix(Accent, Colors.White, 0.35 + 0.65 * (1 - centre)), 90);
+            var face = new LinearGradientBrush(Color.FromRgb(0xFA, 0xF7, 0xF0), Mix(Accent, Colors.White, 0.35 + 0.65 * (1 - centre)), 90);
             face.Freeze();
             Put(dc, word, c, scale, face);
             dc.Pop();
         }
         if (_quiet > 0.05 && _v.Playing) Breathing(dc, mid, big);
     }
-
-    static Color StageLook_Mix(Color a, Color b, double t) => Mix(a, b, t);
 
     static void Put(DrawingContext dc, Word word, Point center, double scale, Brush brush)
     {
@@ -587,7 +572,7 @@ internal sealed class StageWords : FrameworkElement
         }
     }
 
-    internal static Color Mix(Color a, Color b, double t) =>
+    static Color Mix(Color a, Color b, double t) =>
         Color.FromRgb((byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
 }
 
@@ -779,7 +764,6 @@ internal sealed class OrbitLook : LyricsLook
     public override IEnumerable<UIElement> Controls => new UIElement[] { _clockBox, _songBox };
     readonly Transport _transport;
     IDisposable? _listening;
-    double _clock;
 
     public OrbitLook(LyricsView v) : base(v)
     {
@@ -873,16 +857,14 @@ internal sealed class OrbitLook : LyricsLook
 
     public override void Tick(double now, double dt)
     {
-        _clock += dt;
         FollowCheck();
         _transport.Tick(now);
         var t = DateTime.Now;
-        bool h24 = CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern.Contains('H');
-        string hm = t.ToString(h24 ? "HH:mm" : "h:mm", CultureInfo.InvariantCulture);
+        string hm = Sys.Clock(t);
         if (_time.Text != hm)
         {
             _time.Text = hm;
-            _ampm.Text = h24 ? "" : t.ToString("tt", CultureInfo.CurrentCulture);
+            _ampm.Text = Sys.Clock24 ? "" : t.ToString("tt", CultureInfo.CurrentCulture);
             _date.Text = t.ToString("dddd d MMMM", CultureInfo.CurrentCulture);
         }
         _disc.Tick(CanFollow ? now : -1, dt);
@@ -1036,12 +1018,12 @@ internal sealed class OrbitLines : Grid
     public void Reset() { _shown = -3; _line.Set(null); }
 
     /// <summary>How big the words may be, from the room they have.</summary>
-    public void Fit(double width, double height, bool compact = false)
+    public void Fit(double width, double height)
     {
         Width = Math.Max(0, width);
         // a narrow block, so lines stack like a poster
         _line.MaxWidth = Math.Max(60, Math.Min(width, 520));
-        _size = compact ? 28 : 50 * Math.Clamp(height / 400, 0.7, 1.2);
+        _size = 50 * Math.Clamp(height / 400, 0.7, 1.2);
         Shrink();
     }
 
@@ -1282,6 +1264,8 @@ internal sealed class HueStrip : FrameworkElement
         Picked?.Invoke(FromHue(_hue));
     }
 
+    protected override void OnLostMouseCapture(System.Windows.Input.MouseEventArgs e) => _dragging = false;
+
     protected override void OnKeyDown(System.Windows.Input.KeyEventArgs e)
     {
         // arrows move along the strip, for the keyboard
@@ -1343,7 +1327,7 @@ internal sealed class CardControls : Border
         _bar.Picked += f => v.SeekTo(f);
         where.Children.Add(_bar);
         var times = new DockPanel { LastChildFill = false };
-        _a = Small(); _b = Small();
+        _a = LyricsView.Small(11.5); _b = LyricsView.Small(11.5);
         DockPanel.SetDock(_b, Dock.Right);
         times.Children.Add(_a);
         times.Children.Add(_b);
@@ -1356,14 +1340,6 @@ internal sealed class CardControls : Border
         MouseEnter += (_, _) => Show(true);
         MouseLeave += (_, _) => { if (!IsKeyboardFocusWithin) Show(false); };
         IsKeyboardFocusWithinChanged += (_, _) => { if (IsKeyboardFocusWithin) Show(true); else if (!IsMouseOver) Show(false); };
-    }
-
-    static TextBlock Small()
-    {
-        var t = new TextBlock { FontSize = 11.5 };
-        t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
-        System.Windows.Documents.Typography.SetNumeralAlignment(t, FontNumeralAlignment.Tabular);
-        return t;
     }
 
     void Show(bool open)

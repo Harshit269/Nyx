@@ -1,4 +1,3 @@
-using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using PhoneBridge;
@@ -89,6 +88,27 @@ public class FileTransferTests : IDisposable
     }
 
     [Fact]
+    public async Task A_document_thats_open_in_its_program_goes_too()
+    {
+        var path = Path.Combine(_dir, "open.docx");
+        File.WriteAllText(path, "still being written");
+        using var word = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+        Assert.Null(await FileTransfer.SendAsync(path, _ => Task.FromResult(true)));
+    }
+
+    [Fact]
+    public void What_the_laptop_turns_away_is_said_here_too()
+    {
+        var (_, big) = FileTransfer.OnMessage(new JsonObject { ["t"] = "file_start", ["id"] = "b1", ["name"] = "film.mkv", ["size"] = 5L << 30 });
+        Assert.False(big!.Ok);
+        FileTransfer.OnMessage(new JsonObject { ["t"] = "file_start", ["id"] = "b2", ["name"] = "a.jpg", ["size"] = 10, ["req"] = "r2" });
+        Assert.True(FileTransfer.Coming("r2"));
+        var (_, gone) = FileTransfer.OnMessage(new JsonObject { ["t"] = "file_cancel", ["id"] = "b2" });
+        Assert.False(gone!.Ok);
+        Assert.False(FileTransfer.Coming("r2"));
+    }
+
+    [Fact]
     public async Task An_empty_file_works()
     {
         var (_, got) = await RoundTrip(Array.Empty<byte>());
@@ -145,6 +165,31 @@ public class FileTransferTests : IDisposable
         var (_, got) = await RoundTrip(new byte[] { 1, 2, 3 });
         Assert.Equal("source (2).bin", got!.Name);
         Assert.Equal("already here", await File.ReadAllTextAsync(Path.Combine(FileTransfer.Folder, "source.bin")));
+    }
+
+    [Fact]
+    public async Task A_link_that_drops_at_the_very_start_is_said_like_any_other()
+    {
+        var path = Path.Combine(_dir, "a.txt");
+        await File.WriteAllTextAsync(path, "x");
+        Assert.Equal(FileTransfer.LinkDropped, await FileTransfer.SendAsync(path, _ => Task.FromResult(false)));
+    }
+
+    [Fact]
+    public async Task A_file_another_program_holds_says_so()
+    {
+        var path = Path.Combine(_dir, "held.txt");
+        using var held = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        Assert.Equal("Couldn't read that file: another program is using the file.", await FileTransfer.SendAsync(path, _ => Task.FromResult(true)));
+    }
+
+    [Fact]
+    public void The_phone_hears_why_it_wasnt_saved_without_the_laptops_folders()
+    {
+        File.WriteAllText(Path.Combine(_dir, "in"), ""); // a file where the folder should be
+        var (reply, _) = FileTransfer.OnMessage(new JsonObject { ["t"] = "file_start", ["id"] = "p1", ["name"] = "a.jpg", ["size"] = 10 });
+        Assert.StartsWith("The laptop couldn't save it: ", reply!["msg"]!.ToString());
+        Assert.DoesNotContain(_dir, reply["msg"]!.ToString());
     }
 
     [Fact]

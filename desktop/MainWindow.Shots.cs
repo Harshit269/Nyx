@@ -8,7 +8,7 @@ public partial class MainWindow
 {
     ShotWatch? _shotWatch;
 
-    partial void InitShots()
+    void InitShots()
     {
         LaptopShotsBox.IsChecked = AppPrefs.Get("laptopShots", true);
         ShotAskBox.IsChecked = AppPrefs.Get("shotAsk", false);
@@ -137,14 +137,13 @@ public partial class MainWindow
 
     void ShotAsk_Click(object sender, RoutedEventArgs e) => AppPrefs.Set("shotAsk", ShotAskBox.IsChecked == true);
 
-    partial void ShotMessage(string t, JsonObject m, ref bool handled)
+    bool ShotMessage(string t, JsonObject m)
     {
-        if (t is not ("get_shots" or "shot_view" or "shot_save" or "shot_trash")) return;
-        handled = true;
+        if (t is not ("get_shots" or "shot_view" or "shot_save" or "shot_trash")) return false;
         if (!ShotsTrusted || LaptopShotsBox.IsChecked != true)
         {
             _ = _client.TrySendAsync(new JsonObject { ["t"] = "shots", ["on"] = false });
-            return;
+            return true;
         }
         string id = S(m, "id"), have = S(m, "have");
         switch (t)
@@ -159,6 +158,7 @@ public partial class MainWindow
                 break;
             case "shot_trash": _ = TrashShots(Ids(m)); break;
         }
+        return true;
     }
 
     static List<string> Ids(JsonObject m) =>

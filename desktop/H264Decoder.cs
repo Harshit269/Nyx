@@ -1,4 +1,5 @@
 ﻿using System.Runtime.InteropServices;
+using static PhoneBridge.MediaFoundation;
 
 namespace PhoneBridge;
 
@@ -39,23 +40,31 @@ public sealed class H264Decoder : IDisposable
         Check(MFStartup(0x00020070, 0), "MFStartup");
         var type = Type.GetTypeFromCLSID(new Guid("62CE7E72-4C71-4d20-B15D-452831A87D9D"), throwOnError: true)!;
         _mft = (IMFTransform)Activator.CreateInstance(type)!;
-        // low latency: a picture comes out as soon as its data is in, no frames held back
-        if (_mft.GetAttributes(out var attrs) >= 0 && attrs != null)
+        try
         {
-            var low = LowLatency;
-            attrs.SetUINT32(ref low, 1);
-            Marshal.ReleaseComObject(attrs);
+            // low latency: a picture comes out as soon as its data is in, no frames held back
+            if (_mft.GetAttributes(out var attrs) >= 0 && attrs != null)
+            {
+                var low = LowLatency;
+                attrs.SetUINT32(ref low, 1);
+                Marshal.ReleaseComObject(attrs);
+            }
+            Check(MFCreateMediaType(out var input), "MFCreateMediaType");
+            var major = MT_MAJOR; var video = MediaVideo; var sub = MT_SUBTYPE; var h264 = FormatH264; var il = MT_INTERLACE;
+            input.SetGUID(ref major, ref video);
+            input.SetGUID(ref sub, ref h264);
+            input.SetUINT32(ref il, 2); // progressive
+            Check(_mft.SetInputType(0, input, 0), "SetInputType");
+            Marshal.ReleaseComObject(input);
+            try { PickOutput(); } catch { } // some versions only offer pictures once the first video arrives
+            _mft.ProcessMessage(0x10000000, IntPtr.Zero); // begin streaming
+            _mft.ProcessMessage(0x10000003, IntPtr.Zero); // start of stream
         }
-        Check(MFCreateMediaType(out var input), "MFCreateMediaType");
-        var major = MT_MAJOR; var video = MediaVideo; var sub = MT_SUBTYPE; var h264 = FormatH264; var il = MT_INTERLACE;
-        input.SetGUID(ref major, ref video);
-        input.SetGUID(ref sub, ref h264);
-        input.SetUINT32(ref il, 2); // progressive
-        Check(_mft.SetInputType(0, input, 0), "SetInputType");
-        Marshal.ReleaseComObject(input);
-        try { PickOutput(); } catch { } // some versions only offer pictures once the first video arrives
-        _mft.ProcessMessage(0x10000000, IntPtr.Zero); // begin streaming
-        _mft.ProcessMessage(0x10000003, IntPtr.Zero); // start of stream
+        catch
+        {
+            Dispose();
+            throw;
+        }
     }
 
     /// <summary>Asks for NV12 pictures and notes their size, colours and how they're handed out.</summary>
@@ -216,126 +225,9 @@ public sealed class H264Decoder : IDisposable
         });
     }
 
-    /// <summary>Splits Annex B video into whole pictures (headers ride with the first), as the phone sends them.</summary>
-    public static List<(int Start, int Length)> SplitPictures(byte[] d)
-    {
-        var starts = new List<int>();
-        for (int i = 0; i + 4 < d.Length; i++)
-            if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1)
-            {
-                int s = i > 0 && d[i - 1] == 0 ? i - 1 : i;
-                int type = d[i + 3] & 0x1F;
-                if ((type == 1 || type == 5) && (d[i + 4] & 0x80) != 0) starts.Add(s); // first slice of a picture
-                i += 2;
-            }
-        var list = new List<(int, int)>();
-        for (int k = 0; k < starts.Count; k++)
-        {
-            int from = k == 0 ? 0 : starts[k], to = k + 1 < starts.Count ? starts[k + 1] : d.Length;
-            list.Add((from, to - from));
-        }
-        return list;
-    }
-
     public void Dispose()
     {
         ReleaseOutSample();
         try { Marshal.ReleaseComObject(_mft); } catch { }
-    }
-
-    static void Check(int hr, string what)
-    {
-        if (hr < 0) throw new InvalidOperationException($"{what} failed (0x{hr:X8})");
-    }
-
-    const int MF_E_NOTACCEPTING = unchecked((int)0xC00D36B5);
-    const int MF_E_TRANSFORM_NEED_MORE_INPUT = unchecked((int)0xC00D6D72);
-    const int MF_E_TRANSFORM_STREAM_CHANGE = unchecked((int)0xC00D6D61);
-
-    static readonly Guid MT_MAJOR = new("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");
-    static readonly Guid MT_SUBTYPE = new("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
-    static readonly Guid MT_FRAME_SIZE = new("1652c33d-d6b2-4012-b834-72030849a37d");
-    static readonly Guid MT_INTERLACE = new("e2724bb8-e676-4806-b4b2-a8d6efb44ccd");
-    static readonly Guid MT_YUV_MATRIX = new("3e23d450-2c75-4d25-a00e-b91670d12327");
-    static readonly Guid MT_NOMINAL_RANGE = new("c21b8ee5-b956-4071-8daf-325edf5cab11");
-    static readonly Guid MediaVideo = new("73646976-0000-0010-8000-00AA00389B71");
-    static readonly Guid FormatH264 = new("34363248-0000-0010-8000-00AA00389B71");
-    static readonly Guid FormatNV12 = new("3231564E-0000-0010-8000-00AA00389B71");
-    static readonly Guid LowLatency = new("9c27891a-ed7a-40e1-88e8-b22727a024ee");
-
-    [StructLayout(LayoutKind.Sequential)] struct OutInfo { public uint Flags, Size, Alignment; }
-    [StructLayout(LayoutKind.Sequential)] struct OutBuf { public uint StreamId; public IntPtr Sample; public uint Status; public IntPtr Events; }
-
-    [DllImport("mfplat.dll")] static extern int MFStartup(uint version, uint flags);
-    [DllImport("mfplat.dll")] static extern int MFCreateMediaType(out IMFMediaType type);
-    [DllImport("mfplat.dll")] static extern int MFCreateSample(out IMFSample sample);
-    [DllImport("mfplat.dll")] static extern int MFCreateMemoryBuffer(uint length, out IMFMediaBuffer buffer);
-
-    // Only the methods used are typed; the rest hold their place in the table (order matters).
-    [ComImport, Guid("bf94c121-5b05-4e6f-8000-ba598961414d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IMFTransform
-    {
-        void GetStreamLimits(); void GetStreamCount(); void GetStreamIDs(); void GetInputStreamInfo();
-        [PreserveSig] int GetOutputStreamInfo(uint id, out OutInfo info);
-        [PreserveSig] int GetAttributes(out IMFAttributes attrs);
-        void GetInputStreamAttributes(); void GetOutputStreamAttributes(); void DeleteInputStream(); void AddInputStreams();
-        void GetInputAvailableType();
-        [PreserveSig] int GetOutputAvailableType(uint id, uint index, out IMFMediaType type);
-        [PreserveSig] int SetInputType(uint id, IMFMediaType type, uint flags);
-        [PreserveSig] int SetOutputType(uint id, IMFMediaType type, uint flags);
-        void GetInputCurrentType(); void GetOutputCurrentType(); void GetInputStatus(); void GetOutputStatus();
-        void SetOutputBounds(); void ProcessEvent();
-        [PreserveSig] int ProcessMessage(uint message, IntPtr param);
-        [PreserveSig] int ProcessInput(uint id, IMFSample sample, uint flags);
-        [PreserveSig] int ProcessOutput(uint flags, uint count, ref OutBuf buffer, out uint status);
-    }
-
-    [ComImport, Guid("2cd2d921-c447-44a7-a13c-4adabfc247e3"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IMFAttributes
-    {
-        void GetItem(); void GetItemType(); void CompareItem(); void Compare(); void GetUINT32(); void GetUINT64(); void GetDouble();
-        void GetGUID(); void GetStringLength(); void GetString(); void GetAllocatedString(); void GetBlobSize(); void GetBlob();
-        void GetAllocatedBlob(); void GetUnknown(); void SetItem(); void DeleteItem(); void DeleteAllItems();
-        [PreserveSig] int SetUINT32(ref Guid key, uint value);
-    }
-
-    [ComImport, Guid("44ae0fa8-ea31-4109-8d2e-4cae4997c555"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IMFMediaType
-    {
-        void GetItem(); void GetItemType(); void CompareItem(); void Compare();
-        [PreserveSig] int GetUINT32(ref Guid key, out uint value);
-        [PreserveSig] int GetUINT64(ref Guid key, out ulong value);
-        void GetDouble();
-        [PreserveSig] int GetGUID(ref Guid key, out Guid value);
-        void GetStringLength(); void GetString(); void GetAllocatedString(); void GetBlobSize(); void GetBlob();
-        void GetAllocatedBlob(); void GetUnknown(); void SetItem(); void DeleteItem(); void DeleteAllItems();
-        [PreserveSig] int SetUINT32(ref Guid key, uint value);
-        [PreserveSig] int SetUINT64(ref Guid key, ulong value);
-        void SetDouble();
-        [PreserveSig] int SetGUID(ref Guid key, ref Guid value);
-    }
-
-    [ComImport, Guid("c40a00f2-b93a-4d80-ae8c-5a1c634f58e4"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IMFSample
-    {
-        void GetItem(); void GetItemType(); void CompareItem(); void Compare(); void GetUINT32(); void GetUINT64(); void GetDouble();
-        void GetGUID(); void GetStringLength(); void GetString(); void GetAllocatedString(); void GetBlobSize(); void GetBlob();
-        void GetAllocatedBlob(); void GetUnknown(); void SetItem(); void DeleteItem(); void DeleteAllItems(); void SetUINT32();
-        void SetUINT64(); void SetDouble(); void SetGUID(); void SetString(); void SetBlob(); void SetUnknown(); void LockStore();
-        void UnlockStore(); void GetCount(); void GetItemByIndex(); void CopyAllItems();
-        void GetSampleFlags(); void SetSampleFlags(); void GetSampleTime();
-        [PreserveSig] int SetSampleTime(long time);
-        void GetSampleDuration(); void SetSampleDuration(); void GetBufferCount(); void GetBufferByIndex();
-        [PreserveSig] int ConvertToContiguousBuffer(out IMFMediaBuffer buffer);
-        [PreserveSig] int AddBuffer(IMFMediaBuffer buffer);
-    }
-
-    [ComImport, Guid("045FA593-8799-42b8-BC8D-8968C6453507"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IMFMediaBuffer
-    {
-        [PreserveSig] int Lock(out IntPtr data, out uint maxLength, out uint currentLength);
-        [PreserveSig] int Unlock();
-        void GetCurrentLength();
-        [PreserveSig] int SetCurrentLength(uint length);
     }
 }

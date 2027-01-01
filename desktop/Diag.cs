@@ -8,10 +8,11 @@ namespace PhoneBridge;
 /// </summary>
 public static class Diag
 {
-    public static readonly string Folder = Path.Combine(
+    /// <summary>(Tests use one of their own, or they'd write in the log of the Nyx in use.)</summary>
+    public static string Folder { get; internal set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nyx");
 
-    static readonly string LogPath = Path.Combine(Folder, "nyx.log");
+    static string LogPath => Path.Combine(Folder, "nyx.log");
     static readonly object Gate = new();
 
     public static void Log(string line)
@@ -31,11 +32,5 @@ public static class Diag
             }
         }
         catch { }
-    }
-
-    public static string Read()
-    {
-        try { lock (Gate) return File.Exists(LogPath) ? File.ReadAllText(LogPath) : ""; }
-        catch { return ""; }
     }
 }

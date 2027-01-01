@@ -16,7 +16,7 @@ public sealed unsafe class DesktopDup : IDisposable
     IntPtr _device, _context, _dupl, _staging;
     readonly int _w, _h;
 
-    public const int Timeout = unchecked((int)0x887A0027), AccessLost = unchecked((int)0x887A0026);
+    public const int Timeout = unchecked((int)0x887A0027), AccessLost = unchecked((int)0x887A0026), NotPlain = unchecked((int)0x887A0004);
 
     /// <summary>Opens the output showing <paramref name="bounds"/> (physical pixels), on whichever graphics adapter has it.</summary>
     public DesktopDup(Rectangle bounds)
@@ -81,6 +81,7 @@ public sealed unsafe class DesktopDup : IDisposable
     /// <summary>
     /// Waits up to <paramref name="waitMs"/> for the display to change, then copies its picture
     /// into <paramref name="into"/>. 0: a new picture; <see cref="Timeout"/>: nothing changed;
+    /// <see cref="NotPlain"/>: this display's pictures aren't for this (HDR), and a new one would say the same;
     /// <see cref="AccessLost"/> (or another error): this duplication is over, make a new one.
     /// </summary>
     public int Next(int waitMs, ScreenGrab into)
@@ -98,7 +99,8 @@ public sealed unsafe class DesktopDup : IDisposable
                 // the texture's format: anything but plain 8-bit BGRA (an HDR desktop) is left to the slower way
                 var d = new TEXTURE2D_DESC();
                 ((delegate* unmanaged[Stdcall]<IntPtr, TEXTURE2D_DESC*, void>)Fn(tex, 10))(tex, &d);
-                if (d.Format != 87 || d.Width != _w || d.Height != _h) return AccessLost;
+                if (d.Width != _w || d.Height != _h) return AccessLost;
+                if (d.Format != 87) return NotPlain;
                 ((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, IntPtr, void>)Fn(_context, 47))(_context, _staging, tex); // CopyResource
             }
             finally { Marshal.Release(tex); }

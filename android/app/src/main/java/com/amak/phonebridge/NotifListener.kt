@@ -45,7 +45,7 @@ class NotifListener : NotificationListenerService() {
     override fun onListenerConnected() {
         instance = this
         // what's already in the shade counts too (after an update or a restart, nothing's lost)
-        try { activeNotifications?.forEach { count(it) } } catch (e: Exception) {}
+        try { activeNotifications?.forEach { s -> toJson(s)?.let { count(s, it) } } } catch (e: Exception) {}
         // a laptop already linked gets what's in the shade right away
         LinkService.instance?.let { svc -> sendActive(svc); MediaWatch.start(svc) } // media sessions need this access too
     }
@@ -133,7 +133,25 @@ class NotifListener : NotificationListenerService() {
             .put("text", body)
             .put("full", full)
             .put("time", sbn.postTime)
+            // what the laptop needs to be as quiet as the phone: a chat (one person can be kept quiet there),
+            // an app that asked for no new sound when it only changes this one, and one without a sound at all
+            .put("conv", chat != null)
+            .put("once", (n.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+            .put("silent", silent(sbn))
     }
+
+    /**
+     * Shown without a sound here: a silent app, or a chat set to Silent. Some apps keep each
+     * message silent and let their group's summary make the sound: those aren't silent to you.
+     */
+    private fun silent(sbn: StatusBarNotification): Boolean = try {
+        val r = Ranking()
+        fun low(key: String) = currentRanking?.getRanking(key, r) == true && NotifText.silent(r.importance)
+        low(sbn.key) && (activeNotifications ?: emptyArray()).none {
+            it.packageName == sbn.packageName && it.groupKey == sbn.groupKey && it.key != sbn.key &&
+                (it.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0 && !low(it.key)
+        }
+    } catch (e: Exception) { false }
 
     /** A conversation's messages as lines, "Sender: text" in a group; null when it isn't one. */
     private fun chatLines(ex: android.os.Bundle): Pair<String, String>? {
@@ -152,22 +170,22 @@ class NotifListener : NotificationListenerService() {
         return all to NotifText.chat(msgs.takeLast(1), group)
     }
 
-    /** Counts a real arrival (not a re-post of the same thing); true when it counted. */
-    private fun count(sbn: StatusBarNotification): Boolean {
-        val j = toJson(sbn) ?: return false
+    /** Counts a real arrival (not a re-post of the same thing); true when it counted. [j]: what toJson made of it. */
+    private fun count(sbn: StatusBarNotification, j: JSONObject): Boolean {
         val quiet = (sbn.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0
         return TodayCount.add(this, sbn.key, j.optString("title") + "\u0000" + j.optString("full").ifEmpty { j.optString("text") }, quiet, sbn.postTime)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        val j = try { toJson(sbn) } catch (e: Exception) { null }
         // counted even when no laptop is linked, so "today" is the whole day
-        try { if (count(sbn)) LinkService.instance?.send(TodayCount.json(this)) } catch (e: Exception) {}
+        try { if (j != null && count(sbn, j)) LinkService.instance?.send(TodayCount.json(this)) } catch (e: Exception) {}
         val svc = LinkService.instance ?: return
         if (NotifApps.isMuted(this, sbn.packageName)) return // switched off on the laptop
         if (WhatsApp.ENABLED && WhatsApp.isWhatsApp(sbn.packageName)) {
             try { WhatsApp.fromNotification(sbn)?.let { svc.send(it) } } catch (e: Exception) {}
         }
-        try { toJson(sbn)?.let { svc.send(it) } } catch (e: Exception) {}
+        if (j != null) svc.send(j)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
@@ -195,6 +213,16 @@ class NotifListener : NotificationListenerService() {
         val action = readAction(sbn.notification) ?: return false
         return try { action.actionIntent.send(); true } catch (e: Exception) { false }
     }
+
+    /** Presses Decline on the phone app's own notification for the call that's ringing (Android 12 and newer have one). */
+    fun declineCall(): Boolean {
+        val phoneApp = getSystemService(android.telecom.TelecomManager::class.java)?.defaultDialerPackage
+        val ringing = try { activeNotifications } catch (e: Exception) { null }?.filter { HangUp.isPhoneApp(it.packageName, phoneApp) } ?: return false
+        return try { ringing.firstNotNullOfOrNull { declineButton(it.notification) }?.send() != null } catch (e: Exception) { false }
+    }
+
+    @Suppress("DEPRECATION", "InlinedApi") // (older ones simply never carry it)
+    private fun declineButton(n: Notification): android.app.PendingIntent? = n.extras.getParcelable(Notification.EXTRA_DECLINE_INTENT)
 
     fun dismiss(key: String) {
         try {

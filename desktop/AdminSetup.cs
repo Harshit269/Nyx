@@ -2,9 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
-using System.Security.AccessControl;
 using System.Security.Cryptography;
-using System.Security.Principal;
 
 namespace PhoneBridge;
 
@@ -16,7 +14,14 @@ namespace PhoneBridge;
 /// </summary>
 public static class AdminSetup
 {
-    public static string LogPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Nyx", "setup.log");
+    /// <summary>
+    /// What the admin copy keeps, for every user of this laptop. In Program Files, because there only admins and Windows
+    /// can add or change anything. In ProgramData anybody may: a folder or a link left there first under this name would
+    /// decide where the admin copy writes and what it runs.
+    /// </summary>
+    public static string Root => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Nyx");
+
+    public static string LogPath => Path.Combine(Root, "setup.log");
 
     /// <summary>Starts this Nyx as admin with the arguments and waits. The exit code, or null with why not.</summary>
     public static async Task<(int? Code, string? Problem)> RunAsync(TimeSpan limit, params string[] args)
@@ -36,7 +41,7 @@ public static class AdminSetup
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         { return (null, "Windows' question was answered No, so nothing was installed. Press the button again and click Yes."); }
-        catch (Exception ex) { return (null, "Couldn't start the installer: " + ex.Message); }
+        catch (Exception ex) { Diag.Log("installer: " + ex); return (null, "Couldn't start the installer: " + ErrorText.Plain(ex)); }
     }
 
     /// <summary>
@@ -52,45 +57,22 @@ public static class AdminSetup
         return bytes;
     }
 
-    /// <summary>
-    /// In the admin copy: unpacks the bytes into a fresh folder under ProgramData\Nyx that only
-    /// admins and Windows can change. ProgramData lets any user add folders, so every level is
-    /// locked first (owned by Administrators, nothing inherited), then the new folder is made locked.
-    /// </summary>
+    /// <summary>In the admin copy: unpacks the bytes into a fresh folder only admins and Windows can change.</summary>
     public static string UnpackLocked(byte[] zip, string area)
     {
-        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Nyx");
-        Lock(root);
-        Lock(Path.Combine(root, area));
-        var dir = Path.Combine(root, area, DateTime.UtcNow.Ticks.ToString());
-        if (Directory.Exists(dir)) throw new IOException("the new folder already existed");
-        new DirectoryInfo(dir).Create(Locked()); // made locked, so nothing can slip in before the lock
+        var dir = NewLocked(area, DateTime.UtcNow.Ticks.ToString());
         using (var archive = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read))
             archive.ExtractToDirectory(dir); // refuses entries that point outside
         return dir;
     }
 
-    static DirectorySecurity Locked()
+    /// <summary>In the admin copy: a new folder under its own one, that everyone may read and only admins and Windows can change.</summary>
+    public static string NewLocked(string area, string name)
     {
-        var acl = new DirectorySecurity();
-        acl.SetAccessRuleProtection(true, false); // nothing inherited from ProgramData
-        acl.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
-        var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-        acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
-        acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
-        acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.ReadAndExecute, inherit, PropagationFlags.None, AccessControlType.Allow));
-        return acl;
-    }
-
-    /// <summary>Makes (or takes back) a folder so only admins and Windows can change it. Throws if it can't: then nothing runs.</summary>
-    static void Lock(string dir)
-    {
-        var di = new DirectoryInfo(dir);
-        if (!di.Exists) di.Create(Locked());
-        di.Refresh();
-        // a junction or link here could point the lock (and the install) somewhere else: refuse
-        if (di.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException(dir + " is a link, not a folder");
-        di.SetAccessControl(Locked());
+        var dir = Path.Combine(Root, area, name);
+        if (Directory.Exists(dir)) throw new IOException("the new folder already existed");
+        Directory.CreateDirectory(dir);
+        return dir;
     }
 
     /// <summary>In the admin copy: notes what happened and returns the code, so the normal Nyx can say why.</summary>
@@ -98,7 +80,7 @@ public static class AdminSetup
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!);
+            Directory.CreateDirectory(Root);
             File.AppendAllText(LogPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + code + "  " + what + Environment.NewLine);
         }
         catch { }

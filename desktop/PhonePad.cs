@@ -126,6 +126,7 @@ public sealed class PhonePad : IDisposable
         IPadPort? port = null;
         PadKind kind = PadKind.Xbox;
         PadState held = default;
+        bool told = false; // that nothing is plugged in
         void Away() { try { port?.Unplug(); port?.Dispose(); } catch (Exception ex) { Diag.Log("pad: " + ex.Message); } port = null; held = default; }
         while (true)
         {
@@ -143,6 +144,7 @@ public sealed class PhonePad : IDisposable
                     switch (m["t"]?.ToString())
                     {
                         case "pad_on":
+                            told = false;
                             var want = m["kind"]?.ToString() == "ps4" ? PadKind.Ps4 : PadKind.Xbox;
                             string? why = null;
                             if (port == null || want != kind)
@@ -160,7 +162,13 @@ public sealed class PhonePad : IDisposable
                             break;
                         case "pad_off": Away(); break;
                         case "pad":
-                            if (port == null) break;
+                            if (port == null)
+                            {
+                                // it came out here (a new link, control off and on) and the phone doesn't know
+                                if (!told) _tell(new JsonObject { ["t"] = "pad_state", ["on"] = false, ["why"] = "gone" });
+                                told = true;
+                                break;
+                            }
                             held = PadState.From(m);
                             if (port.Submit(held)) break;
                             Away();

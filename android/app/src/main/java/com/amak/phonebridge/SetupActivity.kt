@@ -148,7 +148,7 @@ class SetupActivity : Activity() {
                 b.setPadding(dp(16), 0, dp(16), 0)
                 b.background = RippleDrawable(ColorStateList.valueOf(P.text2), shape(P.ink, 20), null)
                 b.contentDescription = b.text.toString() + " " + s.name
-                b.setOnClickListener { if (locked) appInfo() else ask(n, s) }
+                b.setOnClickListener { if (locked) { refused.remove(n); appInfo() } else ask(n, s) } // (back from there, Allow is here again)
                 r.addView(b, LinearLayout.LayoutParams(-2, dp(40)))
             }
             rows.addView(r, lp(if (n == 0) 0 else 10))
@@ -160,7 +160,7 @@ class SetupActivity : Activity() {
             "notif" -> explainThen(
                 "Next: Android's notification page",
                 "Find Nyx in the list and switch it on. Android will warn that Nyx can read all your notifications: that's how they appear on your laptop. They go only to your own paired laptop, encrypted, never to the internet."
-            ) { refused.add(n); startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            ) { if (Build.VERSION.SDK_INT >= 33) refused.add(n); startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
             "battery" -> try {
                 @android.annotation.SuppressLint("BatteryLife") // Nyx is a companion link: it has to hear the laptop while idle
                 val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName"))

@@ -70,7 +70,7 @@ public static class RemoteInput
                 Mouse(down ? press.Down : press.Up);
                 return true;
             case "scroll":
-                int dy = Clamp(Int(m, "dy"), MaxScroll), dx = Clamp(Int(m, "dx"), MaxScroll);
+                int dy = Amount(m, "dy", MaxScroll), dx = Amount(m, "dx", MaxScroll);
                 // natural scrolling, like a laptop touchpad: fingers up, page up... content follows the fingers
                 if (dy != 0) Wheel(MOUSEEVENTF_WHEEL, dy * 4);
                 if (dx != 0) Wheel(MOUSEEVENTF_HWHEEL, -dx * 4);

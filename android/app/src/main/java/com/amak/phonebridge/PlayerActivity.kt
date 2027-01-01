@@ -61,11 +61,13 @@ class PlayerActivity : Activity() {
     private var coverAccent: Int? = null
 
     private var song = ""
+    private var noMusic = false // no lyrics, because the laptop doesn't get this phone's music
     private var artShown: Bitmap? = null
     private var lyrics: SongLyrics? = null
     private var line = -2
     private var sung = -1
     private var touchedAt = 0L
+    private var songAt = 0L // when there was last a song
     private var dragging = false
     private var shown = false
 
@@ -74,8 +76,11 @@ class PlayerActivity : Activity() {
     private val tick = object : Runnable {
         override fun run() {
             follow()
-            // words need a smoother clock than a progress bar, and a paused song none at all
             val s = NowPlaying.state
+            // between two songs there's often none for a moment: only when it stays that way is it over
+            if (s != null) songAt = SystemClock.uptimeMillis()
+            else if (SystemClock.uptimeMillis() - songAt > 2000) { finish(); return }
+            // words need a smoother clock than a progress bar, and a paused song none at all
             main.postDelayed(this, if (s?.playing == true && lyrics?.timed == true) 60 else 400)
         }
     }
@@ -145,7 +150,7 @@ class PlayerActivity : Activity() {
         looks.scaleType = ImageView.ScaleType.CENTER
         looks.contentDescription = "Lyrics looks"
         looks.background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, round(Color.WHITE, 24))
-        looks.setOnClickListener { pickLook(it) }
+        looks.setOnClickListener { pickLook() }
         head.addView(looks, LinearLayout.LayoutParams(dp(48), dp(48)))
         val close = label("✕", 18f, ink, false)
         close.gravity = Gravity.CENTER
@@ -216,11 +221,11 @@ class PlayerActivity : Activity() {
             val x = (at[0] - rootAt[0]).toFloat(); val y = (at[1] - rootAt[1]).toFloat()
             stage.area = android.graphics.RectF(x, y, x + v.width, y + v.height)
         }
-        // the words keep the screen awake only while they're moving
     }
 
     override fun onResume() {
         super.onResume()
+        if (NowPlaying.state == null) { finish(); return }
         current = this
         shown = true
         LaptopMedia.onPlayer = { render() }
@@ -237,8 +242,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun render() {
-        val s = NowPlaying.state
-        if (s == null) { finish(); return }
+        val s = NowPlaying.state ?: return
         title.text = s.title
         artist.text = listOf(s.artist, s.app).filter { it.isNotEmpty() }.joinToString(" · ")
         if (artShown !== s.art || song.isEmpty()) {
@@ -262,6 +266,7 @@ class PlayerActivity : Activity() {
         seek.canSeek = s.canSeek
         seek.visibility = if (s.length > 0) View.VISIBLE else View.INVISIBLE
         total.text = if (s.length > 0) clock(s.length) else ""
+        // the words keep the screen awake only while they're moving
         if (s.playing) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         stage.cover = s.art
@@ -270,7 +275,7 @@ class PlayerActivity : Activity() {
         stage.accent = accent()
         stage.invalidate()
         val key = s.title + "\n" + s.artist
-        if (key != song) { song = key; ask() }
+        if (key != song || (noMusic && !MediaWatch.off(this))) { song = key; ask() }
         follow()
     }
 
@@ -301,7 +306,7 @@ class PlayerActivity : Activity() {
     private var sheet: View? = null
 
     /** The looks, as a sheet from the bottom: a tile for each, the colour, and the edges' glow. */
-    private fun pickLook(anchor: View, animate: Boolean = true) {
+    private fun pickLook(animate: Boolean = true) {
         if (sheet != null) return
         val root = window.decorView.findViewById<FrameLayout>(android.R.id.content).getChildAt(0) as FrameLayout
         val scrim = FrameLayout(this)
@@ -353,9 +358,8 @@ class PlayerActivity : Activity() {
                 if (chosen) g.setStroke(dp(3), Color.WHITE)
             }
             dot.contentDescription = when (k) { "cover" -> "The cover's colour"; "red" -> "Red"; "white" -> "White"; else -> "Pick your own colour" } + if (chosen) ", chosen" else ""
-            dot.setOnClickListener { LyricLooks.setColour(this, k); useLook(); closeLooks(); pickLook(anchor, animate = false) }
+            dot.setOnClickListener { LyricLooks.setColour(this, k); useLook(); closeLooks(); pickLook(animate = false) }
             colours.addView(dot, LinearLayout.LayoutParams(dp(40), dp(40)).also { it.marginEnd = dp(14) })
-
         }
         panel.addView(colours, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10); it.marginStart = dp(4) })
         // custom: eight ready colours, and a strip of every colour
@@ -367,7 +371,7 @@ class PlayerActivity : Activity() {
                 val dot = View(this)
                 dot.background = GradientDrawable().also { g -> g.shape = GradientDrawable.OVAL; g.setColor(col); if (LyricLooks.custom(this) == col) g.setStroke(dp(2), Color.WHITE) }
                 dot.contentDescription = "Colour"
-                dot.setOnClickListener { LyricLooks.setCustom(this, col); useLook(); closeLooks(); pickLook(anchor, animate = false) }
+                dot.setOnClickListener { LyricLooks.setCustom(this, col); useLook(); closeLooks(); pickLook(animate = false) }
                 // round, whatever the screen's width: a fixed size, with the room shared out between them
                 if (picks.childCount > 0) picks.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
                 picks.addView(dot, LinearLayout.LayoutParams(dp(32), dp(32)))
@@ -388,7 +392,7 @@ class PlayerActivity : Activity() {
             val pill = label(n, 13f, if (chosen) Color.BLACK else ink, true)
             pill.gravity = Gravity.CENTER
             pill.background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), round(if (chosen) Color.WHITE else 0xFF1E1E1E.toInt(), 18), null)
-            pill.setOnClickListener { LyricLooks.setGlow(this, v); useLook(); closeLooks(); pickLook(anchor, animate = false) }
+            pill.setOnClickListener { LyricLooks.setGlow(this, v); useLook(); closeLooks(); pickLook(animate = false) }
             glows.addView(pill, LinearLayout.LayoutParams(0, dp(40), 1f).also { it.marginEnd = dp(6) })
         }
         panel.addView(glows, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = dp(10) })
@@ -419,8 +423,8 @@ class PlayerActivity : Activity() {
         if (sheet != null) closeLooks() else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
-
     private fun ask() {
+        noMusic = false
         lyrics = null
         stage.lyrics = null
         by.text = ""
@@ -429,9 +433,15 @@ class PlayerActivity : Activity() {
         tell("Looking for the lyrics…")
         // lyrics come through the laptop either way; for this phone's song it looks up the one this phone told it about
         if (NowPlaying.fromPhone && LinkService.linkKind.isEmpty()) { tell("The lyrics come through your laptop. Link it, then open this again."); return }
+        if (NowPlaying.fromPhone && MediaWatch.off(this)) {
+            noMusic = true
+            tell(if (Music.phoneThere(this)) "The lyrics come through your laptop, and it doesn't take this phone's music: Nyx there > Settings."
+                else "The lyrics come through your laptop. Switch on Phone music on laptop in Nyx's settings here.")
+            return
+        }
         LinkService.instance?.send(JSONObject().put("t", "get_lyrics").put("of", if (NowPlaying.fromPhone) "phone" else "laptop"))
         val asked = song
-        main.postDelayed({ if (song == asked && lyrics == null && say.text == "Looking for the lyrics…") tell("The laptop didn't answer. It needs Nyx 1.9.") }, 30_000)
+        main.postDelayed({ if (song == asked && lyrics == null && say.text == "Looking for the lyrics…") tell("The laptop didn't answer.") }, 30_000)
     }
 
     private fun tell(msg: String) { say.text = msg; say.visibility = if (msg.isEmpty()) View.GONE else View.VISIBLE }
@@ -439,7 +449,6 @@ class PlayerActivity : Activity() {
     private fun got(o: JSONObject, l: SongLyrics?) {
         if (o.optString("title") + "\n" + o.optString("artist") != song) return // the last song's
         lyrics = l
-        stage.lyrics = l
         useLook() // the list for words without times, else the chosen look
         words.removeAllViews()
         line = -2

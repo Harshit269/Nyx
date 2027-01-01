@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import org.json.JSONObject
 
 /**
@@ -39,6 +40,8 @@ class AudioShareService : Service() {
             get() = if (android.os.SystemClock.elapsedRealtime() - keyAt < 120_000) field else null
             set(v) { field = v; keyAt = android.os.SystemClock.elapsedRealtime() }
         @Volatile var waiting = false
+        /** Why the laptop won't, when this phone asked it. */
+        @Volatile var refusal = ""
         @Volatile var instance: AudioShareService? = null
             private set
         val running get() = instance != null
@@ -49,7 +52,7 @@ class AudioShareService : Service() {
             val app = c.applicationContext
             val nm = app.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Phone audio on laptop", NotificationManager.IMPORTANCE_HIGH))
-            val start = Intent(app, AudioStartActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val start = AskCheck.newest("audio", Intent(app, AudioStartActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             val pi = PendingIntent.getActivity(app, 48, start, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val n = Notification.Builder(app, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_nyx)
@@ -87,6 +90,8 @@ class AudioShareService : Service() {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
             else startForeground(NOTIF_ID, n)
         } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }
+        // already playing: a second "Start" (two requests were answered) must not end this one
+        if (instance != null) return START_NOT_STICKY
 
         val code = intent?.getIntExtra("code", 0) ?: 0
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra("data", Intent::class.java)
@@ -132,6 +137,7 @@ class AudioStartActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState != null) return // Android's question is already up: its answer comes here
+        if (AskCheck.stale(intent, "audio", AudioShareService.pendingKey)) { finish(); return }
         AudioShareService.cancelOffer(this)
         if (Build.VERSION.SDK_INT < 29) {
             android.widget.Toast.makeText(this, "Needs Android 10 or newer.", android.widget.Toast.LENGTH_LONG).show()
@@ -149,6 +155,8 @@ class AudioStartActivity : Activity() {
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) next()
         else {
             android.widget.Toast.makeText(this, "Android needs the microphone permission to pass app sound to the laptop.", android.widget.Toast.LENGTH_LONG).show()
+            AudioShareService.pendingKey = null
+            LinkService.instance?.send(JSONObject().put("t", "audio_stop")) // the laptop needn't wait for it
             finish()
         }
     }
@@ -160,22 +168,43 @@ class AudioStartActivity : Activity() {
             finish(); return
         }
         AudioShareService.waiting = true
+        AudioShareService.refusal = ""
         LinkService.instance?.send(JSONObject().put("t", "audio_request"))
-        val h = Handler(mainLooper)
         val started = System.currentTimeMillis()
-        h.post(object : Runnable {
+        wait = object : Runnable {
             override fun run() {
                 when {
-                    AudioShareService.pendingKey != null -> { AudioShareService.waiting = false; ask() }
+                    AudioShareService.pendingKey != null -> { waited(); ask() }
+                    AudioShareService.refusal.isNotEmpty() -> {
+                        waited()
+                        android.widget.Toast.makeText(this@AudioStartActivity, AudioShareService.refusal, android.widget.Toast.LENGTH_LONG).show()
+                        finish()
+                    }
                     System.currentTimeMillis() - started > 6000 -> {
-                        AudioShareService.waiting = false
+                        waited()
                         android.widget.Toast.makeText(this@AudioStartActivity, "The laptop didn't answer. Open Nyx on the laptop.", android.widget.Toast.LENGTH_LONG).show()
                         finish()
                     }
-                    else -> h.postDelayed(this, 100)
+                    else -> main.postDelayed(this, 100)
                 }
             }
-        })
+        }.also { main.post(it) }
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private var wait: Runnable? = null // looks for the laptop's key, while this (empty) screen is up
+
+    /** The key is here, it took too long, or you left. */
+    private fun waited() {
+        main.removeCallbacks(wait ?: return)
+        wait = null
+        AudioShareService.waiting = false
+    }
+
+    /** Back or Home while waiting: a late answer is then an offer like any other, with its own question. */
+    override fun onPause() {
+        super.onPause()
+        if (wait != null) { waited(); finish() }
     }
 
     private fun ask() {
@@ -187,6 +216,7 @@ class AudioStartActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (AudioShareService.running) { finish(); return } // an extra question from a second request: the sound already plays
         if (resultCode == RESULT_OK && data != null)
             startForegroundService(Intent(this, AudioShareService::class.java).putExtra("code", resultCode).putExtra("data", data))
         else {

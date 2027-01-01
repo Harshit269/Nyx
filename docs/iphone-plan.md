@@ -11,7 +11,7 @@ and which Windows APIs each part uses.
 |---|---|---|---|
 | **ANCS** (Apple Notification Center Service) | Every notification: app, title, subtitle, text, time. Positive/negative action (e.g. *Answer/Decline* on a call, *Clear* on most others). | Bluetooth LE, GATT. The PC is the GATT client; the iPhone is the server. | `Windows.Devices.Bluetooth.BluetoothLEDevice`, `GenericAttributeProfile.GattDeviceService/GattCharacteristic` (subscribe via CCCD, write Control Point, read Data Source) |
 | **AMS** (Apple Media Service) | Now playing (title, artist, album, position), play/pause/next/previous/volume. | Bluetooth LE, GATT | Same GATT APIs as ANCS |
-| **HFP** (Hands-Free, iPhone is Audio Gateway) | Incoming call ring, caller number, answer/hang up/dial, call audio (SCO). | Bluetooth Classic | Windows' own hands-free stack: `Windows.Media.Devices` / the call audio endpoint that `HandsFree.cs` already drives; call control through the Bluetooth hands-free audio device. Raw RFCOMM to HFP is taken by Windows. |
+| **HFP** (Hands-Free, iPhone is Audio Gateway) | Incoming call ring, caller number, answer/hang up/dial, call audio (SCO). | Bluetooth Classic | Windows' own hands-free stack: `Windows.Media.Devices` / the call audio endpoint that `CallSoundHost.cs` already drives; call control through the Bluetooth hands-free audio device. Raw RFCOMM to HFP is taken by Windows. |
 | **PBAP** (Phone Book Access, iPhone is server) | Contacts and recent calls (incoming, outgoing, missed), read only. | Bluetooth Classic, OBEX over RFCOMM | `Windows.Devices.Bluetooth.Rfcomm.RfcommDeviceService` (service id `0x112F`), `Windows.Networking.Sockets.StreamSocket`, our own OBEX + vCard parser |
 | **MAP** (Message Access, iPhone is server) | iMessage/SMS: new-message notifications, read recent messages, send. iOS only allows it once the user ticks *Sync notifications/messages* for that PC, and has historically limited history and sending. | Bluetooth Classic, OBEX over RFCOMM (MAS `0x1132`, plus an MNS server on the PC `0x1133`) | `RfcommDeviceService` (client to MAS), `RfcommServiceProvider` + SDP attributes (MNS server so the iPhone can push "new message" events), `StreamSocket` |
 | **AVRCP / A2DP** | Media keys and laptop-as-speaker. Windows supports A2DP **sink** only on some builds/drivers; AVRCP controller is not exposed to apps. | Bluetooth Classic | Not exposed to apps. Use AMS (above) for now-playing and controls instead. |
@@ -44,7 +44,7 @@ derivation), so one pairing covers both ANCS/AMS (LE) and HFP/PBAP/MAP (classic)
 ### Calls
 - Incoming call ring and caller: ANCS sends an *Incoming call* notification with Answer (positive) / Decline (negative) actions. That gives answer/decline without HFP. (next)
 - Recent calls and contacts: PBAP (`telecom/cch.vcf`, `telecom/pb.vcf`). Needs *Sync contacts* allowed on the iPhone.
-- Dialling and call audio on the laptop: HFP through Windows' hands-free support. On this laptop's MediaTek MT7922 the hands-free profile has been unreliable, so call audio may not work here even when the rest does; the phone keeps the call in that case.
+- Dialling and call audio on the laptop: HFP through Windows' hands-free support, the way call sound already works with Android phones. Not tried with an iPhone yet.
 
 ### Mirror
 - **Not possible.** iOS has no screen-sharing API for a third-party Windows app. AirPlay screen mirroring needs an AirPlay receiver (Apple's protocol, licensing and DRM questions) and doesn't give control back. The Mirror page shows "Android only" for an iPhone.

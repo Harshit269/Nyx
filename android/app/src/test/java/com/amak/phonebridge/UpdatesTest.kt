@@ -63,4 +63,11 @@ class UpdatesTest {
         assertThrows(IOException::class.java) { save(199_999) }
         assertThrows(IOException::class.java) { save(200_000, hash) }
     }
+
+    @Test fun afterAndroidsSwitchTheUpdateGoesOnByItselfButNotMuchLater() {
+        assertTrue(Updates.carryOn(askedAt = 1_000, now = 61_000))
+        assertFalse("nobody was sent to the switch", Updates.carryOn(askedAt = 0, now = 61_000))
+        assertFalse("half an hour later it would come as a surprise", Updates.carryOn(askedAt = 1_000, now = 1_801_000))
+        assertFalse("the phone restarted meanwhile", Updates.carryOn(askedAt = 900_000, now = 5_000))
+    }
 }

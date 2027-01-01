@@ -21,6 +21,16 @@ public class LaptopAppsTests(ITestOutputHelper o)
         sw.Restart(); LaptopApps.List(); Assert.True(sw.ElapsedMilliseconds < 50, "kept, not read again");
     }
 
+    [Fact]
+    public void AnAppKeepsItsNumber_WhenOthersComeAndGo()
+    {
+        static LaptopApps.App App(string name) => new(0, name, "Nyx.Test." + name, "");
+        var before = LaptopApps.Numbered(new() { App("Calculator"), App("Word") });
+        var after = LaptopApps.Numbered(new() { App("Audacity"), App("Word") }); // one installed, one removed
+        Assert.Equal(before[1].Id, after[1].Id); // the phone may still show the list from before
+        Assert.Equal(3, before.Concat(after).Select(a => a.Id).Distinct().Count());
+    }
+
     [Theory]
     [InlineData("Uninstall Foo", @"C:\x\unins000.exe", true)]
     [InlineData("Foo website", "https://foo.example", true)]

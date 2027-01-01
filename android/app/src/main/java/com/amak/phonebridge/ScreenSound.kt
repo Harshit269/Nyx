@@ -13,11 +13,12 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * The laptop's sound, playing here while this phone is its second screen: 48 kHz stereo over
+ * The laptop's sound, playing here (see [LaptopSpeaker], which starts and stops it): 48 kHz stereo over
  * Wi-Fi, sealed 20 ms at a time with AES-256-GCM under a fresh key sent inside Nyx's link.
- * [onEnd] is called (on its own thread) when it ends by itself, with a word why.
+ * [onPlays] is told when something can be heard, and when nothing has been for a while. [onEnd] is called when
+ * it ends by itself, with a word why. (Both on its own thread.)
  */
-class ScreenSound(private val onEnd: (String) -> Unit) {
+class ScreenSound(@Volatile var listen: Boolean, private val onPlays: (Boolean) -> Unit, private val onEnd: (String) -> Unit) {
 
     companion object {
         private const val RATE = 48000
@@ -28,12 +29,19 @@ class ScreenSound(private val onEnd: (String) -> Unit) {
 
         /** Whether to skip this packet: [skipping] keeps on until it has nearly caught up. */
         fun skip(waiting: Int, skipping: Boolean) = waiting > (if (skipping) BACK_TO else TOO_FAR)
+
+        /** Played this much later. As the speaker, with the phone's screen dark, Wi-Fi naps between packets. */
+        fun headroom(listen: Boolean) = (if (listen) 6 else 3) * FRAME
     }
 
     @Volatile private var running = true
     @Volatile private var server: ServerSocket? = null
     @Volatile private var socket: Socket? = null
     @Volatile private var track: AudioTrack? = null
+
+    /** The laptop did connect. */
+    @Volatile var reached = false
+        private set
 
     @Volatile var muted = false
         set(v) { field = v; applyVolume() }
@@ -55,9 +63,10 @@ class ScreenSound(private val onEnd: (String) -> Unit) {
             val ss = ServerSocket(0)
             server = ss
             ss.soTimeout = 8_000
-            LinkService.instance?.send(JSONObject().put("t", "screen_audio").put("port", ss.localPort).put("key", LinkCipher.b64(key)))
+            LinkService.instance?.send(JSONObject().put("t", "screen_audio").put("port", ss.localPort).put("key", LinkCipher.b64(key)).put("listen", listen))
             why = "The laptop didn't send its sound. Is its Nyx up to date?"
             val s = ss.accept()
+            reached = true
             why = "The laptop's sound stopped."
             try { ss.close() } catch (e: Exception) {}
             socket = s
@@ -81,18 +90,26 @@ class ScreenSound(private val onEnd: (String) -> Unit) {
             .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build()
         val min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
         val t = AudioTrack.Builder().setAudioAttributes(attrs.build()).setAudioFormat(fmt)
-            .setBufferSizeInBytes(maxOf(min, 6 * FRAME)).setTransferMode(AudioTrack.MODE_STREAM)
+            .setBufferSizeInBytes(maxOf(min, 2 * headroom(true))).setTransferMode(AudioTrack.MODE_STREAM)
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build()
         track = t
         applyVolume()
-        val gap = ByteArray(3 * FRAME)
-        t.write(gap, 0, gap.size)
+        var room = 0
+        // that much silence first: how late it plays, and how long a pause on the way may be
+        fun pad() {
+            room = headroom(listen)
+            t.setBufferSizeInFrames(maxOf(min, 2 * room) / 4)
+            t.write(ByteArray(room), 0, room)
+        }
+        pad()
         t.play()
         val spec = SecretKeySpec(key, "AES")
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         var last = 0L
         var dry = t.underrunCount
         var skipping = false
+        var plays = false
+        var heardAt = 0L
         while (running) {
             val len = input.readInt()
             if (len < 12 + 16 || len > 12 + 16 + 64 * 1024) break
@@ -104,10 +121,14 @@ class ScreenSound(private val onEnd: (String) -> Unit) {
             cipher.init(Cipher.DECRYPT_MODE, spec, GCMParameterSpec(128, buf, 0, 12))
             val pcm = try { cipher.doFinal(buf, 12, len - 12) } catch (e: Exception) { break } // tampered: stop
             last = counter
+            // the laptop rests when nothing plays, and only sends silence now and then to say it's still there
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (pcm.any { it.toInt() != 0 }) { heardAt = now; if (!plays) { plays = true; onPlays(true) } }
+            else if (plays && now - heardAt > 10_000) { plays = false; onPlays(false) }
             skipping = skip(s.getInputStream().available(), skipping)
             if (skipping) continue
             val u = t.underrunCount
-            if (u != dry) { dry = u; t.write(gap, 0, gap.size) } // it ran dry (a pause): a little headroom again
+            if (u != dry || room != headroom(listen)) { dry = u; pad() } // it ran dry (a pause): a little headroom again
             if (t.write(pcm, 0, pcm.size) < 0) break
         }
     }

@@ -32,9 +32,15 @@ public static class SendQueue
         lock (Gate) { var all = _notes.ToList(); _notes.Clear(); return all; }
     }
 
+    // the longest text there is: up to 3 bytes a character in UTF-8, then 4 letters for every 3 bytes in base64
+    static readonly int LongestLine = TextTag.Length + ClipSync.MaxChars * 4;
+
+    internal static string TextLine(string text) => TextTag + Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
+
     /// <summary>One pipe line back into a file, link or text.</summary>
-    static void AddLine(string line, List<string> files)
+    internal static void AddLine(string line, List<string> files)
     {
+        if (line.Length == 0 || line.Length > LongestLine) return;
         if (line.StartsWith(LinkTag, StringComparison.Ordinal))
         {
             if (LinkOpen.Safe(line[LinkTag.Length..]) is Uri u) AddNote(true, u.AbsoluteUri);
@@ -46,24 +52,25 @@ public static class SendQueue
         else if (line.Length < 1024 && files.Count < 200) files.Add(line);
     }
 
-    /// <summary>Raised (on a background thread) when files arrive from a second launch.</summary>
-    public static event Action? Arrived;
+    /// <summary>Raised (on a background thread) when a second launch handed something over, with the files among it.</summary>
+    public static event Action<List<string>>? Arrived;
 
     public static void Add(IEnumerable<string> paths)
     {
         lock (Gate)
             foreach (var p in paths)
-                if (p.Length > 0 && !_waiting.Contains(p, StringComparer.OrdinalIgnoreCase) && _waiting.Count < 200) _waiting.Add(p);
+                if (p.Length > 0 && !_waiting.Contains(p, StringComparer.OrdinalIgnoreCase)) _waiting.Add(p);
     }
 
-    /// <summary>Everything waiting that still exists, and empties the queue.</summary>
+    /// <summary>The next files to send, 200 at most; the rest wait on. One that's gone by now is forgotten.</summary>
     public static List<string> Take()
     {
         lock (Gate)
         {
-            var all = _waiting.Where(File.Exists).Take(200).ToList();
-            _waiting.Clear();
-            return all;
+            _waiting.RemoveAll(f => !File.Exists(f));
+            var first = _waiting.Take(200).ToList();
+            _waiting.RemoveRange(0, first.Count);
+            return first;
         }
     }
 
@@ -84,9 +91,9 @@ public static class SendQueue
                     string? line;
                     int lines = 0;
                     while ((line = reader.ReadLine()) != null && ++lines <= 210) // 200 files, a link and a text
-                        if (line.Length is > 0 and < 300_000) AddLine(line, files);
+                        AddLine(line, files);
                     Add(files);
-                    Arrived?.Invoke();
+                    Arrived?.Invoke(files);
                 }
                 catch { Thread.Sleep(500); }
             }
@@ -105,7 +112,7 @@ public static class SendQueue
             foreach (var f in files) if (f.IndexOfAny(new[] { '\r', '\n' }) < 0) writer.WriteLine(f);
             if (link != null && LinkOpen.Safe(link) is Uri u) writer.WriteLine(LinkTag + u.AbsoluteUri);
             if (!string.IsNullOrEmpty(text) && text.Length <= ClipSync.MaxChars)
-                writer.WriteLine(TextTag + Convert.ToBase64String(Encoding.UTF8.GetBytes(text)));
+                writer.WriteLine(TextLine(text));
             return true;
         }
         catch { return false; }

@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Windows;
 using System.Windows.Media;
 
 namespace PhoneBridge;
@@ -116,6 +115,15 @@ public class NotifItem : Observable
     public DateTime Time { get; set; }
     /// <summary>The notification has its own "Mark as read" button, which Nyx can press on the phone.</summary>
     public bool CanRead { get; set; }
+    /// <summary>The phone says it's a chat with a person or a group.</summary>
+    public bool Conversation { get; set; }
+    /// <summary>The app asked the phone not to make a sound again when it changes this one.</summary>
+    public bool AlertOnce { get; set; }
+    /// <summary>The phone itself shows it without a sound.</summary>
+    public bool SilentThere { get; set; }
+    bool _quiet;
+    /// <summary>Kept off the screen here (its app or chat is quiet): the card carries a small bell with a line through it.</summary>
+    public bool Quiet { get => _quiet; set { if (_quiet == value) return; _quiet = value; Raise(); } }
     public string TimeText => Time.Date == DateTime.Today ? Time.ToString("HH:mm") : Time.ToString("d MMM, HH:mm");
     public string Code => AppTag.Code(App);
     public override string ToString() => $"{App}: {Title}, {MessageRow.OneLine(Text)}, {TimeText}";

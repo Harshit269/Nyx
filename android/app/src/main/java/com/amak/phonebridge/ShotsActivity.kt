@@ -269,7 +269,7 @@ class ShotsActivity : Activity() {
         state()
         if (popId.isNotEmpty()) {
             popOpen()
-            if (popId.isNotEmpty() && answered) { popId = ""; say("That screenshot isn't on the laptop any more.") }
+            if (popId.isNotEmpty()) { popId = ""; say("That screenshot isn't on the laptop any more.") }
         }
     }
 
@@ -336,7 +336,7 @@ class ShotsActivity : Activity() {
 
     private fun share(list: List<Shot>) {
         if (list.isEmpty()) return
-        wanted = list.take(20) // what the laptop sends in one go
+        wanted = list.take(30) // what the laptop sends in one go
         val missing = wanted.filter { it.id !in saved }
         if (missing.isEmpty()) { shareNow(); return }
         if (!linked()) { wanted = emptyList(); say("Your laptop isn't linked."); return }
@@ -375,7 +375,8 @@ class ShotsActivity : Activity() {
         if (!linked()) { say("Your laptop isn't linked."); return }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(if (list.size == 1) "Delete this screenshot?" else "Delete ${list.size} screenshots?")
-            .setMessage("It's deleted from your laptop. You can get it back from the Recycle Bin there.".let { if (list.size == 1) it else "They're deleted from your laptop. You can get them back from the Recycle Bin there." })
+            .setMessage(if (list.size == 1) "It's deleted from your laptop. You can get it back from the Recycle Bin there."
+                else "They're deleted from your laptop. You can get them back from the Recycle Bin there.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Delete") { _, _ ->
                 send(JSONObject().put("t", "shot_trash").put("ids", JSONArray(list.map { it.id })))

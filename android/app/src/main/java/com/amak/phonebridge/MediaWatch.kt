@@ -53,7 +53,8 @@ object MediaWatch {
     /** The laptop's own switch: it doesn't want this phone's music. */
     @Volatile private var laptopWants = true
 
-    private fun off(c: Context) = !laptopWants || !Music.phoneThere(c)
+    /** The laptop doesn't get this phone's music: a switch here or there is off. */
+    fun off(c: Context) = !laptopWants || !Music.phoneThere(c)
 
     /** The laptop just linked, or its switch changed. */
     fun wanted(on: Boolean) { laptopWants = on; resend() }
@@ -149,8 +150,13 @@ object MediaWatch {
     private fun send() {
         val svc = LinkService.instance ?: return
         val c = current
-        // Nyx's own Now playing card and player show this phone's music too
+        tell(svc, c)
+        // Nyx's own Now playing card and player show this phone's music too. After the laptop knows it:
+        // the player asks it for this song's lyrics at once
         NowPlaying.phoneSong(if (bare) null else c, c?.let { appName(svc, it.packageName) }.orEmpty())
+    }
+
+    private fun tell(svc: LinkService, c: MediaController?) {
         val md = c?.metadata
         val title = if (bare) "" else md?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
         val o = JSONObject().put("t", "media")

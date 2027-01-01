@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
 using System.Windows;
 using Microsoft.Win32;
 
@@ -8,8 +9,8 @@ namespace PhoneBridge;
 /// <summary>
 /// Puts Nyx on this laptop properly, for this user only (no admin, no extra download): the exe
 /// in %LOCALAPPDATA%\Programs\Nyx, a Start menu entry, and an entry in Windows Settings > Apps
-/// so it can be removed like any program. Settings and pairing already live in %APPDATA%\Nyx
-/// and %LOCALAPPDATA%\Nyx, so they carry over; the self-updater swaps the installed exe in place.
+/// so it can be removed like any program. Settings and pairing live in %APPDATA%\Nyx (logs and
+/// downloads in %LOCALAPPDATA%\Nyx), so they carry over; the self-updater swaps the installed exe in place.
 /// </summary>
 public static class Installer
 {
@@ -37,7 +38,7 @@ public static class Installer
         {
             Directory.CreateDirectory(Folder);
             File.Copy(me, InstalledExe, overwrite: true);
-            MakeShortcut(StartMenuLink, InstalledExe);
+            MakeShortcut(StartMenuLink, InstalledExe, InstalledExe, "Your Android phone on your laptop");
             using (var k = Registry.CurrentUser.CreateSubKey(UninstallKey))
             {
                 k.SetValue("DisplayName", "Nyx");
@@ -66,30 +67,62 @@ public static class Installer
         catch (Exception ex) { Diag.Log("install: " + ex.Message); return "Couldn't install: " + ErrorText.Plain(ex) + "."; }
     }
 
+    /// <summary>The download the installed copy came from, for it to tidy away ("--tidy=C:\...\Nyx.exe").</summary>
+    internal const string TidyArg = "--tidy=";
+
     /// <summary>
-    /// Hands over to the installed copy once this one has closed (only one Nyx runs at a time),
-    /// and tidies the downloaded file away if it's in Downloads.
+    /// Hands over to the installed copy: it waits until this one has closed (only one Nyx runs at a time), then
+    /// tidies the downloaded file away if it's in Downloads. Throws when Windows doesn't start it: this one goes on then.
     /// </summary>
-    public static void SwitchToInstalled()
+    public static void SwitchToInstalled() => Process.Start(HandOver(Environment.ProcessPath ?? "", KnownFolders.Downloads))?.Dispose();
+
+    internal static ProcessStartInfo HandOver(string me, string downloads)
     {
-        var me = Environment.ProcessPath ?? "";
-        bool inDownloads = me.StartsWith(KnownFolders.Downloads + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-        // cmd waits two seconds (this copy is gone by then), starts the installed one, then removes the download
-        string script = "ping -n 3 127.0.0.1 >nul & start \"\" \"" + InstalledExe + "\"" +
-                        (inDownloads ? " & del /q \"" + me + "\"" : "");
-        Process.Start(new ProcessStartInfo("cmd.exe") { Arguments = "/c " + script, CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
+        var start = new ProcessStartInfo(InstalledExe)
+        {
+            UseShellExecute = false, WorkingDirectory = Folder, ArgumentList = { "--after-update", Environment.ProcessId.ToString() }
+        };
+        if (me.StartsWith(downloads + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) start.ArgumentList.Add(TidyArg + me);
+        return start;
     }
 
-    static void MakeShortcut(string link, string target)
+    /// <summary>In the installed copy, when the download it came from has closed: removes that file, and only if it's the same Nyx.</summary>
+    internal static async Task TidyAsync(string download, string installed)
+    {
+        bool same = false;
+        for (int i = 0; i < 20; i++)
+            try
+            {
+                if (!same && !(same = Same(download, installed))) return;
+                File.Delete(download);
+                Diag.Log("install: the download is tidied away");
+                return;
+            }
+            catch (FileNotFoundException) { return; }
+            catch { await Task.Delay(1000); } // Windows or a virus scanner holds it a moment longer
+    }
+
+    static bool Same(string a, string b)
+    {
+        using FileStream x = File.OpenRead(a), y = File.OpenRead(b);
+        return x.Length == y.Length && SHA256.HashData(x).AsSpan().SequenceEqual(SHA256.HashData(y));
+    }
+
+    /// <summary>Makes or refreshes a shortcut to <paramref name="target"/>, with the folder and the icon of <paramref name="exe"/>.</summary>
+    internal static void MakeShortcut(string link, string target, string exe, string description)
     {
         var type = Type.GetTypeFromProgID("WScript.Shell") ?? throw new InvalidOperationException("no shell");
         dynamic shell = Activator.CreateInstance(type)!;
-        dynamic s = shell.CreateShortcut(link);
-        s.TargetPath = target;
-        s.WorkingDirectory = Path.GetDirectoryName(target);
-        s.Description = "Your Android phone on your laptop";
-        s.IconLocation = target + ",0";
-        s.Save();
+        try
+        {
+            dynamic s = shell.CreateShortcut(link);
+            s.TargetPath = target;
+            s.WorkingDirectory = Path.GetDirectoryName(exe);
+            s.Description = description;
+            s.IconLocation = exe + ",0";
+            s.Save();
+        }
+        finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell); }
     }
 
     /// <summary>After a self-update the Apps list should show the new version number.</summary>
@@ -104,6 +137,20 @@ public static class Installer
         catch { }
     }
 
+    /// <summary>Stops the programs that run from this folder: adb stays on after the mirror closes, and Windows keeps a running program's file.</summary>
+    internal static void StopToolsIn(string folder)
+    {
+        foreach (var p in Process.GetProcesses())
+            using (p)
+                try
+                {
+                    if (p.MainModule?.FileName.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) != true) continue;
+                    p.Kill();
+                    p.WaitForExit(2000);
+                }
+                catch { } // Windows' own, somebody else's, or closed meanwhile
+    }
+
     /// <summary>Started from Windows Settings > Apps > Nyx > Uninstall. Returns the exit code.</summary>
     public static int RunUninstall(Action quitRunningNyx)
     {
@@ -116,20 +163,25 @@ public static class Installer
         Thread.Sleep(1500);
         try { using var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true); run?.DeleteValue("Nyx", false); } catch { }
         try { File.Delete(StartMenuLink); } catch { }
+        // both would go on pointing at a Nyx that's gone (it adds them again at its next start if their settings are kept)
+        SendToMenu.Remove();
+        NativeHost.Unregister();
+        try { Task.Run(CallIdentity.RemoveAsync).Wait(15_000); } catch { } // the identity call sound uses
         try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }
         string remove = "rmdir /s /q \"" + Folder + "\"";
         if (wipe)
         {
+            StopToolsIn(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nyx"));
             remove += " & rmdir /s /q \"" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Nyx") + "\"" +
                       " & rmdir /s /q \"" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nyx") + "\"";
         }
         MessageBox.Show("Nyx is removed." + (wipe ? "" : " Your settings and pairing are kept.") +
-            "\n\nFiles you received stay in Downloads\\Nyx. Anything Nyx added for the webcam, mic, second screen or controller (OBS, VB-Cable, the virtual display, ViGEmBus) is in Settings > Apps, if you'd like to remove it too.",
+            "\n\nFiles you received stay in Downloads\\Nyx. Anything Nyx added for the webcam, mic, second screen or controller (OBS, VB-Cable, ViGEmBus) is in Settings > Apps, if you'd like to remove it too. The virtual display is in Device Manager, under Display adapters.",
             "Uninstall Nyx", MessageBoxButton.OK, MessageBoxImage.Information);
         // this exe is running from the folder being removed: cmd does it once we've exited, and
         // tries again a few times (Windows or a virus scanner can hold the folder a moment longer)
         string again = "ping -n 3 127.0.0.1 >nul & " + remove;
-        Process.Start(new ProcessStartInfo("cmd.exe")
+        Process.Start(new ProcessStartInfo(Sys.Tool("cmd.exe"))
         {
             Arguments = "/c " + again + " & " + again + " & " + again,
             CreateNoWindow = true, UseShellExecute = false,

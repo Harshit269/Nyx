@@ -24,7 +24,7 @@ function send(url, tabId) {
   }
   chrome.runtime.sendNativeMessage(HOST, { t: "open_url", url }, reply => {
     if (chrome.runtime.lastError) {
-      show(tabId, false, "Can't reach Nyx. Open Nyx on this laptop, then Settings > Add to your browser.");
+      show(tabId, false, "Can't reach Nyx. Open Nyx on this laptop, then Settings > Sharing > Open on phone, in your browser > Add.");
     } else {
       show(tabId, !!(reply && reply.ok), (reply && reply.msg) || "");
     }

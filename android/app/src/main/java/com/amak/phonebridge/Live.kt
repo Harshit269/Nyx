@@ -305,15 +305,15 @@ object Live {
 
     // ------------------------------------------------------------------ the rest
 
-    /** Nyx starts again (after Android ended it, say): nothing from before is still going on. */
     @Volatile private var cleared = false
 
+    /** Nyx starts again (after Android ended it, say): nothing from before is still going on. */
     fun clearLeftovers(c: Context) {
         if (cleared) return // once per start of Nyx: a restarted link service mustn't take away what's going on
         cleared = true
         try {
             val nm = c.getSystemService(NotificationManager::class.java)
-            for (n in nm.activeNotifications) if (n.notification.channelId == CHANNEL && n.id != DONE_ID) nm.cancel(n.tag, n.id)
+            for (n in nm.activeNotifications) if (n.notification.channelId == CHANNEL && n.id != DONE_ID || n.id == CallWire.NOTIF_ID || n.id == ScreenWire.NOTIF_ID) nm.cancel(n.tag, n.id)
         } catch (e: Exception) {}
     }
 
@@ -327,7 +327,6 @@ object Live {
     /** A setting changed: what's showing now follows it. */
     private fun refresh(c: Context) = showTimer(c)
 
-    /** A pretend file, so you can see the look you chose. */
     @Volatile private var trying = 0L
 
     /** Whether a live update can show at all right now (notifications allowed, and Android's own switch). */
@@ -336,6 +335,7 @@ object Live {
         return nm.areNotificationsEnabled() && systemAllows(c) != false
     }
 
+    /** A pretend file, so you can see the look you chose. */
     fun tryIt(c: Context) {
         val app = c.applicationContext
         val me = SystemClock.uptimeMillis().also { trying = it } // a second tap starts it again, not twice

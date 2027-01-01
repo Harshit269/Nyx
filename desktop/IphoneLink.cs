@@ -92,7 +92,8 @@ public sealed class IphoneLink : IDisposable
         }
         catch (Exception ex)
         {
-            Say("Bluetooth said: " + ex.Message);
+            Diag.Log("iphone: " + ex);
+            Say("Bluetooth said: " + ErrorText.Plain(ex));
             return false;
         }
     }

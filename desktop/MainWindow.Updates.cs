@@ -134,13 +134,17 @@ public partial class MainWindow
                 if (_updating) UpdateSub.Text = p < 1 ? $"Downloading… {p * 100:0}%" : "Checking…";
             }));
             Updates.Swap(exe, temp);
+            UpdateSub.Text = "Starting the new version…";
             try
             {
-                using var p = Process.Start(new ProcessStartInfo(exe)
+                await Task.Run(() => // (away from the window: Windows checks the new file for viruses first)
                 {
-                    UseShellExecute = false, ArgumentList = { "--after-update", Environment.ProcessId.ToString() }
+                    using var p = Process.Start(new ProcessStartInfo(exe)
+                    {
+                        UseShellExecute = false, ArgumentList = { "--after-update", Environment.ProcessId.ToString() }
+                    });
+                    if (p == null) throw new IOException("Windows didn't start the new version.");
                 });
-                if (p == null) throw new IOException("Windows didn't start the new version.");
             }
             catch { Updates.SwapBack(exe); throw; }
             Diag.Log("update: " + Text(r.Version) + " in place, restarting");

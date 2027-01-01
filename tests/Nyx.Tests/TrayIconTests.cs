@@ -17,7 +17,7 @@ public class TrayIconTests
     /// An icon left behind (here: one never removed) is taken over by the next one with the
     /// same id, instead of a second icon appearing beside it.
     /// </summary>
-    [Fact]
+    [HandsOnFact]
     public void LeftoverIconIsTakenOver()
     {
         Exception? failed = null;
@@ -25,7 +25,7 @@ public class TrayIconTests
         {
             try
             {
-                string exe = @"C:\NyxTrayTest\" + Guid.NewGuid().ToString("N") + @"\Nyx.exe";
+                string exe = Environment.ProcessPath + ".tray-test"; // (Windows remembers every icon it has seen: not a new one per run)
                 var leftover = new TrayIcon("Nyx test", null, exe);
                 Assert.True(leftover.Shown);
                 Assert.True(leftover.ByGuid);

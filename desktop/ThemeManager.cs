@@ -82,7 +82,6 @@ public static class ThemeManager
     static readonly ResourceDictionary LightSource = new() { Source = new Uri("Colors.Light.xaml", UriKind.Relative) };
     static readonly ResourceDictionary DarkSource = new() { Source = new Uri("Colors.Dark.xaml", UriKind.Relative) };
 
-
     /// <summary>How long the old theme takes to fade away.</summary>
     static readonly TimeSpan GlideTime = TimeSpan.FromMilliseconds(380);
 
@@ -397,11 +396,6 @@ public static class ThemeManager
 
     static void SaveMode(ThemeMode mode)
     {
-        try
-        {
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(SettingsPath)!);
-            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(new { theme = mode.ToString() }));
-        }
-        catch { }
+        try { Sys.WriteWhole(SettingsPath, JsonSerializer.Serialize(new { theme = mode.ToString() })); } catch { }
     }
 }

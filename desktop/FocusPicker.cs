@@ -207,16 +207,19 @@ public sealed class FocusPicker : Window
         System.Windows.Automation.AutomationProperties.SetHelpText(_dial, FocusDialControl.Label(m));
     }
 
-    /// <summary>By the pointer (where you clicked), kept on screen.</summary>
+    /// <summary>By the pointer (where you clicked), kept on that screen.</summary>
     void Place()
     {
         var p = System.Windows.Forms.Control.MousePosition;
+        var area = System.Windows.Forms.Screen.FromPoint(p).WorkingArea; // in pixels, like the pointer
         var src = PresentationSource.FromVisual(this);
         double sx = src?.CompositionTarget?.TransformFromDevice.M11 ?? 1, sy = src?.CompositionTarget?.TransformFromDevice.M22 ?? 1;
-        var area = SystemParameters.WorkArea;
-        Left = Math.Clamp(p.X * sx - ActualWidth / 2, area.Left, area.Right - ActualWidth);
-        Top = Math.Clamp(p.Y * sy - 40, area.Top, area.Bottom - ActualHeight);
+        Left = Within(p.X * sx - ActualWidth / 2, ActualWidth, area.Left * sx, area.Right * sx);
+        Top = Within(p.Y * sy - 40, ActualHeight, area.Top * sy, area.Bottom * sy);
     }
+
+    /// <summary>Moved as little as it takes to fit between the two edges; what's too long for that starts at the first one.</summary>
+    internal static double Within(double at, double length, double from, double to) => Math.Max(from, Math.Min(at, to - length));
 
     void Dismiss()
     {

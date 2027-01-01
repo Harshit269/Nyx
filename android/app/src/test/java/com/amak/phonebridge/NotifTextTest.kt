@@ -17,5 +17,9 @@ class NotifTextTest {
         assertEquals("", NotifText.chat(emptyList(), true))
     }
 
+    @Test fun `silent is low or min, never unknown or loud`() {
+        assertEquals(listOf(false, false, true, true, false, false), listOf(-1000, 0, 1, 2, 3, 4).map { NotifText.silent(it) })
+    }
+
     @Test fun `an inbox's lines`() = assertEquals("a\nb", NotifText.lines(listOf(" a", "", "b ")))
 }

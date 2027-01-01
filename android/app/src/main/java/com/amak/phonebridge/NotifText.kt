@@ -11,6 +11,9 @@ object NotifText {
             .joinToString("\n") { (who, text) -> if (group && who.isNotBlank()) "$who: ${text.trim()}" else text.trim() }
             .take(LONGEST)
 
+    /** Android's importance for "shown without a sound": low (2) and min (1). 0 isn't shown at all, below that is unknown. */
+    fun silent(importance: Int) = importance in 1..2
+
     fun lines(lines: List<String>): String =
         lines.filter { it.isNotBlank() }.takeLast(MOST).joinToString("\n") { it.trim() }.take(LONGEST)
 }

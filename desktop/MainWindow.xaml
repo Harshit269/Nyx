@@ -75,10 +75,15 @@
                                      VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
                                 <Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform>
                             </Ellipse>
-                            <StackPanel VerticalAlignment="Center" Margin="0,0,14,0" MaxWidth="240">
+                            <StackPanel x:Name="CallWords" VerticalAlignment="Center" Margin="0,0,14,0" MaxWidth="240">
                                 <TextBlock x:Name="CallStatus" FontWeight="SemiBold" FontSize="13" TextTrimming="CharacterEllipsis"/>
                                 <TextBlock x:Name="CallDetail" Style="{StaticResource Meta}" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
+                            <!-- only while call sound is on: where the talk goes, and the mic -->
+                            <Button x:Name="CallMuteBtn" Style="{StaticResource BtnIcon}" Width="32" Height="32" Tag="16" Margin="0,0,6,0" Click="CallMute_Click" Visibility="Collapsed">
+                                <local:LineIcon x:Name="CallMuteIcon" Data="{StaticResource IconMic}" Width="14" Height="14"/>
+                            </Button>
+                            <Button x:Name="CallMoveBtn" Content="Sound here" Height="32" Padding="12,0" Margin="0,0,6,0" Click="CallMove_Click" Visibility="Collapsed"/>
                             <Button x:Name="AnswerBtn" Style="{StaticResource BtnInk}" Content="Answer" Height="32" Margin="0,0,6,0" Click="Answer_Click"/>
                             <Button x:Name="HangupBtn" Style="{StaticResource BtnRed}" Content="Hang up" Height="32" Click="Hangup_Click"/>
                         </StackPanel>
@@ -148,7 +153,7 @@
             </Border>
 
             <!-- pages: one is visible at a time, and each slides up into place when opened -->
-            <Grid x:Name="Pages" Grid.Row="2" Margin="22,0,22,22">
+            <Grid Grid.Row="2" Margin="22,0,22,22">
 
                 <!-- ============================== overview ============================== -->
                 <ScrollViewer x:Name="PageOverview" VerticalScrollBarVisibility="Auto">
@@ -165,7 +170,7 @@
 
                                 <!-- the phone card: its wallpaper in a phone outline, then name and live status -->
                                 <DockPanel Margin="0,12,0,0">
-                                    <Border x:Name="PhoneFrame" DockPanel.Dock="Left" Width="62" Height="128" CornerRadius="12"
+                                    <Border DockPanel.Dock="Left" Width="62" Height="128" CornerRadius="12"
                                             BorderBrush="{DynamicResource LineStrong}" BorderThickness="1.5" Padding="2"
                                             Background="{DynamicResource Tile2}" Margin="0,0,16,0" VerticalAlignment="Top">
                                         <Border CornerRadius="10" ClipToBounds="True" x:Name="PhoneScreen">
@@ -235,7 +240,7 @@
                                             </StackPanel>
                                         </DockPanel>
                                         <TextBlock FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,0" Text="2. Open Nyx on the phone"/>
-                                        <TextBlock x:Name="StartStep2" Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                        <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="0,2,0,0"
                                                    Text="Follow its short setup. Keep the phone on the same Wi-Fi as this laptop."/>
                                         <TextBlock FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,0" Text="3. Press Pair"/>
                                         <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="0,2,0,0"
@@ -248,7 +253,6 @@
                                                Text="Your phone has an older Nyx. On the phone, open Nyx and tap Update (or get it from harshit269.github.io/Nyx) for notifications, Find phone and clearer error messages."/>
                                 </Border>
                                 <TextBlock x:Name="WallHint" Style="{StaticResource Sub}" Margin="0,6,0,0" Visibility="Collapsed"/>
-
 
                                 <!-- phones heard on Wi-Fi that aren't paired yet: pair with one click, no Bluetooth -->
                                 <StackPanel x:Name="NearbyPanel" Margin="0,14,0,0" Visibility="Collapsed">
@@ -326,7 +330,7 @@
                                     <TextBlock Text="Now playing" Style="{StaticResource Cap}"/>
                                     <TextBlock x:Name="MediaApp" DockPanel.Dock="Right" Style="{StaticResource Meta}" MaxWidth="180" TextTrimming="CharacterEllipsis"/>
                                 </DockPanel>
-                                <DockPanel x:Name="MediaBody" VerticalAlignment="Center" Margin="0,14,0,0">
+                                <DockPanel VerticalAlignment="Center" Margin="0,14,0,0">
                                     <!-- the cover: a dark square with a note until there is one -->
                                     <Grid x:Name="MediaArt" DockPanel.Dock="Left" Width="196" Height="196">
                                         <Border CornerRadius="20" Background="{DynamicResource Tile2}" BorderBrush="{DynamicResource Line}" BorderThickness="1"/>
@@ -386,16 +390,16 @@
                                                     <Grid DockPanel.Dock="Right" Margin="10,0,0,0">
                                                         <!-- on hover: clear just this one -->
                                                         <Button x:Name="ClearBtn" Style="{StaticResource BtnQuiet}" Width="30" Height="30" Padding="0" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                                            Opacity="0" Click="ClearOne_Click" ToolTip="Clear on the phone too" AutomationProperties.Name="Clear notification">
-                                                        <local:LineIcon Data="{StaticResource IconClose}" Width="12" Height="12"/>
+                                                                Opacity="0" Click="ClearOne_Click" ToolTip="Clear on the phone too" AutomationProperties.Name="Clear notification">
+                                                            <local:LineIcon Data="{StaticResource IconClose}" Width="12" Height="12"/>
                                                         </Button>
-                                                    <StackPanel x:Name="When" VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding TimeText}" Style="{StaticResource Meta}" HorizontalAlignment="Right"/>
-                                                        <!-- which app it came from -->
-                                                        <Border HorizontalAlignment="Right" Margin="0,4,0,0" MinWidth="18" Height="18" CornerRadius="9" Padding="7,0" Background="{DynamicResource Tile2}">
-                                                            <TextBlock Text="{Binding Badge}" Foreground="{DynamicResource Ink2}" FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                        </Border>
-                                                    </StackPanel>
+                                                        <StackPanel x:Name="When" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding TimeText}" Style="{StaticResource Meta}" HorizontalAlignment="Right"/>
+                                                            <!-- which app it came from -->
+                                                            <Border HorizontalAlignment="Right" Margin="0,4,0,0" MinWidth="18" Height="18" CornerRadius="9" Padding="7,0" Background="{DynamicResource Tile2}">
+                                                                <TextBlock Text="{Binding Badge}" Foreground="{DynamicResource Ink2}" FontSize="10.5" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                            </Border>
+                                                        </StackPanel>
                                                     </Grid>
                                                     <StackPanel VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding Display}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -547,7 +551,7 @@
                         </Border>
 
                         <!-- the newest pictures -->
-                        <Border x:Name="PhotosCard" local:HomeGrid.Id="photos" Style="{StaticResource TileBox}" Margin="6">
+                        <Border local:HomeGrid.Id="photos" Style="{StaticResource TileBox}" Margin="6">
                             <DockPanel>
                                 <DockPanel DockPanel.Dock="Top">
                                     <Button DockPanel.Dock="Right" Style="{StaticResource BtnQuiet}" Content="See all" Height="28" Click="GoPhotos_Click"/>
@@ -586,7 +590,7 @@
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                             <Button x:Name="HomeResetBtn" Style="{StaticResource BtnQuiet}" Content="Reset" Click="HomeReset_Click"/>
-                            <Button x:Name="HomeDoneBtn" Style="{StaticResource BtnInk}" Content="Done" Margin="6,0,0,0" Click="HomeDone_Click"/>
+                            <Button Style="{StaticResource BtnInk}" Content="Done" Margin="6,0,0,0" Click="HomeDone_Click"/>
                         </StackPanel>
                         <WrapPanel VerticalAlignment="Center">
                             <TextBlock Text="Drag to move, pull a side or corner to resize" Style="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,0,10,0"/>
@@ -600,8 +604,8 @@
                     <DockPanel>
                         <DockPanel DockPanel.Dock="Top" Margin="22,18,16,10">
                             <Button x:Name="ClearNotifsBtn" DockPanel.Dock="Right" Content="Clear all" ToolTip="Clears them on your phone too" Style="{StaticResource BtnQuiet}" Click="ClearNotifs_Click"/>
-                            <Button DockPanel.Dock="Right" Content="Choose apps" ToolTip="Switch apps' notifications on or off for this laptop" Style="{StaticResource BtnQuiet}" Click="ChooseNotifApps_Click"/>
-                            <Button x:Name="FocusBtn" DockPanel.Dock="Right" Style="{StaticResource BtnQuiet}" Click="Focus_Click"
+                            <Button DockPanel.Dock="Right" Content="Choose apps" ToolTip="Pop up, quiet or off, app by app" Style="{StaticResource BtnQuiet}" Click="ChooseNotifApps_Click"/>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource BtnQuiet}" Click="Focus_Click"
                                     ToolTip="For a while, nothing from your phone pops up. It all waits here, and you get one summary at the end."
                                     AutomationProperties.Name="Focus">
                                 <StackPanel Orientation="Horizontal">
@@ -667,6 +671,11 @@
                                                             Opacity="0" Click="DismissNotif_Click" ToolTip="Dismiss on the phone too" AutomationProperties.Name="Dismiss notification">
                                                         <local:LineIcon Data="{StaticResource IconClose}" Width="12" Height="12"/>
                                                     </Button>
+                                                    <!-- keep this person or app off the screen; stays visible while it's quiet -->
+                                                    <Button x:Name="Bell" DockPanel.Dock="Right" Style="{StaticResource BtnQuiet}" Width="30" Height="30" Padding="0"
+                                                            Opacity="0" Click="NotifQuiet_Click" ToolTip="Stop pop-ups from this" AutomationProperties.Name="Stop pop-ups from this">
+                                                        <local:LineIcon Data="{StaticResource IconBellOff}" Width="13" Height="13"/>
+                                                    </Button>
                                                     <!-- the app's own "Mark as read", pressed on the phone (only when the app offers it) -->
                                                     <Button x:Name="MarkRead" DockPanel.Dock="Right" Style="{StaticResource BtnQuiet}" Width="30" Height="30" Padding="0"
                                                             Opacity="0" Visibility="Collapsed" Click="MarkNotifRead_Click" ToolTip="Mark as read" AutomationProperties.Name="Mark as read">
@@ -717,7 +726,13 @@
                                             <DataTrigger Binding="{Binding CanRead}" Value="True">
                                                 <Setter TargetName="MarkRead" Property="Visibility" Value="Visible"/>
                                             </DataTrigger>
+                                            <DataTrigger Binding="{Binding Quiet}" Value="True">
+                                                <Setter TargetName="Bell" Property="Opacity" Value="0.6"/>
+                                                <Setter TargetName="Bell" Property="ToolTip" Value="Quiet: no pop-ups from this. Click to change."/>
+                                                <Setter TargetName="Bell" Property="AutomationProperties.Name" Value="Quiet, change"/>
+                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                                <Setter TargetName="Bell" Property="Opacity" Value="1"/>
                                                 <Setter TargetName="Dismiss" Property="Opacity" Value="1"/>
                                                 <Setter TargetName="MarkRead" Property="Opacity" Value="1"/>
                                                 <Setter TargetName="Card" Property="Background" Value="{DynamicResource Tile2}"/>
@@ -758,7 +773,7 @@
                                         ToolTip="Load messages from the phone again" AutomationProperties.Name="Reload messages">
                                     <local:LineIcon Data="{StaticResource IconRefresh}" Width="13" Height="13"/>
                                 </Button>
-                                <Button x:Name="MarkAllReadBtn" DockPanel.Dock="Right" Style="{StaticResource BtnIcon}" Width="34" Height="34" Padding="0" Margin="0,0,6,0"
+                                <Button DockPanel.Dock="Right" Style="{StaticResource BtnIcon}" Width="34" Height="34" Padding="0" Margin="0,0,6,0"
                                         Click="MarkAllRead_Click" ToolTip="Mark all as read" AutomationProperties.Name="Mark all as read">
                                     <local:LineIcon Data="{StaticResource IconCheckAll}" Width="15" Height="15"/>
                                 </Button>
@@ -896,7 +911,7 @@
 
                     <Border Grid.Column="0" Style="{StaticResource TileBox}" Margin="6">
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
-                            <StackPanel>
+                            <StackPanel x:Name="DialPad">
                                 <TextBlock Text="Dial" Style="{StaticResource Cap}"/>
                                 <TextBox x:Name="DialBox" Style="{StaticResource DialField}" Tag="Type or tap a number"
                                          Margin="0,10,0,8" KeyDown="DialBox_KeyDown" AutomationProperties.Name="Number to call"/>
@@ -946,7 +961,7 @@
                                 </Grid>
                                 <Grid>
                                     <ListBox x:Name="ContactList" Padding="10,0,10,10" ItemContainerStyle="{StaticResource RowItem}"
-                                             SelectionChanged="ContactList_SelectionChanged"
+                                             SelectionChanged="ContactList_SelectionChanged" ScrollViewer.ScrollChanged="ContactList_Scrolled"
                                              MouseDoubleClick="ContactList_MouseDoubleClick" AutomationProperties.Name="Contacts">
                                         <ListBox.ItemsPanel>
                                             <ItemsPanelTemplate><UniformGrid Columns="2" VerticalAlignment="Top"/></ItemsPanelTemplate>
@@ -973,11 +988,19 @@
 
                         <Border Grid.Row="1" Style="{StaticResource TileBox}" Margin="6">
                             <DockPanel>
-                                <Button DockPanel.Dock="Right" x:Name="HandsFreeBtn" Content="Use this laptop" VerticalAlignment="Center" Margin="16,0,0,0" Click="HandsFree_Click"/>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                                    <Button x:Name="CallWayBtn" Style="{StaticResource BtnQuiet}" Click="CallWay_Click" Visibility="Collapsed"/>
+                                    <Button x:Name="CallSoundOffBtn" Style="{StaticResource BtnQuiet}" Content="Turn off" Click="CallSoundOff_Click" Visibility="Collapsed"
+                                            AutomationProperties.Name="Turn call sound off"/>
+                                    <Button x:Name="CallSoundBtn" Content="Turn on" Margin="6,0,0,0" Click="CallSoundBtn_Click"/>
+                                </StackPanel>
                                 <StackPanel>
-                                    <TextBlock Text="Call audio" Style="{StaticResource Cap}"/>
-                                    <TextBlock x:Name="AudioStatus" Style="{StaticResource Sub}" Margin="0,4,0,0"
-                                               Text="On the phone for now. You can answer and dial from here either way."/>
+                                    <TextBlock Text="Call sound" Style="{StaticResource Cap}"/>
+                                    <TextBlock x:Name="CallSoundText" Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                    <WrapPanel x:Name="CallMicRow" Margin="0,8,0,0" Visibility="Collapsed">
+                                        <TextBlock x:Name="CallMicText" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                        <Button Content="Turn it up" Height="30" Click="CallMic_Click" AutomationProperties.Name="Turn the microphone up"/>
+                                    </WrapPanel>
                                 </StackPanel>
                             </DockPanel>
                         </Border>
@@ -1000,77 +1023,6 @@
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
-
-                        <!-- the phone's sound through the laptop's speakers -->
-                        <Border Grid.Row="6" Grid.ColumnSpan="2" Style="{StaticResource TileBox}" Margin="6">
-                            <DockPanel>
-                                <Button x:Name="AudioShareBtn" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="20,0,0,0"
-                                        Content="Play phone audio" Style="{StaticResource BtnInk}" Click="AudioShare_Click"/>
-                                <StackPanel>
-                                    <TextBlock Text="Phone audio" Style="{StaticResource H2}"/>
-                                    <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap"
-                                               Text="Hear your phone's music, videos and games through this laptop's speakers or headphones, over Wi-Fi. Goes well with Mirror over Wi-Fi. Encrypted."/>
-                                    <TextBlock x:Name="AudioShareState" Margin="0,10,0,0" FontSize="13" TextWrapping="Wrap"/>
-                                </StackPanel>
-                            </DockPanel>
-                        </Border>
-
-                        <!-- the phone as a microphone for calls -->
-                        <Border Grid.Row="5" Grid.ColumnSpan="2" Style="{StaticResource TileBox}" Margin="6">
-                            <DockPanel>
-                                <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="20,0,0,0">
-                                    <Button x:Name="MicBtn" Content="Use phone mic" Style="{StaticResource BtnInk}" Click="Mic_Click"/>
-                                    <Button x:Name="GetCableBtn" Content="Get VB-Cable" Margin="0,8,0,0" Click="GetCable_Click" Visibility="Collapsed"/>
-                                </StackPanel>
-                                <StackPanel>
-                                    <TextBlock Text="Phone as microphone" Style="{StaticResource H2}"/>
-                                    <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap"
-                                               Text="Talk into your phone in Meet, Zoom, Teams or Discord, with its echo and noise cancelling. Keeps going while you use the phone; the phone shows a notification with Stop. Encrypted, over Wi-Fi."/>
-                                    <TextBlock x:Name="MicState" Margin="0,10,0,0" FontSize="13" TextWrapping="Wrap"/>
-                                </StackPanel>
-                            </DockPanel>
-                        </Border>
-
-                        <!-- the phone as a webcam for calls -->
-                        <Border Grid.Row="4" Grid.ColumnSpan="2" Style="{StaticResource TileBox}" Margin="6">
-                            <DockPanel>
-                                <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="20,0,0,0">
-                                    <Button x:Name="WebcamBtn" Content="Use phone camera" Style="{StaticResource BtnInk}" Click="Webcam_Click"/>
-                                    <Button x:Name="GetObsBtn" Content="Get OBS" Margin="0,8,0,0" Click="GetObs_Click" Visibility="Collapsed"/>
-                                </StackPanel>
-                                <StackPanel>
-                                    <TextBlock Text="Phone as webcam" Style="{StaticResource H2}"/>
-                                    <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap"
-                                               Text="Use your phone's camera in Google Meet, Zoom, Teams or Discord, over Wi-Fi, so you can move around. On the phone, swipe home and it keeps filming in a small floating window. Encrypted."/>
-                                    <TextBlock x:Name="WebcamState" Margin="0,10,0,0" FontSize="13" TextWrapping="Wrap"/>
-                                    <CheckBox x:Name="WebcamFillBox" Margin="0,12,0,0" Click="WebcamFill_Click">
-                                        <StackPanel>
-                                            <TextBlock Text="Fill the frame with an upright phone"/>
-                                            <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="A sideways phone always fills the call's picture. Upright, it's shown whole with bars at the sides; turn this on to fill instead (it crops a lot). For the widest view, hold the phone sideways and tap 0.5×."/>
-                                        </StackPanel>
-                                    </CheckBox>
-                                </StackPanel>
-                            </DockPanel>
-                        </Border>
-
-                        <!-- the phone as an extra monitor for this laptop -->
-                        <Border Grid.Row="3" Grid.ColumnSpan="2" Style="{StaticResource TileBox}" Margin="6">
-                            <DockPanel>
-                                <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="20,0,0,0">
-                                    <Button x:Name="ExtendBtn" Content="Extend to phone" Style="{StaticResource BtnInk}" Click="Extend_Click"/>
-                                    <Button x:Name="GetDisplayBtn" Content="Get the virtual display" Margin="0,8,0,0" Click="GetVirtualDisplay_Click"/>
-                                    <Button Content="Arrange displays" Style="{StaticResource BtnQuiet}" Margin="0,6,0,0" Click="ArrangeDisplays_Click"/>
-                                </StackPanel>
-                                <StackPanel>
-                                    <TextBlock Text="Phone as a second screen" Style="{StaticResource H2}"/>
-                                    <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap"
-                                               Text="Drag windows onto your phone like onto a second monitor. Tap to click, drag to drag, long-press for right-click, two fingers to scroll. Encrypted, over Wi-Fi."/>
-                                    <CheckBox x:Name="ScreenSoundBox" Content="With sound (plays on the phone, quiet here meanwhile)" Margin="0,10,0,0"
-                                              Checked="ScreenSound_Changed" Unchecked="ScreenSound_Changed"/>
-                                    <TextBlock x:Name="SecondScreenState" Margin="0,10,0,0" FontSize="13" TextWrapping="Wrap"/>
-                                </StackPanel>
-                            </DockPanel>
-                        </Border>
 
                         <Border Grid.ColumnSpan="2" Style="{StaticResource TileBox}" Margin="6">
                             <StackPanel>
@@ -1111,7 +1063,7 @@
                             <StackPanel>
                                 <TextBlock Text="Wi-Fi, no cable" Style="{StaticResource Cap}"/>
                                 <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap"
-                                           Text="Your phone's screen in a window. Press the button, then tap Start on the phone. Click to tap, drag to swipe, right-click for Back."/>
+                                           Text="Your phone's screen in a window. Press the button, then tap Start if the phone asks. Click to tap, drag to swipe, right-click for Back."/>
                                 <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                                     <Button Content="Mirror over Wi-Fi" Style="{StaticResource BtnInk}" Click="MirrorWifi_Click"/>
                                     <CheckBox x:Name="MirrorSoundBox" Content="With sound" IsChecked="True" Margin="16,0,0,0" VerticalAlignment="Center"
@@ -1131,7 +1083,7 @@
                                     <Button x:Name="PayFixBtn" Content="Keep payment apps working" Click="PayFix_Click" Margin="0,6,8,0"
                                             ToolTip="Once, with the phone plugged in by USB: Nyx turns its laptop-control switch on only while you mirror, and off right after. Payment and bank apps refuse to open while it's on."/>
                                     <Button x:Name="NoAskBtn" Content="Stop asking on the phone" Click="NoAsk_Click" Margin="0,6,0,0"
-                                            ToolTip="Once, with the phone plugged in by USB (USB debugging on): Android stops asking Start? each time. Only this paired laptop can start it, over Nyx's encrypted link. Press again to undo."/>
+                                            ToolTip="Once, with the phone plugged in by USB (USB debugging on): Android stops asking Start? each time. Only this paired laptop can start it, over Nyx's encrypted link. Press again to undo. Android's red button at the top of the phone stays; with Talk through this laptop on (Calls page) it goes too."/>
                                 </WrapPanel>
 
                                 <TextBlock Text="Or with scrcpy (sharper, needs developer options)" Style="{StaticResource Cap}" Margin="0,18,0,6"/>
@@ -1156,6 +1108,115 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- the phone as an extra monitor for this laptop -->
+                        <Border Grid.Row="2" Grid.ColumnSpan="2" Style="{StaticResource TileBox}" Margin="6">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="20,0,0,0">
+                                    <Button x:Name="ExtendBtn" Content="Extend to phone" Style="{StaticResource BtnInk}" Click="Extend_Click"/>
+                                    <Button x:Name="GetDisplayBtn" Content="Get the virtual display" Margin="0,8,0,0" Click="GetVirtualDisplay_Click"/>
+                                    <Button Content="Arrange displays" Style="{StaticResource BtnQuiet}" Margin="0,6,0,0" Click="ArrangeDisplays_Click"/>
+                                </StackPanel>
+                                <StackPanel>
+                                    <TextBlock Text="Phone as a second screen" Style="{StaticResource H2}"/>
+                                    <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                               Text="Drag windows onto your phone like onto a second monitor. Tap to click, drag to drag, long-press for right-click, two fingers to scroll. Where the sound plays is up to you, just below. Encrypted, over Wi-Fi."/>
+                                    <TextBlock x:Name="SecondScreenState" Margin="0,10,0,0" FontSize="13" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- this laptop's sound on the phone -->
+                        <Border Grid.Row="3" Grid.ColumnSpan="2" Style="{StaticResource TileBox}" Margin="6">
+                            <DockPanel>
+                                <Button x:Name="ListenBtn" DockPanel.Dock="Right" VerticalAlignment="Top" Margin="20,0,0,0"
+                                        Content="Play on the phone" Style="{StaticResource BtnInk}" Click="Listen_Click"/>
+                                <StackPanel>
+                                    <TextBlock Text="Laptop sound on your phone" Style="{StaticResource H2}"/>
+                                    <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                               Text="Use your phone as this laptop's speaker, or split it: a video on the phone, Spotify here. Calls like Discord always stay here, with your mic. Encrypted, over Wi-Fi."/>
+                                    <TextBlock Text="While the phone is a second screen" Style="{StaticResource Cap}" Margin="0,16,0,8"/>
+                                    <Border HorizontalAlignment="Left" Background="{DynamicResource Tile2}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="20" Padding="4">
+                                    <WrapPanel>
+                                        <RadioButton x:Name="SoundByWindow" Style="{StaticResource Pill}" Content="Goes with the window" Tag="window" GroupName="SoundWay" Checked="SoundWay_Checked"
+                                                     ToolTip="What's on the phone plays on the phone, what's here plays here. A browser has one sound for all its windows: it goes with the one that plays."/>
+                                        <RadioButton x:Name="SoundAllPhone" Style="{StaticResource Pill}" Content="All on the phone" Tag="phone" GroupName="SoundWay" Checked="SoundWay_Checked"/>
+                                        <RadioButton x:Name="SoundAllLaptop" Style="{StaticResource Pill}" Content="All on the laptop" Tag="laptop" GroupName="SoundWay" Checked="SoundWay_Checked"/>
+                                    </WrapPanel>
+                                    </Border>
+                                    <ItemsControl x:Name="SoundAppsList" Margin="0,12,0,0" Visibility="Collapsed" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Margin="0,3,0,3">
+                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <RadioButton Style="{StaticResource Choice}" Content="Auto" Tag="0" GroupName="{Binding Group}" IsChecked="{Binding Auto, Mode=OneWay}" Checked="SoundApp_Checked"
+                                                                     ToolTip="As chosen above" AutomationProperties.Name="{Binding AutoName}"/>
+                                                        <RadioButton Style="{StaticResource Choice}" Content="Phone" Tag="1" GroupName="{Binding Group}" IsChecked="{Binding Phone, Mode=OneWay}" Checked="SoundApp_Checked"
+                                                                     Margin="2,0,0,0" ToolTip="Always on the phone" AutomationProperties.Name="{Binding PhoneName}"/>
+                                                        <RadioButton Style="{StaticResource Choice}" Content="Laptop" Tag="2" GroupName="{Binding Group}" IsChecked="{Binding Laptop, Mode=OneWay}" Checked="SoundApp_Checked"
+                                                                     Margin="2,0,0,0" ToolTip="Always here" AutomationProperties.Name="{Binding LaptopName}"/>
+                                                    </StackPanel>
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Where}" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center" Margin="8,3,8,0"/>
+                                                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <TextBlock x:Name="LaptopSoundState" Margin="0,10,0,0" FontSize="13" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- the phone as a webcam for calls -->
+                        <Border Grid.Row="4" Grid.ColumnSpan="2" Style="{StaticResource TileBox}" Margin="6">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="20,0,0,0">
+                                    <Button x:Name="WebcamBtn" Content="Use phone camera" Style="{StaticResource BtnInk}" Click="Webcam_Click"/>
+                                    <Button x:Name="GetObsBtn" Content="Get OBS" Margin="0,8,0,0" Click="GetObs_Click" Visibility="Collapsed"/>
+                                </StackPanel>
+                                <StackPanel>
+                                    <TextBlock Text="Phone as webcam" Style="{StaticResource H2}"/>
+                                    <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                               Text="Use your phone's camera in Google Meet, Zoom, Teams or Discord, over Wi-Fi, so you can move around. On the phone, swipe home and it keeps filming in a small floating window. Encrypted."/>
+                                    <TextBlock x:Name="WebcamState" Margin="0,10,0,0" FontSize="13" TextWrapping="Wrap"/>
+                                    <CheckBox x:Name="WebcamFillBox" Margin="0,12,0,0" Click="WebcamFill_Click">
+                                        <StackPanel>
+                                            <TextBlock Text="Fill the frame with an upright phone"/>
+                                            <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="A sideways phone always fills the call's picture. Upright, it's shown whole with bars at the sides; turn this on to fill instead (it crops a lot). For the widest view, hold the phone sideways and tap 0.5×."/>
+                                        </StackPanel>
+                                    </CheckBox>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- the phone as a microphone for calls -->
+                        <Border Grid.Row="5" Grid.ColumnSpan="2" Style="{StaticResource TileBox}" Margin="6">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center" Margin="20,0,0,0">
+                                    <Button x:Name="MicBtn" Content="Use phone mic" Style="{StaticResource BtnInk}" Click="Mic_Click"/>
+                                    <Button x:Name="GetCableBtn" Content="Get VB-Cable" Margin="0,8,0,0" Click="GetCable_Click" Visibility="Collapsed"/>
+                                </StackPanel>
+                                <StackPanel>
+                                    <TextBlock Text="Phone as microphone" Style="{StaticResource H2}"/>
+                                    <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                               Text="Talk into your phone in Meet, Zoom, Teams or Discord, with its echo and noise cancelling. Keeps going while you use the phone; the phone shows a notification with Stop. Encrypted, over Wi-Fi."/>
+                                    <TextBlock x:Name="MicState" Margin="0,10,0,0" FontSize="13" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- the phone's sound through the laptop's speakers -->
+                        <Border Grid.Row="6" Grid.ColumnSpan="2" Style="{StaticResource TileBox}" Margin="6">
+                            <DockPanel>
+                                <Button x:Name="AudioShareBtn" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="20,0,0,0"
+                                        Content="Play phone audio" Style="{StaticResource BtnInk}" Click="AudioShare_Click"/>
+                                <StackPanel>
+                                    <TextBlock Text="Phone audio" Style="{StaticResource H2}"/>
+                                    <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                               Text="Hear your phone's music, videos and games through this laptop's speakers or headphones, over Wi-Fi. Goes well with Mirror over Wi-Fi. Encrypted."/>
+                                    <TextBlock x:Name="AudioShareState" Margin="0,10,0,0" FontSize="13" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
                     </Grid>
                 </ScrollViewer>
 
@@ -1344,7 +1405,7 @@
                                             <Border Background="{DynamicResource Tile2}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="21" Padding="4">
                                                 <Grid>
                                                     <Canvas IsHitTestVisible="False">
-                                                        <Border x:Name="SegThumb" Width="76" Height="34" CornerRadius="17" Background="{DynamicResource Ink}">
+                                                        <Border Width="76" Height="34" CornerRadius="17" Background="{DynamicResource Ink}">
                                                             <Border.RenderTransform><TranslateTransform x:Name="SegThumbX"/></Border.RenderTransform>
                                                         </Border>
                                                     </Canvas>
@@ -1400,6 +1461,19 @@
                                                 <TextBlock Style="{StaticResource Sub}" Text="For sharing with Discord or Meet, which Nyx can't notice."/>
                                             </StackPanel>
                                         </CheckBox>
+                                    </StackPanel>
+                                </Border>
+                                <Border Style="{StaticResource TileBox}" Margin="6">
+                                    <StackPanel>
+                                        <TextBlock Text="Calls" Style="{StaticResource H2}"/>
+                                        <CheckBox x:Name="CallSoundBox" Margin="0,14,0,0" Click="CallSoundBox_Click"
+                                                  ToolTip="Like a headset for your phone: calls use the speakers and mic you chose in Windows.">
+                                            <StackPanel>
+                                                <TextBlock Text="Talk through this laptop" TextWrapping="Wrap"/>
+                                                <TextBlock x:Name="CallSoundSub" Style="{StaticResource Sub}" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <Button x:Name="CallSoundFixBtn" HorizontalAlignment="Left" Margin="0,12,0,0" Click="CallSoundBtn_Click" Visibility="Collapsed"/>
                                     </StackPanel>
                                 </Border>
                                 <Border Style="{StaticResource TileBox}" Margin="6">
@@ -1614,10 +1688,10 @@
                                     <StackPanel>
                                         <TextBlock Text="Pop-ups and counting" Style="{StaticResource H2}"/>
                                         <CheckBox x:Name="PopupsInGamesBox" Margin="0,14,0,0" Click="PopupsInGames_Click"
-                                                  ToolTip="Off: while a game or other full-screen app is in front, notifications and texts arrive quietly in Nyx's lists instead. Calls always pop up.">
+                                                  ToolTip="Off: while you play a game (in a window too) or a full-screen app is in front, notifications and texts arrive quietly in Nyx's lists instead. Calls always pop up.">
                                             <StackPanel>
                                                 <TextBlock Text="Show pop-ups during games" TextWrapping="Wrap"/>
-                                                <TextBlock Style="{StaticResource Sub}" Text="Off: they arrive quietly in full-screen apps. Calls always pop up."/>
+                                                <TextBlock Style="{StaticResource Sub}" Text="Off: they arrive quietly during games and in full-screen apps. Calls always pop up."/>
                                             </StackPanel>
                                         </CheckBox>
                                         <CheckBox x:Name="TodayWholeDayBox" Margin="0,18,0,0" Click="TodayWholeDay_Click"
@@ -1629,12 +1703,49 @@
                                         </CheckBox>
                                     </StackPanel>
                                 </Border>
+                                <Border Style="{StaticResource TileBox}" Margin="6">
+                                    <StackPanel>
+                                        <TextBlock Text="Quiet" Style="{StaticResource H2}"/>
+                                        <TextBlock Style="{StaticResource Sub}" Margin="0,4,0,0" TextWrapping="Wrap"
+                                                   Text="Quiet keeps something off your screen without losing it: no pop-up, but it's in Notifications as usual. Point at a pop-up and press its bell to quiet a person, a group or the whole app."/>
+                                        <CheckBox x:Name="CalmFloodsBox" Margin="0,16,0,0" Click="CalmFloods_Click"
+                                                  ToolTip="More than 5 in a minute, or 14 in ten minutes, from the same chat or app. It pops up again after two minutes of peace.">
+                                            <StackPanel>
+                                                <TextBlock Text="Calm floods" TextWrapping="Wrap"/>
+                                                <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="When one chat or app keeps sending, its pop-ups stop after a few. The rest wait in Notifications until it calms down."/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <CheckBox x:Name="FollowSilentBox" Margin="0,18,0,0" Click="FollowSilent_Click"
+                                                  ToolTip="Needs this version of Nyx on the phone too.">
+                                            <StackPanel>
+                                                <TextBlock Text="Silent on your phone, silent here" TextWrapping="Wrap"/>
+                                                <TextBlock Style="{StaticResource Sub}" TextWrapping="Wrap" Text="What your phone shows without a sound doesn't pop up here either."/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <TextBlock x:Name="QuietChatsHead" Text="Quiet people and groups" FontWeight="SemiBold" Margin="0,20,0,4" Visibility="Collapsed"/>
+                                        <ItemsControl x:Name="QuietChatList" Visibility="Collapsed">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <DockPanel Margin="0,5,0,5">
+                                                        <Button DockPanel.Dock="Right" Style="{StaticResource BtnQuiet}" Content="Show again" Height="30" VerticalAlignment="Center"
+                                                                Click="QuietWake_Click" AutomationProperties.Name="{Binding WakeName}"/>
+                                                        <StackPanel VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                                            <TextBlock Text="{Binding Sub}" Style="{StaticResource Sub}" TextTrimming="CharacterEllipsis"/>
+                                                        </StackPanel>
+                                                    </DockPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
                                 <Border x:Name="NotifAppsCard" Style="{StaticResource TileBox}" Margin="6">
                                     <StackPanel>
                                         <DockPanel>
                                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                                <Button Content="All on" Style="{StaticResource BtnQuiet}" Click="NotifAppsAll_Click" Tag="on"/>
-                                                <Button Content="All off" Style="{StaticResource BtnQuiet}" Click="NotifAppsAll_Click" Tag="off"/>
+                                                <Button Content="All pop up" Style="{StaticResource BtnQuiet}" Click="NotifAppsAll_Click" Tag="0"/>
+                                                <Button Content="All quiet" Style="{StaticResource BtnQuiet}" Click="NotifAppsAll_Click" Tag="1"/>
+                                                <Button Content="All off" Style="{StaticResource BtnQuiet}" Click="NotifAppsAll_Click" Tag="2"/>
                                                 <Button x:Name="NotifAppsRefreshBtn" Style="{StaticResource BtnIcon}" Width="34" Height="34" Margin="6,0,0,0" Click="NotifAppsRefresh_Click"
                                                         ToolTip="Refresh the apps from your phone" AutomationProperties.Name="Refresh the apps from your phone">
                                                     <local:LineIcon Data="{StaticResource IconRefresh}" Width="13" Height="13"/>
@@ -1643,7 +1754,7 @@
                                             <StackPanel>
                                                 <TextBlock Text="Notifications from apps" Style="{StaticResource H2}"/>
                                                 <TextBlock x:Name="NotifAppsSub" Style="{StaticResource Sub}" Margin="0,4,16,0" TextWrapping="Wrap"
-                                                           Text="Pick which apps' notifications come to this laptop. Switched off, they stay on your phone only: no pop-up here and not counted in Today."/>
+                                                           Text="Pop up: on your screen. Quiet: no pop-up, but in Notifications as usual. Off: it stays on your phone and isn't counted in Today."/>
                                             </StackPanel>
                                         </DockPanel>
                                         <Grid Margin="0,14,0,8">
@@ -1654,18 +1765,36 @@
                                         </Grid>
                                         <TextBlock x:Name="NotifAppsEmpty" Style="{StaticResource Sub}" Margin="0,6,0,0" TextWrapping="Wrap"
                                                    Text="Connect your phone to see its apps here."/>
-                                        <ScrollViewer MaxHeight="380" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                            <ItemsControl x:Name="NotifAppList">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <CheckBox IsChecked="{Binding On, Mode=OneWay}" Click="NotifApp_Click" Margin="0,6,4,6"
-                                                                  AutomationProperties.Name="{Binding Name}">
-                                                            <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                                        </CheckBox>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </ScrollViewer>
+                                        <!-- a phone has a few hundred apps: only the rows in view are made -->
+                                        <ItemsControl x:Name="NotifAppList" MaxHeight="380" Focusable="False" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.ScrollUnit="Pixel"
+                                                      ScrollViewer.CanContentScroll="True">
+                                            <ItemsControl.Template>
+                                                <ControlTemplate TargetType="ItemsControl">
+                                                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="True" Focusable="False">
+                                                        <ItemsPresenter/>
+                                                    </ScrollViewer>
+                                                </ControlTemplate>
+                                            </ItemsControl.Template>
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <DockPanel Margin="0,3,6,3">
+                                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                            <RadioButton Style="{StaticResource Choice}" Content="Pop up" Tag="0" GroupName="{Binding Pkg}" IsChecked="{Binding IsPopUp, Mode=OneWay}" Checked="NotifLevel_Checked"
+                                                                         AutomationProperties.Name="{Binding PopUpName}"/>
+                                                            <RadioButton Style="{StaticResource Choice}" Content="Quiet" Tag="1" GroupName="{Binding Pkg}" IsChecked="{Binding IsQuiet, Mode=OneWay}" Checked="NotifLevel_Checked"
+                                                                         Margin="2,0,0,0" ToolTip="No pop-up, but in Notifications as usual" AutomationProperties.Name="{Binding QuietName}"/>
+                                                            <RadioButton Style="{StaticResource Choice}" Content="Off" Tag="2" GroupName="{Binding Pkg}" IsChecked="{Binding IsOff, Mode=OneWay}" Checked="NotifLevel_Checked"
+                                                                         Margin="2,0,0,0" ToolTip="Stays on your phone" AutomationProperties.Name="{Binding OffName}"/>
+                                                        </StackPanel>
+                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Note}" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center" Margin="8,0,8,0"/>
+                                                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                    </DockPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
                                     </StackPanel>
                                 </Border>
                                 <Border Style="{StaticResource TileBox}" Margin="6">
@@ -1685,8 +1814,8 @@
                                             3. Press Connect iPhone.
                                         </TextBlock>
                                         <TextBlock x:Name="IphoneState" Margin="0,10,0,0" FontSize="13" TextWrapping="Wrap">
-                                    <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style>
-                                </TextBlock>
+                                            <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></TextBlock.Style>
+                                        </TextBlock>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -1704,10 +1833,11 @@
                                         </CheckBox>
                                         <DockPanel Margin="0,18,0,0">
                                             <Button DockPanel.Dock="Right" VerticalAlignment="Center" x:Name="ClipAutoBtn" Content="Set up" AutomationProperties.Name="Set up automatic clipboard" Click="ClipAuto_Click" Margin="16,0,0,0"
-                                                                                    ToolTip="Once, with the phone plugged in by USB (USB debugging on): lets copies on the phone arrive here by themselves. Android 10+ hides the clipboard from background apps, so this lets Nyx read the phone's system log, where Android notes each copy."/>
+                                                    ToolTip="Once, with the phone plugged in by USB (USB debugging on): lets copies on the phone arrive here by themselves. Android 10+ hides the clipboard from background apps, so this lets Nyx read the phone's system log, where Android notes each copy."/>
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock Text="Automatic clipboard" FontSize="14"/>
-                                                <TextBlock Style="{StaticResource Sub}" Text="Copies on the phone arrive here by themselves. Set up once, over USB."/><TextBlock x:Name="ClipAutoStatus" Margin="0,6,0,0" Style="{StaticResource Sub}" Visibility="Collapsed"/>
+                                                <TextBlock Style="{StaticResource Sub}" Text="Copies on the phone arrive here by themselves. Set up once, over USB."/>
+                                                <TextBlock x:Name="ClipAutoStatus" Margin="0,6,0,0" Style="{StaticResource Sub}" Visibility="Collapsed"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </StackPanel>
@@ -1723,11 +1853,12 @@
                                             </StackPanel>
                                         </CheckBox>
                                         <DockPanel Margin="0,18,0,0">
-                                            <Button DockPanel.Dock="Right" VerticalAlignment="Center" x:Name="BrowserExtBtn" Content="Add" AutomationProperties.Name="Add Open on phone to your browser" Click="BrowserExt_Click" Margin="16,0,0,0"
-                                                                                    ToolTip="Chrome, Vivaldi, Edge or Brave: right-click any link or page and open it on your phone."/>
+                                            <Button DockPanel.Dock="Right" VerticalAlignment="Center" Content="Add" AutomationProperties.Name="Add Open on phone to your browser" Click="BrowserExt_Click" Margin="16,0,0,0"
+                                                    ToolTip="Chrome, Vivaldi, Edge or Brave: right-click any link or page and open it on your phone."/>
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock Text="Open on phone, in your browser" FontSize="14"/>
-                                                <TextBlock Style="{StaticResource Sub}" Text="Right-click a link or page in Chrome, Vivaldi, Edge or Brave."/><TextBlock x:Name="BrowserExtStatus" Margin="0,6,0,0" Style="{StaticResource Sub}" Visibility="Collapsed"/>
+                                                <TextBlock Style="{StaticResource Sub}" Text="Right-click a link or page in Chrome, Vivaldi, Edge or Brave."/>
+                                                <TextBlock x:Name="BrowserExtStatus" Margin="0,6,0,0" Style="{StaticResource Sub}" Visibility="Collapsed"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </StackPanel>
@@ -1775,7 +1906,7 @@
                                         <TextBlock Text="Laptop to phone" Style="{StaticResource H2}"/>
                                         <DockPanel Margin="0,14,0,0">
                                             <Button x:Name="ShotKeyBtn" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0" Click="ShotKey_Click" PreviewKeyDown="ShotKey_Down" PreviewKeyUp="ShotKey_Up" LostKeyboardFocus="ShotKey_Left"
-                                                                                    AutomationProperties.Name="Keys that take a screenshot to share from your phone"/>
+                                                    AutomationProperties.Name="Keys that take a screenshot to share from your phone"/>
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock Text="Take and share a screenshot" FontSize="14"/>
                                                 <TextBlock x:Name="ShotKeyNote" Style="{StaticResource Sub}"/>
@@ -1874,7 +2005,7 @@
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
                                         <TextBlock x:Name="PairedEmpty" Style="{StaticResource Sub}"
-                                                   Text="None yet. Connect once over Bluetooth and the phone pairs itself; after that it joins over Wi-Fi automatically."/>
+                                                   Text="None yet. Open Nyx on your phone, on the same Wi-Fi as this laptop: it shows up on the Overview with a Pair button. After that it connects by itself."/>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>

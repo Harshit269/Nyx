@@ -69,7 +69,7 @@ public sealed class ShotKey : IDisposable
         var mods = ModifierKeys.None;
         foreach (var p in parts[..^1])
             mods |= p switch { "Ctrl" => ModifierKeys.Control, "Alt" => ModifierKeys.Alt, "Shift" => ModifierKeys.Shift, _ => ModifierKeys.None };
-        Key key = Key.None;
+        Key key;
         if (parts[^1] == "PrintScreen") key = Key.Snapshot;
         else if (parts[^1].Length == 0 || !Enum.TryParse(parts[^1], out key)) return null;
         return Text(key, mods) == text ? (key, mods) : null; // only what could have been picked

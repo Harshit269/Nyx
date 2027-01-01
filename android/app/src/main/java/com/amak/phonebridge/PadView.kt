@@ -27,9 +27,8 @@ internal class PadView(c: Context, private val pal: MainActivity.Palette, privat
     var scrollSpeed = 1f
     /** The page follows the fingers, like on the phone. */
     var natural = true
-    /** Told the first time the pad is used, so the hint can go. */
-    var hint = true
 
+    private var hint = true // until the pad is first used
     private var dragging = false
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = density; color = pal.line }

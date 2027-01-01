@@ -1,4 +1,4 @@
-﻿package com.amak.phonebridge
+package com.amak.phonebridge
 
 import android.content.Context
 import android.media.AudioAttributes
@@ -31,9 +31,18 @@ import javax.crypto.spec.SecretKeySpec
 class AudioCapture(
     ctx: Context,
     private val key: ByteArray,
-    private val projection: MediaProjection,
+    private val projection: MediaProjection?,
+    private val shared: Shared? = null,
     private val onEnd: () -> Unit
 ) {
+
+    /** Sound that comes from Nyx's helper instead ([ScreenWire]): all of it, whichever app plays it. */
+    interface Shared {
+        /** 20 ms, or null when there's none just now. */
+        fun next(): ByteArray?
+        /** It goes to the laptop, or stays on the phone. */
+        fun here(on: Boolean)
+    }
 
     companion object {
         const val RATE = 48000
@@ -56,7 +65,7 @@ class AudioCapture(
     private val am = app.getSystemService(AudioManager::class.java)
     /** The laptop's mute button: false = the laptop muted it, so the phone plays it itself. */
     @Volatile var toLaptop = true
-        set(v) { field = v; if (!v) quietPhone(false) }
+        set(v) { val was = field; field = v; if (shared != null) { if (v != was) shared.here(v) } else if (!v) quietPhone(false) }
     @Volatile private var phoneMuted = false
     @Volatile private var muteBreaksCapture = false // some phones apply the volume to the capture too
     private var blockedSaid = false
@@ -76,20 +85,25 @@ class AudioCapture(
         Thread { run() }.start()
     }
 
+    @android.annotation.TargetApi(29)
     @Suppress("MissingPermission")
+    private fun recorderOf(projection: MediaProjection): AudioRecord {
+        val config = AudioPlaybackCaptureConfiguration.Builder(projection)
+            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .build()
+        val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build()
+        val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT)
+        return AudioRecord.Builder().setAudioFormat(format).setAudioPlaybackCaptureConfig(config)
+            .setBufferSizeInBytes(Math.max(min, FRAME * 4 * 4)).build()
+    }
+
     private fun run() {
         try {
             if (Build.VERSION.SDK_INT < 29) return
-            val config = AudioPlaybackCaptureConfiguration.Builder(projection)
-                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-                .addMatchingUsage(AudioAttributes.USAGE_GAME)
-                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-                .build()
-            val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build()
-            val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_16BIT)
-            val rec = AudioRecord.Builder().setAudioFormat(format).setAudioPlaybackCaptureConfig(config)
-                .setBufferSizeInBytes(Math.max(min, FRAME * 4 * 4)).build()
+            val rec = if (projection == null) null else recorderOf(projection)
             recorder = rec
 
             val ss = ServerSocket(0)
@@ -101,7 +115,8 @@ class AudioCapture(
             socket = s
             s.tcpNoDelay = true
             val out = DataOutputStream(s.getOutputStream())
-            rec.startRecording()
+            rec?.startRecording()
+            shared?.here(toLaptop)
 
             val spec = SecretKeySpec(key, "AES")
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -110,14 +125,17 @@ class AudioCapture(
             var silentSince = 0L   // music playing on the phone but nothing captured, since when
             var unmutedAt = 0L     // when silence made us give the phone its sound back
             while (running) {
+                if (rec == null) shared?.next().let { if (it?.size == pcm.size) it.copyInto(pcm) else pcm.fill(0) } // (muted here: silence, so that the laptop knows it's still there)
                 var got = 0
-                while (got < pcm.size && running) {
+                while (rec != null && got < pcm.size && running) {
                     val n = rec.read(pcm, got, pcm.size - got)
                     if (n <= 0) throw java.io.IOException("capture stopped")
                     got += n
                 }
                 val now = System.currentTimeMillis()
-                if (loud(pcm)) {
+                if (rec == null) {
+                    // (it took the sound off the phone's speaker by itself, and nothing keeps it from it)
+                } else if (loud(pcm)) {
                     silentSince = 0
                     if (unmutedAt != 0L && now - unmutedAt < 1000) muteBreaksCapture = true // muting silenced it
                     unmutedAt = 0
@@ -185,6 +203,7 @@ class AudioCapture(
         WifiAwake.give(wifi); wifi = null
         if (current === this) current = null
         quietPhone(false)
+        shared?.here(false)
         try { recorder?.stop() } catch (e: Exception) {}
         try { recorder?.release() } catch (e: Exception) {}
         recorder = null

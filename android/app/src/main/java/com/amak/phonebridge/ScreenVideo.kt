@@ -17,9 +17,6 @@ class ScreenVideo(private val surface: Surface, private val width: Int, private 
     private var frames = 0L
     private var out: Thread? = null
 
-    /** The size the decoder says it's showing (0 until the first picture). */
-    @Volatile var shownW = 0; private set
-    @Volatile var shownH = 0; private set
     var onFirstPicture: (() -> Unit)? = null
 
     companion object {
@@ -46,8 +43,10 @@ class ScreenVideo(private val surface: Surface, private val width: Int, private 
         if (codec == null && !start(au)) return true // no headers yet: wait for a picture that has them
         val c = codec ?: return false
         return try {
-            val idx = c.dequeueInputBuffer(1_000_000)
-            if (idx < 0) return true // the decoder is behind; the next picture will do
+            // a decoder that's behind gets its time: each picture builds on the one before, so none may be left out
+            var idx = -1
+            for (i in 1..5) { idx = c.dequeueInputBuffer(1_000_000); if (idx >= 0 || closed) break }
+            if (idx < 0) return false
             val buf = c.getInputBuffer(idx) ?: return true
             buf.clear()
             if (au.size > buf.capacity()) { c.queueInputBuffer(idx, 0, 0, 0, 0); return true }
@@ -57,7 +56,8 @@ class ScreenVideo(private val surface: Surface, private val width: Int, private 
         } catch (e: Exception) { false }
     }
 
-    private fun start(first: ByteArray): Boolean {
+    @Synchronized private fun start(first: ByteArray): Boolean {
+        if (closed) return false
         val parts = nals(first)
         val sps = parts.firstOrNull { it.first == 7 } ?: return false
         val pps = parts.firstOrNull { it.first == 8 } ?: return false
@@ -65,7 +65,7 @@ class ScreenVideo(private val surface: Surface, private val width: Int, private 
         fun format(lowLatency: Boolean) = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
             setByteBuffer("csd-0", bytes(sps))
             setByteBuffer("csd-1", bytes(pps))
-            if (Build.VERSION.SDK_INT >= 23) setInteger(MediaFormat.KEY_PRIORITY, 0) // real time
+            setInteger(MediaFormat.KEY_PRIORITY, 0) // real time
             if (lowLatency && Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
         }
         var c: MediaCodec? = null
@@ -93,23 +93,15 @@ class ScreenVideo(private val surface: Surface, private val width: Int, private 
         while (!closed) {
             try {
                 val idx = c.dequeueOutputBuffer(info, 20_000)
-                when {
-                    idx >= 0 -> {
-                        c.releaseOutputBuffer(idx, true)
-                        if (first) { first = false; onFirstPicture?.invoke() }
-                    }
-                    idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val f = c.outputFormat
-                        val w = if (f.containsKey("crop-right")) f.getInteger("crop-right") - f.getInteger("crop-left") + 1 else f.getInteger(MediaFormat.KEY_WIDTH)
-                        val h = if (f.containsKey("crop-bottom")) f.getInteger("crop-bottom") - f.getInteger("crop-top") + 1 else f.getInteger(MediaFormat.KEY_HEIGHT)
-                        shownW = w; shownH = h
-                    }
-                }
+                if (idx < 0) continue
+                c.releaseOutputBuffer(idx, true)
+                if (first) { first = false; onFirstPicture?.invoke() }
             } catch (e: Exception) { if (!closed) break }
         }
     }
 
-    fun close() {
+    /** Ends it, from any thread. When this returns, nothing draws on the surface any more. */
+    @Synchronized fun close() {
         if (closed) return
         closed = true
         try { out?.join(500) } catch (e: Exception) {}

@@ -41,9 +41,14 @@ public sealed class PhoneMirror : IDisposable
         Running = true;
         try
         {
-            using var tcp = new TcpClient { NoDelay = true, ReceiveBufferSize = 1 << 20 };
+            using var tcp = new TcpClient { NoDelay = true, ReceiveBufferSize = 1 << 18 }; // (more would only be older pictures waiting)
             _tcp = tcp;
             await StreamDoor.ConnectAsync(tcp, phoneIp, port, _stop.Token);
+            // a still screen sends little: without a word for 15 seconds, is the phone there at all?
+            tcp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+            tcp.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveTime, 5);
+            tcp.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveInterval, 1);
+            tcp.Client.SetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.TcpKeepAliveRetryCount, 10);
             Began?.Invoke();
             var net = tcp.GetStream();
             await Task.Factory.StartNew(() => Pump(net), _stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -140,6 +145,7 @@ public sealed class PhoneMirror : IDisposable
     }
 
     public void Dispose() => Stop();
+
     int _jpegCount, _logTick;
     long _jpegSecond = Environment.TickCount64;
 
@@ -159,6 +165,28 @@ public sealed class PhoneMirror : IDisposable
     }
 
     static double Clamp(double v) => double.IsFinite(v) ? Math.Clamp(v, 0, 1) : 0.5;
+}
+
+/// <summary>
+/// The mouse wheel, or two fingers on a touchpad, as swipes on the phone. A touchpad sends dozens of tiny turns a
+/// second, and Android drops a swipe as soon as the next one begins: so they're added up, one swipe at a time.
+/// </summary>
+internal sealed class WheelSwipes
+{
+    public const int SwipeMs = 200, EveryMs = 240;
+    double _sum;
+
+    public void Add(int delta) => _sum = Math.Sign(delta) == -Math.Sign(_sum) ? delta : _sum + delta;
+
+    /// <summary>The next swipe, as heights on the phone (0 top, 1 bottom); null while it's too little to move anything.</summary>
+    public (double From, double To)? Take()
+    {
+        if (Math.Abs(_sum) < 15) return null;
+        // wheel up = see what's above = finger moves down the screen
+        double half = Math.Sign(_sum) * Math.Min(0.6, 0.3 * Math.Abs(_sum) / 120) / 2;
+        _sum = 0;
+        return (0.5 - half, 0.5 + half);
+    }
 }
 
 /// <summary>The window that shows the phone, nothing else: click to tap, drag to swipe, wheel to scroll, right-click for Back.</summary>
@@ -197,43 +225,51 @@ public sealed class MirrorWindow : Window
         RenderOptions.SetBitmapScalingMode(_screen, BitmapScalingMode.HighQuality);
         _stage.Children.Add(_note);
         _stage.Children.Add(_screen);
-        _stage.Children.Add(_mute);
+        _stage.Children.Add(Sound);
         _stage.Children.Add(_hint);
         Content = _stage;
-        _mute.Click += (_, _) => SetMuted(!_muted, tell: true);
         SourceInitialized += (_, _) =>
             System.Windows.Interop.HwndSource.FromHwnd(new System.Windows.Interop.WindowInteropHelper(this).Handle)?.AddHook(KeepShape);
 
         // view only until the phone allows control (which can happen mid-mirror): a click then says
         // how to turn it on, instead of doing nothing
         _control = canControl;
+        _screen.MouseLeftButtonDown += (_, e) =>
         {
-            _screen.MouseLeftButtonDown += (_, e) =>
-            {
-                if (!_control) return;
-                _down = e.GetPosition(_screen); _downAt = DateTime.UtcNow; _pressed = true; _screen.CaptureMouse();
-            };
-            _screen.MouseLeftButtonUp += async (_, e) =>
-            {
-                if (!_control) { Hint("Clicks can't reach the phone yet. " + NoControl); return; }
-                if (!_pressed) return;
-                _pressed = false;
-                _screen.ReleaseMouseCapture();
-                var size = new Size(_screen.ActualWidth, _screen.ActualHeight);
-                if (size.Width < 1 || size.Height < 1) return;
-                await _send(PhoneMirror.Gesture(_down, e.GetPosition(_screen), DateTime.UtcNow - _downAt, size));
-            };
-            _screen.MouseRightButtonUp += async (_, _) => { if (_control) await _send(new JsonObject { ["t"] = "mirror_input", ["a"] = "back" }); };
-            _screen.MouseWheel += async (_, e) =>
-            {
-                if (!_control) return;
-                // wheel up = see what's above = finger moves down the screen
-                var p = e.GetPosition(_screen);
-                double x = _screen.ActualWidth > 0 ? Math.Clamp(p.X / _screen.ActualWidth, 0, 1) : 0.5;
-                double from = e.Delta > 0 ? 0.35 : 0.65, to = e.Delta > 0 ? 0.65 : 0.35;
-                await _send(new JsonObject { ["t"] = "mirror_input", ["a"] = "swipe", ["x"] = x, ["y"] = from, ["x2"] = x, ["y2"] = to, ["ms"] = 220 });
-            };
+            if (!_control) return;
+            _down = e.GetPosition(_screen); _downAt = DateTime.UtcNow; _pressed = true; _screen.CaptureMouse();
+        };
+        _screen.MouseLeftButtonUp += async (_, e) =>
+        {
+            if (!_control) { Hint("Clicks can't reach the phone yet. " + NoControl); return; }
+            if (!_pressed) return;
+            _pressed = false;
+            _screen.ReleaseMouseCapture();
+            var size = new Size(_screen.ActualWidth, _screen.ActualHeight);
+            if (size.Width < 1 || size.Height < 1) return;
+            await _send(PhoneMirror.Gesture(_down, e.GetPosition(_screen), DateTime.UtcNow - _downAt, size));
+        };
+        _screen.MouseRightButtonUp += async (_, _) => { if (_control) await _send(new JsonObject { ["t"] = "mirror_input", ["a"] = "back" }); };
+        StateChanged += (_, _) => Dispatcher.BeginInvoke(() => { if (_picture.H > 0) FitTo(_picture.W, _picture.H); }); // (it turned meanwhile)
+        var wheel = new WheelSwipes();
+        double wheelX = 0.5;
+        var next = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(WheelSwipes.EveryMs) };
+        async Task Swipe()
+        {
+            if (wheel.Take() is not { } s) { next.Stop(); return; }
+            next.Start();
+            await _send(new JsonObject { ["t"] = "mirror_input", ["a"] = "swipe", ["x"] = wheelX, ["y"] = s.From, ["x2"] = wheelX, ["y2"] = s.To, ["ms"] = WheelSwipes.SwipeMs });
         }
+        next.Tick += async (_, _) => await Swipe();
+        Closed += (_, _) => next.Stop();
+        _screen.MouseWheel += async (_, e) =>
+        {
+            if (!_control) return;
+            var p = e.GetPosition(_screen);
+            wheelX = _screen.ActualWidth > 0 ? Math.Clamp(p.X / _screen.ActualWidth, 0, 1) : 0.5;
+            wheel.Add(e.Delta);
+            if (!next.IsEnabled) await Swipe();
+        };
     }
 
     readonly Grid _stage = new();
@@ -275,65 +311,16 @@ public sealed class MirrorWindow : Window
         _hintTimer.Start();
     }
 
-    // ---- the small mute button, top-right over the phone, only while sound comes through
-    readonly Button _mute = new()
-    {
-        Width = 34, Height = 34, Margin = new Thickness(0, 10, 10, 0), Padding = new Thickness(0),
-        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-        Visibility = Visibility.Collapsed, Cursor = Cursors.Hand, ToolTip = "Sound plays here. Click to send it back to the phone",
-        Opacity = 0.85, Focusable = false
-    };
-    bool _muted;
+    /// <summary>The speaker button with its volume bar, top-right over the phone, only while sound comes through.</summary>
+    public SoundPill Sound { get; } = new("Sound plays here. Click to send it back to the phone", "Silent here. Click to hear the phone on this laptop")
+        { Margin = new Thickness(0, 10, 10, 0), VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
 
-    /// <summary>Asked when the mute button is pressed: true = mute the phone's sound on the laptop.</summary>
-    public event Action<bool>? MuteChanged;
+    /// <summary>Shows the speaker button (sound is coming through) or hides it.</summary>
+    public void ShowSound(bool on) => Sound.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
 
-    /// <summary>Shows the mute button (sound is coming through) or hides it.</summary>
-    public void ShowSound(bool on)
-    {
-        _mute.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-        if (on) SetMuted(_muted, tell: false);
-    }
-
-    void SetMuted(bool muted, bool tell)
-    {
-        _muted = muted;
-        // a round, see-through dark button with a speaker (crossed out when muted)
-        var icon = new System.Windows.Shapes.Path
-        {
-            Data = Geometry.Parse(muted
-                ? "M11 5 6 9H2v6h4l5 4V5z M22 9l-6 6 M16 9l6 6"
-                : "M11 5 6 9H2v6h4l5 4V5z M15.5 8.5a5 5 0 0 1 0 7 M19 5a10 10 0 0 1 0 14"),
-            Stroke = muted ? Theme.Paint("Red") : Brushes.White, StrokeThickness = 1.8,
-            StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
-            Width = 16, Height = 16, Stretch = Stretch.Uniform
-        };
-        _mute.Template = MuteTemplate();
-        _mute.Content = icon;
-        _mute.ToolTip = muted ? "Sound is on the phone. Click to play it here" : "Sound plays here. Click to send it back to the phone";
-        if (tell) MuteChanged?.Invoke(muted);
-    }
-
-    static ControlTemplate MuteTemplate()
-    {
-        var t = new ControlTemplate(typeof(Button));
-        var border = new FrameworkElementFactory(typeof(Border));
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(17));
-        border.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromArgb(0xB3, 0, 0, 0)));
-        border.SetValue(Border.BorderBrushProperty, new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)));
-        border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-        var content = new FrameworkElementFactory(typeof(ContentPresenter));
-        content.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
-        content.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
-        border.AppendChild(content);
-        t.VisualTree = border;
-        return t;
-    }
     double _ratio;     // phone width / height
 
     WriteableBitmap? _canvas;
-    /// <summary>Video pictures actually put on screen (for measuring smoothness).</summary>
-    public int Painted { get; private set; }
 
     /// <summary>A video picture (32-bit pixels): copied into one bitmap that's reused while the size stays.</summary>
     public void ShowPixels(byte[] px, int w, int h)
@@ -345,7 +332,6 @@ public sealed class MirrorWindow : Window
             _screen.Source = _canvas;
         }
         lock (px) _canvas.WritePixels(new Int32Rect(0, 0, w, h), px, w * 4, 0);
-        Painted++;
         _note.Visibility = Visibility.Collapsed;
         FitTo(w, h);
     }
@@ -362,18 +348,45 @@ public sealed class MirrorWindow : Window
     void FitTo(int pw, int ph)
     {
         if (ph <= 0) return;
+        _picture = (pw, ph);
+        if (WindowState != WindowState.Normal) return; // (maximised: its turn comes when it's a window again)
         double ratio = (double)pw / ph;
         if (_sized && Math.Abs(ratio - _ratio) < 0.01) return;
         // the window takes the phone's exact shape (again if the phone turns sideways)
+        var px = System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle).WorkingArea;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var area = new Rect(px.X / dpi.DpiScaleX, px.Y / dpi.DpiScaleY, px.Width / dpi.DpiScaleX, px.Height / dpi.DpiScaleY);
+        var chrome = new Size(Math.Max(0, ActualWidth - _stage.ActualWidth), Math.Max(0, ActualHeight - _stage.ActualHeight));
+        // where you put it and as big as you made it; the middle of the screen until then
+        if (!_sized) _mid = Middle(area);
+        else
+        {
+            var now = new Rect(Left, Top, ActualWidth, ActualHeight);
+            if ((Middle(now) - Middle(_placed)).Length > 3) _mid = Middle(now);
+            if (Math.Abs(now.Height - _placed.Height) > 3) _scale = (now.Height - chrome.Height) / Usual(area, _ratio);
+        }
+        _placed = Place(area, chrome, ratio, _scale, _mid);
         _sized = true;
         _ratio = ratio;
-        var area = SystemParameters.WorkArea;
-        double chromeW = ActualWidth - _stage.ActualWidth, chromeH = ActualHeight - _stage.ActualHeight;
-        double h = ratio < 1 ? area.Height * 0.86 : Math.Min(area.Height * 0.86, area.Width * 0.7 / ratio);
-        Width = Math.Round(h * ratio + chromeW);
-        Height = Math.Round(h + chromeH);
-        Left = Math.Max(area.Left, area.Left + (area.Width - Width) / 2);
-        Top = Math.Max(area.Top, area.Top + (area.Height - Height) / 2);
+        (Width, Height, Left, Top) = (_placed.Width, _placed.Height, _placed.Left, _placed.Top);
+    }
+
+    (int W, int H) _picture;
+    Rect _placed;       // where the window was put, so one you moved is noticed
+    Point _mid;
+    double _scale = 1;
+
+    static Point Middle(Rect r) => new(r.X + r.Width / 2, r.Y + r.Height / 2);
+
+    /// <summary>How high the picture of a phone of this shape is to begin with.</summary>
+    static double Usual(Rect area, double ratio) => ratio < 1 ? area.Height * 0.86 : Math.Min(area.Height * 0.86, area.Width * 0.7 / ratio);
+
+    /// <summary>The window for a phone of this shape, around <paramref name="mid"/>, all of it on the screen.</summary>
+    internal static Rect Place(Rect area, Size chrome, double ratio, double scale, Point mid)
+    {
+        double h = Math.Min(Usual(area, ratio) * scale, Math.Min(area.Height - chrome.Height, (area.Width - chrome.Width) / ratio));
+        double w = Math.Round(h * ratio + chrome.Width), full = Math.Round(h + chrome.Height);
+        return new Rect(Math.Max(area.Left, Math.Min(mid.X - w / 2, area.Right - w)), Math.Max(area.Top, Math.Min(mid.Y - full / 2, area.Bottom - full)), w, full);
     }
 
     /// <summary>While resizing, keep the phone's shape, so there are never black bands (like scrcpy).</summary>

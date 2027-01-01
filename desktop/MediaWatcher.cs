@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Windows.Media.Control;
 
 namespace PhoneBridge;
@@ -11,28 +10,28 @@ namespace PhoneBridge;
 public static class MediaWatcher
 {
     static GlobalSystemMediaTransportControlsSessionManager? _mgr;
-    static bool _asked;
+    static bool _told;
 
-    /// <summary>Gets Windows' media list ready (it takes a moment the first time).</summary>
+    /// <summary>Gets Windows' media list ready. That takes a moment and can fail: every look asks again until it's there.</summary>
     public static async void Prepare()
     {
-        if (_asked) return;
-        _asked = true;
+        if (_mgr != null) return;
         try { _mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync(); }
-        catch (Exception ex) { Diag.Log("media watch: " + ex.Message); }
+        catch (Exception ex) { if (!_told) Diag.Log("media watch: " + ex.Message); _told = true; }
     }
 
     /// <summary>Why the laptop counts as in use, or null when nothing is going on.</summary>
     public static string? InUse()
     {
         if (Playing()) return "media playing";
-        if (SoundOut()) return "sound";
+        if (SoundOut() || LaptopSound.PlaysThere) return "sound";
         if (Quiet.FullScreenAppInFront()) return "full screen";
         return null;
     }
 
     static bool Playing()
     {
+        Prepare();
         try
         {
             return _mgr != null && _mgr.GetSessions().Any(s =>
@@ -42,45 +41,31 @@ public static class MediaWatcher
         catch { return false; }
     }
 
-    static bool SoundOut()
+    /// <summary>What a program says it's playing (a video's or song's title), or "".</summary>
+    /// <param name="app">Its file's name, without ".exe".</param>
+    public static string Title(string app)
     {
-        object? en = null, dev = null, meter = null;
+        Prepare();
         try
         {
-            en = new DeviceEnumerator();
-            if (((IMMDeviceEnumerator)en).GetDefaultAudioEndpoint(0 /* speakers */, 1 /* multimedia */, out var d) != 0) return false;
-            dev = d;
-            var iid = typeof(IAudioMeterInformation).GUID;
-            if (d.Activate(ref iid, 23, IntPtr.Zero, out meter) != 0) return false;
-            return ((IAudioMeterInformation)meter).GetPeakValue(out float peak) == 0 && peak > 0.0005f;
+            string want = Letters(app);
+            foreach (var s in _mgr?.GetSessions() ?? [])
+                if (want.Length > 2 && Letters(s.SourceAppUserModelId).Contains(want)
+                    && s.GetPlaybackInfo()?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                {
+                    var asked = s.TryGetMediaPropertiesAsync().AsTask();
+                    if (asked.Wait(500)) return asked.Result?.Title ?? "";
+                }
         }
+        catch { } // it closed at this very moment
+        return "";
+    }
+
+    static string Letters(string s) => new(s.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+
+    static bool SoundOut()
+    {
+        try { using var d = SoundDevice.Default(); return d?.Peak > 0.0005f; }
         catch { return false; } // no speakers
-        finally
-        {
-            if (meter != null) Marshal.ReleaseComObject(meter);
-            if (dev != null) Marshal.ReleaseComObject(dev);
-            if (en != null) Marshal.ReleaseComObject(en);
-        }
-    }
-
-    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class DeviceEnumerator { }
-
-    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IMMDeviceEnumerator
-    {
-        [PreserveSig] int EnumAudioEndpoints(int flow, int mask, out IntPtr devices);
-        [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
-    }
-
-    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IMMDevice
-    {
-        [PreserveSig] int Activate(ref Guid iid, int context, IntPtr options, [MarshalAs(UnmanagedType.IUnknown)] out object o);
-    }
-
-    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IAudioMeterInformation
-    {
-        [PreserveSig] int GetPeakValue(out float peak);
     }
 }

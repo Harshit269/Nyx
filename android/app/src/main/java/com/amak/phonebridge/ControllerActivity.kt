@@ -124,12 +124,7 @@ class ControllerActivity : Activity() {
     override fun onResume() {
         super.onResume()
         front = true
-        try {
-            @Suppress("DEPRECATION")
-            val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
-            wifiLock = applicationContext.getSystemService(WifiManager::class.java)
-                .createWifiLock(mode, "nyx:controller").also { it.setReferenceCounted(false); it.acquire() }
-        } catch (e: Exception) {}
+        wifiLock = WifiAwake.take(this, "nyx:controller")
         linkedBy = "?" // ask anew, or say it isn't linked
         beat.run()
     }
@@ -143,8 +138,7 @@ class ControllerActivity : Activity() {
         send(JSONObject().put("t", "pad_off"))
         ready = false
         shake(0, 0)
-        try { wifiLock?.release() } catch (e: Exception) {}
-        wifiLock = null
+        WifiAwake.give(wifiLock); wifiLock = null
     }
 
     override fun onDestroy() {
@@ -205,7 +199,9 @@ class ControllerActivity : Activity() {
         if (!front) return
         when (c.optString("t")) {
             "pad_rumble" -> if (ready && ControllerPrefs.rumble(this)) shake(c.optInt("l"), c.optInt("s"))
-            "pad_state" -> if (!c.optBoolean("on")) off(
+            // the link changed hands so quickly that nothing showed here: plug in again
+            "pad_state" -> if (c.optString("why") == "gone") ask()
+            else if (!c.optBoolean("on")) off(
                 if (c.optString("why") == "driver") "The laptop needs the free controller driver:\nNyx > Settings > Get the controller driver"
                 else "The laptop couldn't plug the controller in")
             else {

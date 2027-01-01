@@ -13,8 +13,6 @@ public static class SendToMenu
     static string ShortcutPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SendTo), Name);
 
-    public static bool Exists => File.Exists(ShortcutPath);
-
     /// <summary>Creates or refreshes the shortcut (Nyx's folder changes when it updates).</summary>
     public static bool Add()
     {
@@ -22,24 +20,12 @@ public static class SendToMenu
         {
             var exe = Environment.ProcessPath;
             if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return false;
-            // the installed app is started through its alias, so it starts with its package
-            // identity (call audio needs that) when Nyx isn't already running
+            // the packaged developer build is started through its alias, so it starts as that
+            // package when Nyx isn't already running
             var alias = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "Microsoft", "WindowsApps", "Nyx.exe");
             var target = HandsFree.IsInstalledApp && File.Exists(alias) ? alias : exe;
-            var shellType = Type.GetTypeFromProgID("WScript.Shell");
-            if (shellType == null) return false;
-            dynamic shell = Activator.CreateInstance(shellType)!;
-            try
-            {
-                dynamic lnk = shell.CreateShortcut(ShortcutPath);
-                lnk.TargetPath = target;
-                lnk.WorkingDirectory = Path.GetDirectoryName(exe);
-                lnk.IconLocation = exe + ",0";
-                lnk.Description = "Send to your phone with Nyx";
-                lnk.Save();
-            }
-            finally { System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell); }
+            Installer.MakeShortcut(ShortcutPath, target, exe, "Send to your phone with Nyx");
             return true;
         }
         catch (Exception ex) { Diag.Log("sendto: " + ex.Message); return false; }

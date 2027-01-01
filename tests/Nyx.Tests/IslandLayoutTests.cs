@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
 using PhoneBridge;
 using Xunit;
 
@@ -335,5 +338,24 @@ public class IslandLayoutTests
         Assert.Equal(set, IslandData.TimerSet);
         IslandData.TimerReset();
         Assert.Equal(set, IslandData.TimerLeft);
+    }
+
+    [Fact]
+    public void A_folder_off_the_screen_while_the_apps_are_read_gets_their_icons_all_the_same()
+    {
+        static FieldInfo Icons(string field) => typeof(IslandIcons).GetField(field, BindingFlags.NonPublic | BindingFlags.Static)!;
+        Icons("_loading").SetValue(null, new TaskCompletionSource().Task); // the Start menu is still being read
+        try
+        {
+            Sta.Run(() =>
+            {
+                var folder = (ContentControl)IslandTiles.Make(new IslandLayout.Item("folder", 1, 1, "Work", Apps: new[] { App("Word") }), _ => { });
+                var before = folder.Content;
+                folder.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent)); // the list of things to add is opened over it
+                ((Action?)Icons("AppsReady").GetValue(null))?.Invoke();
+                Assert.NotSame(before, folder.Content); // made again, with what was read
+            });
+        }
+        finally { Icons("_loading").SetValue(null, null); }
     }
 }

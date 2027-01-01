@@ -85,6 +85,9 @@ public static class FileTransfer
     public static bool Receiving => _incoming.Count > 0;
 
     /// <summary>How far one incoming file has got, for the "Receiving…" line. Null once it's done.</summary>
+    /// <summary>The file that answers this request is on its way.</summary>
+    public static bool Coming(string req) => _incoming.Values.Any(i => i.Req == req);
+
     public static (string Name, long Got, long Size)? Progress(string id) =>
         _incoming.TryGetValue(id, out var f) ? (f.Name, f.Got, f.Size) : null;
 
@@ -132,22 +135,24 @@ public static class FileTransfer
                 Abort(id);
                 long size = Num(m, "size");
                 string name = SafeName(m["name"]?.ToString() ?? "");
-                if (size > MaxSize) return (Done(id, false, "The laptop takes files up to 4 GB."), null);
-                if (_incoming.Count >= 4) return (Done(id, false, "Too many files at once."), null);
+                var req = m["req"]?.ToString();
+                if (string.IsNullOrEmpty(req) || req.Length > 40) req = null;
+                (JsonObject?, Received?) No(string toPhone, string here) => (Done(id, false, toPhone), new Received(name, null, false, here, req));
+                if (size > MaxSize) return No("The laptop takes files up to 4 GB.", "It's bigger than 4 GB.");
+                if (_incoming.Count >= 4) return No("Too many files at once.", "Too many files came at once.");
                 try
                 {
                     var dir = Folder;
                     // what the other files on their way still need counts too
                     if (Free(dir) < Math.Max(0, size) + _incoming.Values.Sum(i => Math.Max(0, i.Size - i.Got)) + Spare)
-                        return (Done(id, false, "The laptop is out of disk space."), null);
-                    var req = m["req"]?.ToString();
-                    var f = new Incoming { Name = name, Size = size, Final = UniquePath(dir, name), Req = string.IsNullOrEmpty(req) || req.Length > 40 ? null : req };
+                        return No("The laptop is out of disk space.", "This laptop is out of disk space.");
+                    var f = new Incoming { Name = name, Size = size, Final = UniquePath(dir, name), Req = req };
                     f.Temp = f.Final + ".part";
                     f.Out = new FileStream(f.Temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 256 * 1024);
                     _incoming[id] = f;
                     return (null, null);
                 }
-                catch (Exception ex) { return (Done(id, false, "The laptop couldn't save it: " + ex.Message), null); }
+                catch (Exception ex) { string why = Why(ex); return No("The laptop couldn't save it: " + why, "It couldn't be saved: " + why); }
             }
             case "file_part":
             {
@@ -167,7 +172,7 @@ public static class FileTransfer
                     try { if (Free(f.Final) < Spare) return Fail(id, f, "The laptop is out of disk space.", "This laptop is out of disk space."); } catch { }
                 }
                 try { f.Out!.Write(data); }
-                catch (Exception ex) { return Fail(id, f, "The laptop couldn't save it. Is its disk full?", ex.Message); }
+                catch (Exception ex) { return Fail(id, f, "The laptop couldn't save it. Is its disk full?", "It couldn't be saved: " + Why(ex)); }
                 f.Next++;
                 return (null, null);
             }
@@ -194,14 +199,13 @@ public static class FileTransfer
                 catch (Exception ex)
                 {
                     TryDelete(f.Temp);
-                    return (Done(id, false, "The laptop couldn't save it."), new Received(f.Name, null, false, ex.Message, f.Req));
+                    return (Done(id, false, "The laptop couldn't save it."), new Received(f.Name, null, false, "It couldn't be saved: " + Why(ex), f.Req));
                 }
             }
             case "file_cancel":
-                // a photo the laptop asked for: say it failed, so it doesn't keep waiting
                 _incoming.TryGetValue(id, out var gone);
                 Abort(id);
-                return (null, gone?.Req != null ? new Received(gone.Name, null, false, "The phone stopped sending it.", gone.Req) : null);
+                return (null, gone != null ? new Received(gone.Name, null, false, "The phone stopped sending it.", gone.Req) : null);
         }
         return (null, null);
     }
@@ -261,9 +265,10 @@ public static class FileTransfer
         try
         {
             if (!await send(new JsonObject { ["t"] = "file_start", ["id"] = id, ["name"] = SafeName(info.Name), ["size"] = info.Length }))
-                return "The phone isn't connected.";
+                return LinkDropped;
             using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, Chunk, useAsync: true);
+            // (Word and Excel keep an open document to themselves, unless a reader puts up with their writing)
+            using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, Chunk, useAsync: true);
             var buf = new byte[Chunk];
             long sent = 0; int seq = 0;
             while (true)
@@ -289,8 +294,15 @@ public static class FileTransfer
         catch (Exception ex)
         {
             await send(new JsonObject { ["t"] = "file_cancel", ["id"] = id });
-            return "Couldn't read that file: " + ex.Message;
+            return "Couldn't read that file: " + Why(ex);
         }
+    }
+
+    /// <summary>What went wrong with a file, in plain words. The log hears the kind of error, not the file's name.</summary>
+    static string Why(Exception ex)
+    {
+        Diag.Log("file: " + ex.GetType().Name + " 0x" + ex.HResult.ToString("X8"));
+        return ErrorText.Plain(ex) + ".";
     }
 
     static async Task<int> ReadFullyAsync(Stream s, byte[] buf, CancellationToken ct)

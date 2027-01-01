@@ -1,5 +1,4 @@
-﻿using System.Collections.ObjectModel;
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Text.Json.Nodes;
 using System.Windows;
@@ -9,9 +8,8 @@ using System.Windows.Media.Imaging;
 namespace PhoneBridge;
 
 /// <summary>
-/// The phone extras: music both ways here, with photos and the Remote in their own files
-/// (MainWindow.Photos.cs, MainWindow.Remote.cs). Those plug in through the partial methods
-/// below, so the app builds with or without them.
+/// The phone extras: starting them, asking the phone for them, handing them its messages; and the
+/// music both ways. Photos, the Remote, screenshots, Focus and the laptop's numbers have their own files.
 /// </summary>
 public partial class MainWindow
 {
@@ -83,11 +81,7 @@ public partial class MainWindow
             case "get_pc_media": if (LaptopMediaBox.IsChecked == true) _pcMedia.Resend(); return true; // switched on again there
             case "pc_media_cmd": if (LaptopMediaBox.IsChecked == true) _ = _pcMedia.CommandAsync(S(m, "cmd"), RemoteInput.Int(m, "pos")); return true; // the phone's controls for this laptop's music
         }
-        if (LaptopMessage(t, m) || FocusMessage(t, m)) return true;
-        bool handled = false;
-        PhotoMessage(t, m, ref handled);
-        ShotMessage(t, m, ref handled);
-        return handled;
+        return LaptopMessage(t, m) || FocusMessage(t, m) || PhotoMessage(t, m) || ShotMessage(t, m);
     }
 
     void PhoneExtrasGone()
@@ -96,26 +90,8 @@ public partial class MainWindow
         PhotosGone();
         LaptopGone();
         FocusPhoneGone();
+        _callSound.Phone = PhoneCallView.Unknown; // what it said about calls may not hold any more
     }
-
-    /// <summary>A received file that answers a photo request. True when it was one.</summary>
-    bool OnPhotoArrived(FileTransfer.Received f)
-    {
-        bool handled = false;
-        PhotoArrived(f, ref handled);
-        return handled;
-    }
-
-    // filled in by MainWindow.Photos.cs and MainWindow.Remote.cs when they're part of the build
-    partial void InitPhotos();
-    partial void RequestPhotos();
-    partial void PhotosGone();
-    partial void PhotoMessage(string t, JsonObject m, ref bool handled);
-    partial void PhotoArrived(FileTransfer.Received f, ref bool handled);
-    partial void RemoteGone();
-    partial void InitShots();
-    partial void ShotMessage(string t, JsonObject m, ref bool handled);
-    partial void DemoPhotos();
 
     // ------------------------------------------------------------------ now playing
 
@@ -144,24 +120,35 @@ public partial class MainWindow
     void OnLaptopMedia(JsonObject o)
     {
         bool none = B(o, "none") || string.IsNullOrEmpty(S(o, "title"));
+        if (!none) o = WithCover(o, _laptopSong);
         _laptopStarted = Started(_laptopSong, none ? null : o, _laptopStarted);
         _laptopPaused = Paused(_laptopSong, none ? null : o, _laptopPaused);
         _laptopSong = none ? null : o;
         ShowNowPlaying();
     }
 
+    /// <summary>A cover comes once per song: it stays with it, for when the card comes back to this laptop's music. (In a copy: the phone has it.)</summary>
+    internal static JsonObject WithCover(JsonObject now, JsonObject? was)
+    {
+        if (now["art"] != null || was?["art"] is not { } cover || S(now, "title") != S(was, "title") || S(now, "artist") != S(was, "artist") || S(now, "app") != S(was, "app")) return now;
+        var o = (JsonObject)now.DeepClone();
+        o["art"] = cover.DeepClone();
+        return o;
+    }
+
     /// <summary>When this side last began playing (a new song playing counts as beginning).</summary>
     static DateTime Started(JsonObject? was, JsonObject? now, DateTime before)
     {
-        if (now == null || now["playing"]?.GetValue<bool>() != true) return before;
-        bool wasPlaying = was?["playing"]?.GetValue<bool>() == true;
+        if (now == null || !Playing(now)) return before;
         bool sameSong = was != null && S(was, "title") == S(now, "title") && S(was, "app") == S(now, "app");
-        return wasPlaying && sameSong ? before : DateTime.UtcNow;
+        return Playing(was) && sameSong ? before : DateTime.UtcNow;
     }
 
     /// <summary>When this side last stopped playing (a pause, or its song went away).</summary>
     static DateTime Paused(JsonObject? was, JsonObject? now, DateTime before) =>
-        was?["playing"]?.GetValue<bool>() == true && now?["playing"]?.GetValue<bool>() != true ? DateTime.UtcNow : before;
+        Playing(was) && !Playing(now) ? DateTime.UtcNow : before;
+
+    static bool Playing(JsonObject? song) => song != null && B(song, "playing");
 
     static byte[]? Art(string b64)
     {
@@ -171,7 +158,6 @@ public partial class MainWindow
 
     void ShowNowPlaying()
     {
-        static bool Playing(JsonObject? s) => s?["playing"]?.GetValue<bool>() == true;
         _mediaFrom = MediaPick.Choose(new(_phoneSong != null, Playing(_phoneSong), _phoneStarted, _phonePaused),
                                       new(_laptopSong != null, Playing(_laptopSong), _laptopStarted, _laptopPaused), _mediaFrom, DateTime.UtcNow);
         // a paused song keeping the card gives way after a while, even with nothing else changing

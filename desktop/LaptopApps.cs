@@ -9,7 +9,7 @@ namespace PhoneBridge;
 /// <summary>
 /// The laptop's apps as the Start menu lists them (desktop programs and Store apps alike),
 /// with their icons, so the phone's second screen can open one straight onto itself. The phone
-/// only ever names an app by its place in the list Nyx made; it can't run anything else.
+/// only ever names an app by its number in the list Nyx made; it can't run anything else.
 /// </summary>
 public static class LaptopApps
 {
@@ -22,19 +22,48 @@ public static class LaptopApps
     /// <summary>The apps, A to Z (read again after ten minutes, so new installs show up).</summary>
     public static List<App> List()
     {
+        Task reading;
         lock (Gate)
         {
             if (_cache != null && DateTime.UtcNow - _cachedAt < TimeSpan.FromMinutes(10)) return _cache;
-            List<App> found = new();
-            // the Shell wants a single-threaded apartment
-            var t = new Thread(() => { try { found = Read(); } catch (Exception ex) { Diag.Log("apps: " + ex.Message); } });
-            t.SetApartmentState(ApartmentState.STA);
-            t.Start();
-            t.Join(TimeSpan.FromSeconds(20));
-            if (found.Count == 0) return _cache ?? found; // Windows didn't answer in time: ask again next time, don't believe there are none
-            _cache = found;
-            _cachedAt = DateTime.UtcNow;
-            return found;
+            reading = _reading is { IsCompleted: false } still ? still : _reading = StartReading();
+        }
+        reading.Wait(TimeSpan.FromSeconds(20)); // slower than that, it goes on by itself: asked again, it's there
+        lock (Gate) return _cache ?? new();
+    }
+
+    static Task? _reading;
+
+    static Task StartReading()
+    {
+        var done = new TaskCompletionSource();
+        var t = new Thread(() =>
+        {
+            try
+            {
+                var found = Read();
+                if (found.Count > 0) lock (Gate) { _cache = Numbered(found); _cachedAt = DateTime.UtcNow; } // none: don't believe it
+            }
+            catch (Exception ex) { Diag.Log("apps: " + ex.Message); }
+            finally { done.SetResult(); }
+        }) { IsBackground = true };
+        t.SetApartmentState(ApartmentState.STA); // the Shell wants it
+        t.Start();
+        return done.Task;
+    }
+
+    static readonly Dictionary<string, int> Numbers = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Gives each app a number that stays its own as long as Nyx runs: the phone may tap one in a
+    /// list from before the last reading, and must not get another app for it.
+    /// </summary>
+    internal static List<App> Numbered(List<App> apps)
+    {
+        lock (Gate)
+        {
+            foreach (var a in apps) Numbers.TryAdd(a.Parsing, Numbers.Count);
+            return apps.Select(a => a with { Id = Numbers[a.Parsing] }).ToList();
         }
     }
 
@@ -74,7 +103,7 @@ public static class LaptopApps
         foreach (var (name, parsing) in raw.OrderBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             if (!seen.Add(name)) continue;
-            list.Add(new App(list.Count, name, parsing, IconFor("shell:AppsFolder\\" + parsing, 48)));
+            list.Add(new App(0, name, parsing, IconFor("shell:AppsFolder\\" + parsing, 48)));
             if (list.Count >= 400) break;
         }
         return list;

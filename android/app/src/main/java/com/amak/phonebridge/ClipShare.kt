@@ -7,6 +7,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import org.json.JSONObject
 
 /**
@@ -24,12 +25,15 @@ object ClipShare {
     /** The laptop's "Share clipboard" setting, from laptop_info / clip_on. */
     @Volatile var laptopWants = true
 
-    /** The last text that crossed the link either way, so a copy never bounces back. */
+    /** The last text that crossed the link either way, so a copy never bounces back, and when it did. */
     @Volatile private var last = ""
+    @Volatile private var lastAt = 0L
 
-    private val main = Handler(Looper.getMainLooper())
+    private fun crossed(text: String) { last = text; lastAt = SystemClock.elapsedRealtime() }
 
-    /** Text worth sending, or null: empty, too big, or already shared. */
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+
+    /** Text worth sending, or null: empty or too big. */
     fun clean(text: CharSequence?): String? {
         val s = text?.toString() ?: return null
         if (s.isBlank() || s.length > MAX_CHARS) return null
@@ -39,7 +43,7 @@ object ClipShare {
     /** The laptop copied something: put it on the phone's clipboard. */
     fun fromLaptop(ctx: Context, text: String) {
         val s = clean(text) ?: return
-        last = s
+        crossed(s)
         main.post {
             try {
                 val cm = ctx.getSystemService(ClipboardManager::class.java) ?: return@post
@@ -53,12 +57,8 @@ object ClipShare {
      * The phone's clipboard text, when Android lets Nyx read it and it isn't marked sensitive
      * (password managers mark what they copy, and that never leaves the phone).
      */
-    fun read(ctx: Context): String? = try {
-        val cm = ctx.getSystemService(ClipboardManager::class.java)
-        val clip = cm?.primaryClip
-        if (clip == null || clip.itemCount == 0 || sensitive(clip.description)) null
-        else clean(clip.getItemAt(0).coerceToText(ctx))
-    } catch (e: Exception) { null }
+    private fun read(clip: ClipData?, ctx: Context): String? =
+        if (clip == null || clip.itemCount == 0) null else clip.getItemAt(0).coerceToText(ctx)?.toString()
 
     private fun sensitive(d: ClipDescription?): Boolean {
         val extras = d?.extras ?: return false
@@ -66,30 +66,41 @@ object ClipShare {
             (Build.VERSION.SDK_INT >= 33 && extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false))
     }
 
-    enum class Result { SENT, NOTHING, SAME, NO_LINK, OFF }
+    enum class Result { SENT, NOTHING, PRIVATE, TOO_LONG, SAME, NO_LINK, OFF }
+
+    /**
+     * Nothing new: the laptop's text just put here, one copy that Android reports twice, or what has been lying
+     * there all along. But the same text [copied] again later is new: the laptop may hold something else by then.
+     */
+    internal fun isEcho(text: String, last: String, since: Long, copied: Boolean) = text == last && (!copied || since < 2000)
 
     /**
      * Sends text to the laptop's clipboard. With [onlyIfNew], text that already crossed
-     * the link (either way) is skipped quietly.
+     * the link (either way) is skipped quietly. [copied]: this very moment, not some time ago.
      */
-    fun send(text: String?, onlyIfNew: Boolean): Result {
-        val s = clean(text) ?: return Result.NOTHING
-        if (onlyIfNew && s == last) return Result.SAME
+    fun send(text: String?, onlyIfNew: Boolean, copied: Boolean = false): Result {
+        val s = clean(text) ?: return if (text.isNullOrBlank()) Result.NOTHING else Result.TOO_LONG
+        if (onlyIfNew && isEcho(s, last, SystemClock.elapsedRealtime() - lastAt, copied)) return Result.SAME
         val svc = LinkService.instance
         if (svc == null || LinkService.linkKind.isEmpty()) return Result.NO_LINK
         if (!laptopWants) return Result.OFF
-        last = s
+        crossed(s)
         svc.send(JSONObject().put("t", "clip").put("text", s))
         return Result.SENT
     }
 
     /** Reads the clipboard and sends it if it's new. Call while Nyx is in front. */
-    fun sendCurrent(ctx: Context, onlyIfNew: Boolean): Result = send(read(ctx), onlyIfNew)
+    fun sendCurrent(ctx: Context, onlyIfNew: Boolean, copied: Boolean = false): Result = try {
+        val clip = ctx.getSystemService(ClipboardManager::class.java)?.primaryClip
+        if (sensitive(clip?.description)) Result.PRIVATE else send(read(clip, ctx), onlyIfNew, copied)
+    } catch (e: Exception) { Result.NOTHING }
 
     /** Words for a toast after the user asked to send. */
     fun say(r: Result): String = when (r) {
         Result.SENT, Result.SAME -> "Copied to your laptop"
         Result.NOTHING -> "There's no text on your clipboard."
+        Result.PRIVATE -> "Not sent: it's marked as private, like a password."
+        Result.TOO_LONG -> "That text is too long for the clipboard. Send it as a file."
         Result.NO_LINK -> "Your laptop isn't linked. Open Nyx and turn Bridge on, with the laptop on the same Wi-Fi."
         Result.OFF -> "Shared clipboard is off on your laptop (Nyx > Settings)."
     }
@@ -109,7 +120,7 @@ object ClipShare {
                 if (clip?.description?.label == LABEL) return@OnPrimaryClipChangedListener // ours, from the laptop
             } catch (e: Exception) {
             }
-            sendCurrent(ctx, onlyIfNew = true)
+            sendCurrent(ctx, onlyIfNew = true, copied = true)
         }
         listener = l
         main.post { try { cm.addPrimaryClipChangedListener(l) } catch (e: Exception) {} }

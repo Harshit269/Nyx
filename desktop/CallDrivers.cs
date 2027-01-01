@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
@@ -57,7 +56,7 @@ public static class CallDrivers
         }
         catch (HttpRequestException) { return "Couldn't reach vb-audio.com. Check the internet connection, then press Get VB-Cable again."; }
         catch (OperationCanceledException) { return "The download took too long. Press Get VB-Cable to try again."; }
-        catch (Exception ex) { return "Couldn't download VB-Cable: " + ex.Message; }
+        catch (Exception ex) { Diag.Log("vbcable: " + ex); return "Couldn't download VB-Cable: " + ErrorText.Plain(ex); }
 
         if (AdminSetup.ReadIfMatches(zip, CableSize, CableSha256) == null)
             return "The download isn't the VB-Cable pack Nyx knows (VB-Audio may have updated it), so Nyx didn't install it. Get it from vb-audio.com/Cable instead.";
@@ -180,7 +179,7 @@ public static class CallDrivers
             try { p?.Kill(true); } catch { } // not left installing in the background
             return "Installing " + what + " took too long. Press " + button + " to try again.";
         }
-        catch (Exception ex) { return "Couldn't start winget: " + ex.Message; }
+        catch (Exception ex) { Diag.Log("winget: " + ex); return "Couldn't start winget: " + ErrorText.Plain(ex); }
         finally { p?.Dispose(); }
     }
 
@@ -222,7 +221,7 @@ public static class CallDrivers
             return p.ExitCode == 0 ? null : "The installer stopped with code " + p.ExitCode + ". Restart the laptop and try again.";
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { return "Windows' question was answered No, so nothing was installed. Press the button again and click Yes."; }
-        catch (Exception ex) { return "Couldn't start the installer: " + ex.Message; }
+        catch (Exception ex) { Diag.Log("installer: " + ex); return "Couldn't start the installer: " + ErrorText.Plain(ex); }
     }
 
     /// <summary>

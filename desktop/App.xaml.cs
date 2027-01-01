@@ -29,7 +29,6 @@ public partial class App : Application
             return;
         }
 
-        // started as admin by "Get the virtual display": install the driver, nothing else
         // Windows Settings > Apps > Nyx > Uninstall: close the running Nyx, remove this one
         if (e.Args.Length == 1 && e.Args[0] == Installer.UninstallArg)
         {
@@ -42,6 +41,7 @@ public partial class App : Application
             Shutdown(Firewall.RunElevated());
             return;
         }
+        // started as admin by "Get the virtual display": install the driver, nothing else
         if (e.Args.Length == 2 && e.Args[0] == VirtualDisplay.Arg)
         {
             Shutdown(VirtualDisplay.RunElevated(e.Args[1]));
@@ -50,6 +50,34 @@ public partial class App : Application
         if (e.Args.Length == 3 && e.Args[0] == CallDrivers.CableArg)
         {
             Shutdown(CallDrivers.RunCableElevated(e.Args[1], e.Args[2] == "quiet"));
+            return;
+        }
+        // started as admin by "Set up" for call sound: Nyx's identity, nothing else
+        if (e.Args.Length == 2 && e.Args[0] == CallIdentity.Arg)
+        {
+            Shutdown(CallIdentity.RunElevated(e.Args[1]));
+            return;
+        }
+        // started by the main Nyx, with that identity, to hold the laptop's hands-free role
+        if (e.Args.Length == 2 && e.Args[0] == CallSoundHost.Arg)
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            await CallSoundHost.RunAsync(e.Args[1]);
+            Shutdown(0);
+            return;
+        }
+        // started by the main Nyx while this laptop's sound is on the phone: sees to it that nothing stays turned down
+        if (e.Args.Length == 2 && e.Args[0] == LaptopSound.GuardArg)
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            await LaptopSound.GuardAsync(e.Args[1]);
+            Shutdown(0);
+            return;
+        }
+        // started by Windows for "the call's own screen": the running Nyx shows calls already
+        if (CallSoundHost.StartedForCallScreen())
+        {
+            Shutdown(0);
             return;
         }
 
@@ -76,9 +104,9 @@ public partial class App : Application
         if (!first)
         {
             // already running: hand over anything to send, and bring that window forward
-            // instead of starting a second link
+            // instead of starting a second link (at sign-in Nyx was only meant to sit in the tray, and it does)
             if (files.Count > 0 || shared?.Link != null || shared?.Text != null) SendQueue.HandOver(files, shared?.Link, shared?.Text);
-            else try { EventWaitHandle.OpenExisting(ShowName).Set(); } catch { }
+            else if (!e.Args.Contains("--minimized") && !AppPrefs.StartedAtSignIn) try { EventWaitHandle.OpenExisting(ShowName).Set(); } catch { }
             Shutdown(0);
             return;
         }
@@ -86,7 +114,7 @@ public partial class App : Application
         if (shared?.Link != null) SendQueue.AddNote(true, shared.Link);
         if (shared?.Text != null) SendQueue.AddNote(false, shared.Text);
         SendQueue.Listen();
-        SendQueue.Arrived += () => Dispatcher.BeginInvoke(() => (MainWindow as MainWindow)?.SendQueuedFiles());
+        SendQueue.Arrived += came => Dispatcher.BeginInvoke(() => (MainWindow as MainWindow)?.SendQueuedFiles(came));
         _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowName);
         // keep the registration alive: if it were garbage-collected, the signal would go unheard
         _showWait = ThreadPool.RegisterWaitForSingleObject(_showSignal, (_, _) => Dispatcher.BeginInvoke(BringToFront), null, -1, false);
@@ -135,7 +163,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        if (LaptopSound.Ours) LaptopSound.RestoreIfLeftMuted(); // sound was on the phone: give it back
+        if (LaptopSound.Ours) LaptopSound.RestoreAll(); // sound was on the phone: give it back
         // a normal close isn't a crash: only odd exits get written down
         if (e.ApplicationExitCode != 0) Log("exit code " + e.ApplicationExitCode, null);
         base.OnExit(e);

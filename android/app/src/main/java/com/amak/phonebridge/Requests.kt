@@ -33,6 +33,9 @@ object Requests {
     fun add(kind: String, label: String, now: Long = System.currentTimeMillis()): Item =
         Item(nextId++, kind, label, now).also { items.add(it) }
 
+    /** Whether the card shows something that this answer is for ("cancel" is for the countdown). */
+    fun waits(kind: String) = kind == "cancel" || items.any { it.kind == kind && it.state == WAITING }
+
     /** The laptop answered the oldest waiting request of this kind. False if none was waiting. */
     fun finish(kind: String, ok: Boolean, msg: String, now: Long = System.currentTimeMillis()): Boolean {
         val it = items.firstOrNull { i -> i.kind == kind && i.state == WAITING } ?: return false
@@ -43,11 +46,36 @@ object Requests {
         return true
     }
 
+    /** What the laptop said, or what became of the link: finishes the requests that this answers. */
+    fun heard(e: org.json.JSONObject) {
+        val ok = e.optBoolean("ok")
+        val msg = e.optString("msg")
+        when (e.optString("t")) {
+            "pc_result" -> when (val action = e.optString("action")) {
+                // the countdown was stopped: say so on the restart / shut down line
+                "cancel" -> items.lastOrNull { it.kind == "restart" || it.kind == "shutdown" }?.let {
+                    it.cancelUntil = 0
+                    it.msg = if (ok) "Cancelled." else msg
+                }
+                else -> finish(action, ok, msg)
+            }
+            "file_done" -> finish("file:" + e.optString("id"), ok, if (ok) "Sent." else msg)
+            "power_log" -> finish("wake", true, "The laptop is awake.") // only an awake laptop answers
+            "link" -> {
+                val kind = e.optString("kind")
+                if (kind.isNotEmpty()) finish("wake", true, "The laptop is awake.")
+                if (kind == "USB") finish("link_usb", true, "Linked over the USB cable.")
+                if (kind == "Wi-Fi") finish("link_wifi", true, "Linked over Wi-Fi.")
+            }
+        }
+    }
+
     /** Times out what got no answer and drops finished ones after a moment. True if anything changed. */
     fun expire(now: Long = System.currentTimeMillis()): Boolean {
         var changed = false
         for (i in items) {
-            if (i.state != WAITING) continue
+            // a file takes as long as it takes: LinkService says how it went, also when the link drops
+            if (i.state != WAITING || i.kind.startsWith("file:")) continue
             val limit = if (i.kind == "wake") WAKE_WAIT_MS else ANSWER_WAIT_MS
             if (now - i.startedAt >= limit) {
                 i.state = FAILED

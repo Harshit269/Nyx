@@ -154,20 +154,20 @@ public sealed class IslandBoard : Canvas
     {
         var slot = new Slot(it, IslandTiles.Make(it, i => Opened?.Invoke(i)));
         // its buttons, inside it: take it out, and (a widget) its size
-        var remove = Badge("close", "Take " + Name(it) + " out", small: it.W == 1 && it.H == 1);
+        var remove = Badge("close", "Take " + NameOf(it) + " out", small: it.W == 1 && it.H == 1);
         remove.HorizontalAlignment = HorizontalAlignment.Right;
         remove.VerticalAlignment = VerticalAlignment.Top;
         remove.Click += (_, _) => _layout.Remove(slot.Item.Key);
         slot.Chrome.Children.Add(remove);
         if (IslandLayout.Of(it.Kind) is { Sizes.Length: > 1 })
         {
-            var size = Badge("resize", "Make " + Name(it) + " bigger or smaller");
+            var size = Badge("resize", "Make " + NameOf(it) + " bigger or smaller");
             size.HorizontalAlignment = HorizontalAlignment.Right;
             size.VerticalAlignment = VerticalAlignment.Bottom;
             size.Click += (_, _) => _layout.Resize(slot.Item.Key);
             slot.Chrome.Children.Add(size);
         }
-        System.Windows.Automation.AutomationProperties.SetName(slot, Name(it));
+        System.Windows.Automation.AutomationProperties.SetName(slot, NameOf(it));
         System.Windows.Automation.AutomationProperties.SetHelpText(slot, "Arrow keys move it, Delete takes it out.");
         slot.Edit(_editing);
         slot.PreviewMouseLeftButtonDown += (s, e) => Down(slot, e);
@@ -175,7 +175,7 @@ public sealed class IslandBoard : Canvas
         return slot;
     }
 
-    static string Name(IslandLayout.Item it) => IslandLayout.Of(it.Kind)?.Name ?? it.Name;
+    static string NameOf(IslandLayout.Item it) => IslandLayout.Of(it.Kind)?.Name ?? it.Name;
 
     /// <summary>Arrows move the focused tile a place; Delete takes it out.</summary>
     void Key(Slot slot, KeyEventArgs e)
@@ -358,10 +358,7 @@ public sealed class IslandBoard : Canvas
         if (f == _intoFolder) return;
         if (_intoFolder != null) _intoFolder.Target = false;
         _intoFolder = f;
-        if (f != null)
-        {
-            f.Target = true;
-        }
+        if (f != null) f.Target = true;
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
@@ -565,7 +562,6 @@ public sealed class IslandPanel : Grid
         s.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
         var b = new Button { Content = s, Height = 28, Padding = new Thickness(12, 0, 12, 0), FontSize = 12, Tag = 14.0, Margin = new Thickness(6, 0, 0, 0) };
         if (ink) b.Style = Theme.StyleOf("BtnInk");
-        b.Height = 28; b.Padding = new Thickness(12, 0, 12, 0); b.FontSize = 12; b.Tag = 14.0;
         System.Windows.Automation.AutomationProperties.SetName(b, text);
         b.Click += (_, _) => click();
         return b;
@@ -605,12 +601,11 @@ public sealed class IslandPanel : Grid
         return b;
     }
 
-    StackPanel Right(params UIElement[] items)
+    void Right(params UIElement[] items)
     {
         var s = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         foreach (var i in items) s.Children.Add(i);
         _head.Children.Add(s);
-        return s;
     }
 
     void ShowTiles()
@@ -808,9 +803,9 @@ public sealed class IslandPanel : Grid
             System.Windows.Automation.AutomationProperties.SetName(b, (have ? "Already added: " : "Add ") + a.Name);
             b.Click += (_, _) =>
             {
+                // (the layout says it changed, which fills this list again)
                 if (folderKey.Length > 0) _layout.AddToFolder(folderKey, app);
                 else _layout.AddApp(app);
-                FillApps(folderKey);
             };
             _appList.Children.Add(b);
         }

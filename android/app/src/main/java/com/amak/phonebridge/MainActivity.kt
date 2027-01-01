@@ -1,4 +1,4 @@
-﻿package com.amak.phonebridge
+package com.amak.phonebridge
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -60,6 +60,8 @@ class MainActivity : Activity() {
     private companion object {
         const val PICK_PICTURE = 42
         const val PICK_FILES = 43
+        const val MIC_PERM = 52
+        const val PHOTOS_PERM = 53
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -102,10 +104,10 @@ class MainActivity : Activity() {
     private lateinit var focusTitle: TextView
     private lateinit var focusSub: TextView
     private lateinit var focusChips: LinearLayout
+    private var focusKey = ""
     private var focusSetNow: TextView? = null
     private var focusSetTimes: TextView? = null
     private var focusSetDnd: TextView? = null
-    private lateinit var laptopResult: TextView
 
     private lateinit var wallThumb: ImageView
     private lateinit var pictureText: TextView
@@ -166,9 +168,11 @@ class MainActivity : Activity() {
         setContentView(root)
         buildHome()
         showTab(savedInstanceState?.getInt("tab") ?: 0)
+        updateAsked = savedInstanceState?.getLong("updateAsked") ?: 0L
         if (savedInstanceState == null) rise(pages[tab])
         handleMicStart(intent)
-        if (intent?.getBooleanExtra(ControlSwitch.EXTRA_ALLOW, false) == true) { intent.removeExtra(ControlSwitch.EXTRA_ALLOW); allowControl() }
+        handleAllowControl(intent)
+        handleLaptopSound(intent)
         if (savedInstanceState == null && Pairing.current(this) == null &&
             !getSharedPreferences("ui", MODE_PRIVATE).getBoolean("welcomed", false))
             startActivity(Intent(this, SetupActivity::class.java))
@@ -459,6 +463,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt("tab", tab)
+        outState.putLong("updateAsked", updateAsked)
     }
 
     @Deprecated("Deprecated in Java")
@@ -470,14 +475,14 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleMicStart(intent)
-        if (intent?.getBooleanExtra(ControlSwitch.EXTRA_ALLOW, false) == true) { intent.removeExtra(ControlSwitch.EXTRA_ALLOW); allowControl() }
+        handleAllowControl(intent)
+        handleLaptopSound(intent)
     }
 
     // ------------------------------------------------------------ microphone
 
-    private val MIC_PERM = 52
-    private val PHOTOS_PERM = 53
     private var photosButton: TextView? = null
+    private var callsButton: TextView? = null
 
     private fun photosLabel() = if (PhotoShare.allowed(this)) "On" else "Off"
 
@@ -504,6 +509,7 @@ class MainActivity : Activity() {
         }
         requestPermissions(perms, PHOTOS_PERM)
     }
+
     private lateinit var micButton: TextView // the microphone tile's label
 
     /** The laptop's "Use as microphone" notification was tapped: start (Nyx is on screen now, so Android allows it). */
@@ -535,6 +541,12 @@ class MainActivity : Activity() {
     private fun controlUnlockNext() = Build.VERSION.SDK_INT >= 33 && !ControlService.enabled(this) &&
         getSharedPreferences("ui", MODE_PRIVATE).getBoolean("tried_control", false)
 
+    private fun handleAllowControl(i: Intent?) {
+        if (i?.getBooleanExtra(ControlSwitch.EXTRA_ALLOW, false) != true) return
+        i.removeExtra(ControlSwitch.EXTRA_ALLOW)
+        allowControl()
+    }
+
     /** Taps from the laptop need Nyx's accessibility switch on; Android 13+ may lock it first. */
     private fun allowControl() {
         // Android's pages here carry strong warnings: say what to tap and why it's safe, and wait
@@ -550,7 +562,7 @@ class MainActivity : Activity() {
         }
         explain("Allow laptop control",
             "So you can tap and swipe on this phone from the laptop's mirror window.\n\n" +
-            "Android calls this an accessibility service and shows a strong warning. Nyx uses it only while the mirror is open, reads nothing on your screen, and switches it off again afterwards (so bank apps keep working).\n\n" +
+            "Android calls this an accessibility service and shows a strong warning. Nyx uses it only while the mirror is open and reads nothing on your screen.\n\nSome bank apps don't open while it's on. Plug the phone into the laptop once with USB debugging on, and Nyx switches it on and off by itself; else switch it off here when you're done.\n\n" +
             "On the next page, tap Nyx: control from laptop and switch it on." +
             (if (Build.VERSION.SDK_INT >= 33) " If it's greyed out, tap it once, come back here and press Unlock laptop control." else "")) {
             getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("tried_control", true).apply()
@@ -564,7 +576,7 @@ class MainActivity : Activity() {
             .setMessage(text)
             .setPositiveButton("Open settings") { _, _ -> go(); refreshMicButton() }
             .setNegativeButton("Not now", null)
-            .show()
+            .keep()
     }
 
     private fun refreshMicButton() {
@@ -607,12 +619,13 @@ class MainActivity : Activity() {
         Announce.inFront = true
         PcState.onChange = { renderPc() }
         PcState.onRefused = { toast("Control from the phone is off on the laptop: Nyx > Settings there.") }
-        PcState.onSilent = { toast("The laptop didn't answer. It needs Nyx 1.9.") }
+        PcState.onSilent = { toast("The laptop didn't answer.") }
         PcState.watch(true, false)
         renderPc()
         autoClipButton?.text = autoClipLabel()
         photosButton?.text = photosLabel()
         liveRefresh?.invoke() // back from Android's own switch for them
+        ControlSwitch.back(this)
         refreshMicButton()
         // the bridge should be on but isn't (killed, or an update stopped it): bring it back
         if (bridgeRunning()) BridgeRestart.remember(this, true)
@@ -626,6 +639,8 @@ class MainActivity : Activity() {
         renderUpdate()
         resumeUpdate()
         LaptopMedia.onChange = { renderLaptopMusic() }
+        CallSound.onChange = { renderCalls() }
+        renderCalls()
         renderLaptopMusic()
         renderLaptop()
         renderApproval()
@@ -649,6 +664,7 @@ class MainActivity : Activity() {
         PcState.watch(false)
         LinkService.onLaptopEvent = null
         LaptopMedia.onChange = null
+        CallSound.onChange = null
         Updates.onChange = null
     }
 
@@ -660,7 +676,8 @@ class MainActivity : Activity() {
     private lateinit var updateGo: TextView
     private lateinit var updateState: TextView
     private lateinit var updateAuto: TextView
-    private var updateAfterAllow = false
+    /** When you were sent to Android's "install unknown apps" switch. Kept with the screen: Android 11+ ends Nyx when you change it. */
+    private var updateAsked = 0L
 
     /** "Nyx 1.6.0 is available": on top until it's installed. */
     private fun update(): View {
@@ -716,8 +733,7 @@ class MainActivity : Activity() {
         updateState.text = when {
             r != null -> "Nyx ${r.version} is available. You have ${versionName()}."
             Updates.status.isNotEmpty() -> Updates.status
-            at > 0 -> "Nyx ${versionName()} is up to date. Last checked " +
-                java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(at)) + "."
+            at > 0 -> "Nyx ${versionName()} is up to date. Last checked " + dayAndClock(at, "d MMM") + "."
             else -> "You have Nyx ${versionName()}. The check asks GitHub for the newest version and nothing else."
         }
     }
@@ -729,10 +745,10 @@ class MainActivity : Activity() {
                 .setTitle("Let Nyx install its update")
                 .setMessage("Android asks once: on the next screen, allow Nyx to install apps. Nyx uses it only to update itself, and Android still asks you each time.")
                 .setPositiveButton("Open settings") { _, _ ->
-                    updateAfterAllow = true
+                    updateAsked = android.os.SystemClock.elapsedRealtime()
                     try {
                         startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.fromParts("package", packageName, null)))
-                    } catch (e: Exception) { updateAfterAllow = false; toast("Open Android's settings and allow Nyx to install unknown apps.") }
+                    } catch (e: Exception) { updateAsked = 0; toast("Open Android's settings and allow Nyx to install unknown apps.") }
                 }
                 .setNegativeButton("Not now", null)
                 .keep()
@@ -744,9 +760,9 @@ class MainActivity : Activity() {
 
     /** Back from Android's "install unknown apps" switch: carry on. */
     private fun resumeUpdate() {
-        if (!updateAfterAllow) return
-        updateAfterAllow = false
-        if (packageManager.canRequestPackageInstalls()) startUpdate()
+        val asked = updateAsked
+        updateAsked = 0
+        if (Updates.carryOn(asked, android.os.SystemClock.elapsedRealtime()) && packageManager.canRequestPackageInstalls()) startUpdate()
     }
 
     private lateinit var musicTile: LinearLayout
@@ -803,6 +819,7 @@ class MainActivity : Activity() {
         row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).also { it.marginStart = dp(14) })
         inner.addView(row, margins(top = 12))
         musicSeek = DotSeek(this)
+        musicSeek.ink = P.ink; musicSeek.off = (P.ink and 0xFFFFFF) or 0x38000000; musicSeek.red = P.red
         musicSeek.contentDescription = "Position in the song"
         musicSeek.onSeek = { NowPlaying.seek(it) }
         inner.addView(musicSeek, margins(top = 8))
@@ -857,8 +874,10 @@ class MainActivity : Activity() {
         musicCap.text = (if (NowPlaying.fromPhone) "Playing on this phone" else "Playing on your laptop").uppercase()
         musicTitle.text = s.title
         musicArtist.text = listOf(s.artist, s.app).filter { it.isNotEmpty() }.joinToString(" · ")
-        if (s.art != null) musicArt.setImageBitmap(s.art) else { musicArt.setImageResource(R.drawable.ic_speaker); musicArt.scaleType = ImageView.ScaleType.CENTER }
-        if (s.art != null) musicArt.scaleType = ImageView.ScaleType.CENTER_CROP
+        if (s.art != null) { musicArt.setImageBitmap(s.art); musicArt.scaleType = ImageView.ScaleType.CENTER_CROP }
+        else { musicArt.setImageResource(R.drawable.ic_speaker); musicArt.scaleType = ImageView.ScaleType.CENTER }
+        // the icon is drawn in white, which a light card swallows
+        musicArt.imageTintList = if (s.art != null) null else ColorStateList.valueOf(P.ink)
         // the cover's own colours behind: tiny and stretched is a soft blur that costs nothing
         if (musicArtShown !== s.art) {
             musicArtShown = s.art
@@ -870,10 +889,7 @@ class MainActivity : Activity() {
             val soft = if (s.art == null) P.text2 else (P.ink and 0xFFFFFF) or 0xB8000000.toInt()
             musicCap.setTextColor(soft)
             musicArtist.setTextColor(soft)
-            musicSeek.off = (P.ink and 0xFFFFFF) or 0x38000000
         }
-        musicSeek.ink = P.ink
-        musicSeek.red = P.red
         musicSeek.length = s.length
         musicSeek.canSeek = s.canSeek
         musicSeek.pos = s.now()
@@ -931,9 +947,7 @@ class MainActivity : Activity() {
             toast("Not linked yet. Once the laptop is linked, you can pick Wi-Fi or the USB cable here.")
             return
         }
-        // a Nyx sheet from the bottom: same tiles, an icon per way, a red dot on the one in use
-        val dialog = android.app.Dialog(this)
-        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        // an icon per way, a red dot on the one in use
         val sheet = tile()
         sheet.addView(caption("Link to the laptop"))
         fun option(icon: Int, title: String, sub: String, kind: String) {
@@ -962,7 +976,7 @@ class MainActivity : Activity() {
                 row.addView(dot, LinearLayout.LayoutParams(dp(9), dp(9)).also { it.marginStart = dp(10) })
             }
             row.setOnClickListener {
-                dialog.dismiss()
+                openSheet?.dismiss()
                 if (current) return@setOnClickListener
                 svc.send(org.json.JSONObject().put("t", "link_prefer").put("kind", kind))
                 Requests.add("link_" + kind, if (kind == "usb") "Switch to USB cable" else "Switch to Wi-Fi")
@@ -973,18 +987,7 @@ class MainActivity : Activity() {
         }
         option(R.drawable.ic_wifi, "Wi-Fi", "Links by itself on the same Wi-Fi", "wifi")
         option(R.drawable.ic_plug, "USB cable", "Through the cable, steady and fast", "usb")
-        val frame = android.widget.FrameLayout(this)
-        frame.setPadding(dp(12), 0, dp(12), dp(16))
-        frame.addView(sheet)
-        dialog.setContentView(frame)
-        dialog.window?.let { w ->
-            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
-            w.setGravity(Gravity.BOTTOM)
-            w.setLayout(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            w.setWindowAnimations(android.R.style.Animation_InputMethod) // slides up from the bottom
-        }
-        dialog.show()
-        dialogs.add(dialog)
+        showSheet(sheet)
     }
 
     private fun hero(): View {
@@ -1276,9 +1279,6 @@ class MainActivity : Activity() {
             t.addView(r, margins(top = if (n == 0) 14 else 18))
         }
         t.addView(focusRow(), margins(top = 20))
-        laptopResult = text("", 13f, P.text2)
-        laptopResult.visibility = View.GONE
-        t.addView(laptopResult, margins(top = 12))
         return t
     }
 
@@ -1316,7 +1316,11 @@ class MainActivity : Activity() {
     private fun renderFocus() {
         if (!::focusChips.isInitialized) return
         val f = PcState.focus
-        focusChips.removeAllViews()
+        // this runs at every update from the laptop: a button rebuilt under a finger loses its tap,
+        // so they're only made anew when they'd be different ones
+        val key = if (f.on) "on, by phone: ${f.byPhone}" else "${FocusTimes.first(this)}|${FocusTimes.second(this)}"
+        val anew = key != focusKey
+        if (anew) { focusKey = key; focusChips.removeAllViews() }
         fun chip(label: String, say: String, run: () -> Unit) {
             val b = button(label, primary = false, small = true)
             b.contentDescription = say
@@ -1327,11 +1331,13 @@ class MainActivity : Activity() {
         if (!f.on) {
             focusTitle.text = "Focus"
             focusSub.text = "No pop-ups from this phone on the laptop. Hold a time to change it."
-            for ((which, m) in listOf(0 to FocusTimes.first(this), 1 to FocusTimes.second(this))) {
-                chip(FocusTimes.short(m), "Focus for " + FocusDial.label(m)) { PcState.setFocus(true, m) }
-                focusChips.getChildAt(focusChips.childCount - 1).setOnLongClickListener { focusSheet(editing = which); true }
+            if (anew) {
+                for ((which, m) in listOf(0 to FocusTimes.first(this), 1 to FocusTimes.second(this))) {
+                    chip(FocusTimes.short(m), "Focus for " + FocusDial.label(m)) { PcState.setFocus(true, m) }
+                    focusChips.getChildAt(focusChips.childCount - 1).setOnLongClickListener { focusSheet(editing = which); true }
+                }
+                chip("More", "Choose how long") { focusSheet() }
             }
-            chip("More", "Choose how long") { focusSheet() }
         } else {
             focusTitle.text = when {
                 f.byPhone -> "Focus with Do Not Disturb"
@@ -1340,12 +1346,10 @@ class MainActivity : Activity() {
             }
             focusSub.text = (if (f.held == 0) "Nothing has come in yet" else if (f.held == 1) "1 pop-up held back on the laptop" else "${f.held} pop-ups held back on the laptop") +
                 (if (f.byPhone) " · ends with Do Not Disturb" else "")
-            if (!f.byPhone) chip("End", "End focus") { PcState.setFocus(false) }
+            if (anew && !f.byPhone) chip("End", "End focus") { PcState.setFocus(false) }
         }
         focusTitle.setTextColor(if (f.on) P.red else P.ink)
         renderFocusSettings()
-        // like the controls above: faded while no laptop is linked
-        (focusChips.parent as? View)?.alpha = if (LinkService.linkKind.isEmpty()) 0.38f else 1f
     }
 
     /** Focus in Settings: start it (with the dial), the Home buttons' lengths, and Do Not Disturb. */
@@ -1376,9 +1380,8 @@ class MainActivity : Activity() {
 
     /** "5:40 PM" today, "Sun 9:00 AM" on another day. */
     private fun untilText(ms: Long): String {
-        val time = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(ms))
-        return if (android.text.format.DateUtils.isToday(ms)) time
-        else java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault()).format(java.util.Date(ms)) + " " + time
+        return if (android.text.format.DateUtils.isToday(ms)) clock(ms)
+        else java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault()).format(java.util.Date(ms)) + " " + clock(ms)
     }
 
     private fun renderFocusSettings() {
@@ -1512,6 +1515,7 @@ class MainActivity : Activity() {
         Shortcut("webcam", "Webcam", R.drawable.ic_camera, "The laptop uses this camera", "Camera and sound", true) { startWebcam() },
         Shortcut("mic", "Microphone", R.drawable.ic_mic, "The laptop hears through this phone", "Camera and sound", false) { toggleMic() },
         Shortcut("sound", "Sound on laptop", R.drawable.ic_speaker, "Play this phone through its speakers", "Camera and sound", false) { toggleSound() },
+        Shortcut("listen", "Laptop sound here", R.drawable.ic_laptop, "This phone as the laptop's speaker", "Camera and sound", false) { laptopSound() },
         Shortcut("show", "Show screen", R.drawable.ic_phone, "Mirror this phone on the laptop", "Screen", true) { open(MirrorStartActivity::class.java) },
         Shortcut("screen", "Second screen", R.drawable.ic_monitor, "More room for the laptop", "Screen", true) { open(ScreenActivity::class.java) },
     ) }
@@ -1677,6 +1681,8 @@ class MainActivity : Activity() {
 
     /** A Nyx sheet from the bottom (it scrolls when the phone is too short for it). */
     private fun showSheet(sheet: View): android.app.Dialog {
+        // two quick taps open it twice: only the last one stays, as a sheet below it couldn't be closed by its own buttons
+        openSheet?.dismiss()
         val dialog = android.app.Dialog(this)
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val scroll = ScrollView(this)
@@ -1704,6 +1710,52 @@ class MainActivity : Activity() {
     private fun toggleSound() {
         if (AudioShareService.running) AudioShareService.instance?.finish(tell = true)
         else startActivity(Intent(this, AudioStartActivity::class.java))
+    }
+
+    /** The laptop's sound on this phone: starts it, or shows what plays where, with Stop. */
+    private fun laptopSound() {
+        if (LaptopSpeaker.on && LaptopSpeaker.listening) { laptopSoundSheet(); return }
+        if (LinkService.linkKind.isEmpty()) { toast("The laptop isn't linked right now."); return }
+        if (LinkService.linkKind == "Bluetooth") { toast("This needs Wi-Fi: Bluetooth is too slow for it."); return }
+        LaptopSpeaker.listen(this, true)
+        laptopSoundSheet()
+    }
+
+    private fun handleLaptopSound(i: Intent?) {
+        if (i?.getBooleanExtra(LaptopSpeaker.OPEN, false) != true) return
+        i.removeExtra(LaptopSpeaker.OPEN)
+        if (LaptopSpeaker.on) laptopSoundSheet()
+    }
+
+    private fun laptopSoundSheet() {
+        val sheet = tile()
+        sheet.addView(caption("Laptop sound here"))
+        val sub = text("", 13f, P.text2)
+        sheet.addView(sub, margins(top = 6))
+        val list = LinearLayout(this)
+        list.orientation = LinearLayout.VERTICAL
+        sheet.addView(list, margins(top = 8))
+        val stop = button("Stop", primary = false)
+        stop.setOnClickListener { LaptopSpeaker.listen(this, false); openSheet?.dismiss() }
+        sheet.addView(stop, LinearLayout.LayoutParams(-1, dp(48)).also { it.topMargin = dp(12) })
+        val dialog = showSheet(sheet)
+        val show = {
+            val s = LaptopSpeaker.state
+            if (!LaptopSpeaker.on) dialog.dismiss()
+            else {
+                sub.text = when {
+                    s == null -> "Starting on the laptop…"
+                    !s.split -> "This laptop's Windows can't tell programs apart, so everything plays on both."
+                    s.apps.isEmpty() -> "What you play on the laptop is heard here now. Each program shows up below, to keep it there instead."
+                    else -> "Tap a program to change where it plays. Calls stay on the laptop, with its microphone."
+                }
+                list.removeAllViews()
+                for (app in s?.apps ?: emptyList()) valueOf(row(R.drawable.ic_speaker, app.name, app.where) { LaptopSpeaker.choose(app, app.next) }.also { list.addView(it) }, app.choice)
+            }
+        }
+        dialog.setOnDismissListener { LaptopSpeaker.watchers.remove(show) }
+        LaptopSpeaker.watchers.add(show)
+        show()
     }
 
     private fun looks(): View {
@@ -1949,6 +2001,7 @@ class MainActivity : Activity() {
             val go = button("Unpair all", primary = true)
             go.setOnClickListener {
                 Pairing.forgetAll(this)
+                CallWire.sendHome()
                 LinkService.instance?.dropLink()
                 openSheet?.dismiss()
                 toast("Unpaired. A laptop has to pair again to link.")
@@ -1982,7 +2035,10 @@ class MainActivity : Activity() {
         autoClipButton = valueOf(auto, autoClipLabel())
         val photos = row(R.drawable.ic_image, "Photos on laptop", "Your albums, as small previews") { togglePhotos() }
         photosButton = valueOf(photos, photosLabel())
+        val calls = row(R.drawable.ic_phone, "Calls on laptop", "Talk through its mic and speakers") { callSheet() }
+        callsButton = valueOf(calls, CallSound.label(CallSound.state(CallSound.wanted, CallSound.look(this))))
         val t = group("Sharing", listOf(
+            calls,
             photos,
             auto
         ))
@@ -1991,6 +2047,44 @@ class MainActivity : Activity() {
         controlButton.setOnClickListener { allowControl() }
         t.addView(controlButton, LinearLayout.LayoutParams(-1, dp(44)).also { it.topMargin = dp(10) })
         return t
+    }
+
+    private fun renderCalls() {
+        callsButton?.text = CallSound.label(CallSound.state(CallSound.wanted, CallSound.look(this)))
+    }
+
+    /** Calls on the laptop: what's missing, if anything, and the button that fixes it. */
+    private fun callSheet() {
+        val s = CallSound.state(CallSound.wanted, CallSound.look(this))
+        val debugging = android.provider.Settings.Global.getInt(contentResolver, android.provider.Settings.Global.ADB_ENABLED, 0) == 1
+        val sheet = tile()
+        sheet.addView(caption("Calls on laptop"))
+        sheet.addView(text(CallSound.words(s, CallSound.laptop, LinkService.linkKind.isNotEmpty(), debugging), 15f, P.ink), margins(top = 10))
+        val (label, act) = when (s) {
+            CallSound.State.OFF -> "Turn it on" to {
+                LinkService.instance?.send(org.json.JSONObject().put("t", "call_sound_on"))
+                toast("Now on the laptop: Nyx shows its Calls page. Press Turn on there.")
+            }
+            CallSound.State.PLUG_IN -> (if (debugging) "" else "Open settings") to {
+                try { startActivity(Intent(android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS)) } catch (e: Exception) { toast("Open Android's settings, then About phone.") }
+            }
+            CallSound.State.NOT_ALLOWED -> "Allow" to { open(SetupActivity::class.java) }
+            CallSound.State.BLUETOOTH_OFF, CallSound.State.NOT_PAIRED, CallSound.State.NOT_CONNECTED -> "Bluetooth settings" to { bluetoothSettings() }
+            else -> "" to {}
+        }
+        if (label.isNotEmpty()) {
+            val go = button(label, primary = true)
+            go.setOnClickListener { openSheet?.dismiss(); act() }
+            sheet.addView(go, LinearLayout.LayoutParams(-1, dp(48)).also { it.topMargin = dp(18) })
+        }
+        val close = button("Close", primary = false)
+        close.setOnClickListener { openSheet?.dismiss() }
+        sheet.addView(close, LinearLayout.LayoutParams(-1, dp(48)).also { it.topMargin = dp(if (label.isEmpty()) 18 else 8) })
+        showSheet(sheet)
+    }
+
+    private fun bluetoothSettings() {
+        try { startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)) } catch (e: Exception) { toast("Open Settings, then Bluetooth.") }
     }
 
     /** The picture the laptop shows on its phone card, with the two ways to set it. */
@@ -2054,7 +2148,6 @@ class MainActivity : Activity() {
         seg.orientation = LinearLayout.HORIZONTAL
         seg.setPadding(dp(3), dp(3), dp(3), dp(3))
         seg.background = rounded(P.tile2, 0, 18)
-        seg.visibility = View.GONE
         fun segItem(label: String, days: Int): TextView {
             val t = text(label, 12f, P.ink, bold = true)
             t.gravity = Gravity.CENTER
@@ -2078,7 +2171,7 @@ class MainActivity : Activity() {
             refresh.animate().rotationBy(360f).setDuration(600).start()
             if (LinkService.instance?.requestPowerLog() != true) toast("The laptop isn't linked right now, so this is the last saved log.")
         }
-        refresh.visibility = View.GONE
+        logTools = listOf(seg, refresh)
         head.addView(refresh, LinearLayout.LayoutParams(dp(36), dp(36)))
         logMore = text("Show all", 13f, P.ink, bold = true)
         logMore.gravity = Gravity.CENTER_VERTICAL
@@ -2086,8 +2179,6 @@ class MainActivity : Activity() {
         logMore.setOnClickListener {
             logOpen = !logOpen
             if (!logOpen) { logDays = 1; paintSeg() }
-            seg.visibility = if (logOpen) View.VISIBLE else View.GONE
-            refresh.visibility = seg.visibility
             logMore.text = if (logOpen) "Less" else "Show all"
             lastLogKey = ""
             renderLaptop()
@@ -2103,6 +2194,7 @@ class MainActivity : Activity() {
     private var logDays = 1
     private var logOpen = false
     private lateinit var logMore: TextView
+    private lateinit var logTools: List<View>
     private var lastLogKey = ""
     private lateinit var segToday: TextView
     private lateinit var segWeek: TextView
@@ -2170,12 +2262,12 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private val timeFmt = java.text.SimpleDateFormat("EEE d MMM, HH:mm", java.util.Locale.getDefault())
+    /** "5:40 PM" or "17:40": whichever the phone is set to. */
+    private fun clock(ms: Long): String = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(ms))
 
-    /** The name the laptop lists this phone by (what its beacon announces). */
-    private fun myName(): String = try {
-        Settings.Global.getString(contentResolver, "device_name")?.takeIf { it.isNotBlank() }
-    } catch (e: Exception) { null } ?: (Build.MANUFACTURER + " " + Build.MODEL) // the same as LinkService.deviceName
+    /** "Sun 14 Dec, 5:40 PM" */
+    private fun dayAndClock(ms: Long, day: String = "EEE d MMM"): String =
+        java.text.SimpleDateFormat(day, java.util.Locale.getDefault()).format(java.util.Date(ms)) + ", " + clock(ms)
 
     private fun renderLaptop() {
         if (!::heroName.isInitialized) return
@@ -2200,11 +2292,11 @@ class MainActivity : Activity() {
             running && (LinkService.status.startsWith("error") || LinkService.status == "Bluetooth is off") && cur != null ->
                 LinkService.status.replaceFirstChar { it.uppercase() } + ". Wi-Fi and USB still link by themselves."
             !running -> "Turn the bridge on so your laptop can reach this phone."
-            pairLeft > 0 -> "For ${pairLeft / 1000 + 1} more seconds. On the laptop, press Pair next to \"${myName()}\" and check both show the same code."
+            pairLeft > 0 -> "For ${pairLeft / 1000 + 1} more seconds. On the laptop, press Pair next to \"${LinkService.deviceName(this)}\" and check both show the same code."
             // first time: the next step happens on the laptop, so say exactly what to do there
-            cur == null -> "Now go to your laptop. Open Nyx there (no Nyx yet? get it at harshit269.github.io/Nyx) and press Pair next to \"${myName()}\". Keep both on the same Wi-Fi."
+            cur == null -> "Now go to your laptop. Open Nyx there (no Nyx yet? get it at harshit269.github.io/Nyx) and press Pair next to \"${LinkService.deviceName(this)}\". Keep both on the same Wi-Fi."
             else -> cur.second.optLong("last_seen", 0).let {
-                if (it > 0) "Last seen " + timeFmt.format(java.util.Date(it)) + ". Links by itself on the same Wi-Fi or your hotspot."
+                if (it > 0) "Last seen " + dayAndClock(it) + ". Links by itself on the same Wi-Fi or your hotspot."
                 else "Links by itself when both are on the same Wi-Fi."
             }
         }
@@ -2239,11 +2331,14 @@ class MainActivity : Activity() {
         renderFocusSettings()
 
         val log = cur?.second?.optJSONArray("power_log")
+        // half of Home has no room for the switch and refresh beside "Less", nor for a time beside its words
+        val narrow = !wide && HomeCards.rows(homeCards()).any { r -> r.size > 1 && r.any { it.id == "log" } }
         // this runs every second: only rebuild the list when it would look different
-        val key = "$logDays|${startOfToday()}|${cur == null}|${log?.toString()?.hashCode()}"
+        val key = "$logDays|$narrow|${startOfToday()}|${cur == null}|${android.text.format.DateFormat.is24HourFormat(this)}|${log?.toString()?.hashCode()}"
         if (key == lastLogKey) return
         lastLogKey = key
         logList.removeAllViews()
+        for (v in logTools) v.visibility = if (logOpen && !narrow) View.VISIBLE else View.GONE
         logMore.visibility = if (log == null || log.length() == 0) View.GONE else View.VISIBLE
         if (log == null || log.length() == 0) {
             logList.addView(text(
@@ -2266,23 +2361,21 @@ class MainActivity : Activity() {
             val (label, _) = labelOf(last.optString("kind"))
             logList.addView(text(
                 (if (logDays == 1) "Nothing yet today." else "Nothing in the last 7 days.") +
-                    " Last: " + label.lowercase() + ", " + timeFmt.format(java.util.Date(last.optLong("time"))) + ".",
+                    " Last: " + label.lowercase() + ", " + dayAndClock(last.optLong("time")) + ".",
                 14f, P.text2), margins(top = 4, bottom = 4))
             return
         }
-        val hourFmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
         val n = minOf(items.size, if (!logOpen) 3 else if (logDays == 1) 12 else 30)
         for (i in 0 until n) {
             val item = items[i]
             val (label, red) = labelOf(item.optString("kind"))
             val time = item.optLong("time")
-            val shown = if (time >= today) hourFmt.format(java.util.Date(time)) else timeFmt.format(java.util.Date(time))
-            logList.addView(logRow(label, shown, red, first = i == 0, last = i == n - 1))
+            logList.addView(logRow(label, if (time >= today) clock(time) else dayAndClock(time), red, first = i == 0, last = i == n - 1, narrow))
         }
     }
 
     /** One timeline entry: a dot on a thin rail, what happened, and when. */
-    private fun logRow(label: String, time: String, red: Boolean, first: Boolean, last: Boolean): View {
+    private fun logRow(label: String, time: String, red: Boolean, first: Boolean, last: Boolean, narrow: Boolean): View {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
@@ -2300,9 +2393,11 @@ class MainActivity : Activity() {
             }
         }
         row.addView(rail, LinearLayout.LayoutParams(dp(18), dp(46)))
-        row.addView(text(label, 15f, if (red) P.red else P.ink, bold = first),
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).also { it.marginStart = dp(12) })
-        row.addView(text(time, 13f, P.text2))
+        val words = LinearLayout(this)
+        words.orientation = LinearLayout.VERTICAL
+        words.addView(text(label, 15f, if (red) P.red else P.ink, bold = first))
+        row.addView(words, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).also { it.marginStart = dp(12) })
+        (if (narrow) words else row).addView(text(time, 13f, P.text2))
         return row
     }
 
@@ -2322,7 +2417,10 @@ class MainActivity : Activity() {
         if (missing.isNotEmpty()) {
             val tried = ui.getBoolean("tried_perms", false)
             items += if (restricted && tried)
-                SetupItem("Permissions", "${missing.size} blocked by Android. In App info, tap ⋮ (top right) > Allow restricted settings, then come back.", "App info") { openAppInfo() }
+                SetupItem("Permissions", "${missing.size} blocked by Android. In App info, tap ⋮ (top right) > Allow restricted settings, then come back.", "App info") {
+                    ui.edit().putBoolean("tried_perms", false).apply() // back from there, Allow is here again
+                    openAppInfo()
+                }
             else SetupItem("Permissions", "${missing.size} still needed for calls, texts and contacts.", "Allow") {
                 ui.edit().putBoolean("tried_perms", true).apply()
                 requestPermissions(neededPerms(), 1)
@@ -2331,7 +2429,10 @@ class MainActivity : Activity() {
         if (!notifAccess()) {
             val tried = ui.getBoolean("tried_notif", false)
             items += if (restricted && tried)
-                SetupItem("Notification access", "If Android said it's restricted: App info > ⋮ > Allow restricted settings, then turn it on.", "App info") { openAppInfo() }
+                SetupItem("Notification access", "If Android said it's restricted: App info > ⋮ > Allow restricted settings, then turn it on.", "App info") {
+                    ui.edit().putBoolean("tried_notif", false).apply()
+                    openAppInfo()
+                }
             else SetupItem("Notification access", "So your notifications show on the laptop.", "Turn on") {
                 ui.edit().putBoolean("tried_notif", true).apply()
                 startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -2436,7 +2537,7 @@ class MainActivity : Activity() {
         t.addView(i, LinearLayout.LayoutParams(dp(52), dp(52)))
         t.addView(text(label, 12f, if (danger) P.red else P.text2).also {
             it.gravity = Gravity.CENTER; it.maxLines = 2
-            it.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, minOf(it.textSize, dpf(15f))) // five in a row: "Restart" mustn't break
+            it.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, minOf(it.textSize, dpf(15f))) // also with big letters "Restart" mustn't break
         }, wrap(top = 8))
         pressable(t)
         return t
@@ -2587,7 +2688,7 @@ class MainActivity : Activity() {
         when {
             !ClipAuto.canReadLogs(this) -> android.app.AlertDialog.Builder(this)
                 .setTitle("Set up on the laptop first")
-                .setMessage("Android 10 and newer don't let apps see the clipboard in the background. To send copies by themselves, plug this phone into the laptop by USB (with USB debugging on), then on the laptop open Nyx > Settings > Set up automatic clipboard.\n\nThat lets Nyx read the phone's system log, where Android notes each copy. Nyx looks only for that note.")
+                .setMessage("Android 10 and newer don't let apps see the clipboard in the background. To send copies by themselves, plug this phone into the laptop by USB (with USB debugging on), then on the laptop open Nyx > Settings > Sharing > Automatic clipboard > Set up.\n\nThat lets Nyx read the phone's system log, where Android notes each copy. Nyx looks only for that note.")
                 .setPositiveButton("OK", null)
                 .keep()
             !ClipAuto.canOverlay(this) -> android.app.AlertDialog.Builder(this)
@@ -2636,23 +2737,21 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == PICK_FILES && resultCode == RESULT_OK && data != null) {
+            val svc = LinkService.instance ?: run { toast("The laptop isn't linked right now."); return }
             val uris = mutableListOf<android.net.Uri>()
             data.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
             if (uris.isEmpty()) data.data?.let { uris.add(it) }
             if (uris.size > 50) toast("The first 50 are sent. Send the rest after.")
             // opening one from a cloud drive can take a while: not on the screen's own thread
             kotlin.concurrent.thread(name = "pick") {
-                val files = uris.take(50).mapNotNull { FileShare.open(this, it) }
+                val chosen = uris.take(50)
+                val files = chosen.mapNotNull { FileShare.open(this, it) }
                 runOnUiThread {
                     if (files.isEmpty()) { toast("Couldn't open that file."); return@runOnUiThread }
-                    for (f in files) Requests.add("file:" + f.name, "Send " + f.name)
+                    if (files.size < chosen.size) toast("${chosen.size - files.size} of them couldn't be opened.")
+                    for (f in files) Requests.add("file:" + f.id, "Send " + f.name)
                     renderRequests()
-                    LinkService.instance?.sendFiles(files) { problem ->
-                        if (problem != null) {
-                            for (f in files) Requests.finish("file:" + f.name, ok = false, msg = problem)
-                            renderRequests()
-                        }
-                    }
+                    svc.sendFiles(files)
                 }
             }
             return
@@ -2668,12 +2767,6 @@ class MainActivity : Activity() {
                 if (ok) LinkService.instance?.sendWallpaper()
             }
         }.start()
-    }
-
-    /** The line under the controls: hidden until there's something to say. */
-    private fun showResult(msg: String) {
-        laptopResult.text = msg
-        laptopResult.visibility = if (msg.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun openAppInfo() {
@@ -2713,9 +2806,9 @@ class MainActivity : Activity() {
         val macs = cur.second.optJSONArray("macs")
         if (macs == null || macs.length() == 0) { toast("Link to the laptop once more so Nyx can learn how to wake it."); return }
         val bcast = cur.second.optJSONArray("bcast") ?: org.json.JSONArray()
-        // done when the laptop links up again; the card says so if it doesn't within a while
         // a laptop that just fell asleep can still look linked: ask it to answer instead of trusting that
         if (LinkService.linkKind.isNotEmpty()) LinkService.instance?.requestPowerLog()
+        // done when the laptop links up again; the card says so if it doesn't within a while
         if (Requests.items.none { it.kind == "wake" && it.state == Requests.WAITING }) Requests.add("wake", "Wake")
         renderRequests()
         Thread {
@@ -2728,34 +2821,10 @@ class MainActivity : Activity() {
 
     private fun onLaptopEvent(e: org.json.JSONObject) {
         when (e.optString("t")) {
-            "pc_result" -> {
-                val action = e.optString("action")
-                if (action.startsWith("link_") && !e.optBoolean("ok")) { Requests.finish(action, false, e.optString("msg")); renderRequests(); return }
-                if (action == "cancel") {
-                    // the countdown was stopped: say so on the restart / shut down line
-                    Requests.items.lastOrNull { it.kind == "restart" || it.kind == "shutdown" }?.let {
-                        it.cancelUntil = 0
-                        it.msg = if (e.optBoolean("ok")) "Cancelled." else e.optString("msg")
-                    }
-                } else Requests.finish(action, e.optBoolean("ok"), e.optString("msg"))
-                renderRequests()
-            }
-            "power_log" -> {
-                // only an awake laptop answers
-                if (Requests.finish("wake", true, "The laptop is awake.")) renderRequests()
-                renderLaptop()
-            }
+            "pc_result", "file_done" -> renderRequests()
+            "power_log" -> { renderRequests(); renderLaptop() }
             "approval" -> renderApproval()
-            "file_done" -> {
-                Requests.finish("file:" + e.optString("name"), e.optBoolean("ok"), if (e.optBoolean("ok")) "Sent." else e.optString("msg"))
-                renderRequests()
-            }
             "link" -> {
-                if (e.optString("kind").isNotEmpty()) Requests.finish("wake", true, "The laptop is awake.")
-                when (e.optString("kind")) {
-                    "USB" -> Requests.finish("link_usb", true, "Linked over the USB cable.")
-                    "Wi-Fi" -> Requests.finish("link_wifi", true, "Linked over Wi-Fi.")
-                }
                 renderRequests()
                 renderLaptop()
                 if (e.optString("kind").isNotEmpty()) LinkService.instance?.requestPowerLog()

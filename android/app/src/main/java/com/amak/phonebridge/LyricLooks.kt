@@ -141,11 +141,13 @@ class LyricStage(c: Context) : View(c) {
     private var last = 0L
     private var coverShader: BitmapShader? = null
 
+    /** Each line's words, worked out once for the song and not on every frame. */
+    private var byLine: List<List<Pair<String, Int>>> = emptyList()
     // Stage: every word of the song in one row of time
     private var all: List<Pair<String, Int>> = emptyList()
     private var at = -1.5
     private var quiet = 1.0
-    // Orbit / River: the beat, made from the words when there's no sound to hear
+    // Orbit: the beat, made from the words when there's no sound to hear
     private var pulse = 0.0
     private var lastWord = -1
     private var said = -2
@@ -157,7 +159,8 @@ class LyricStage(c: Context) : View(c) {
     private var dotsSize = 0
 
     private fun reset() {
-        all = lyrics?.takeIf { it.timed }?.lines?.flatMap { LyricLooks.words(it) } ?: emptyList()
+        byLine = lyrics?.takeIf { it.timed }?.lines?.map { LyricLooks.words(it) } ?: emptyList()
+        all = byLine.flatten()
         at = -1.5; quiet = 1.0; dotsLine = -2
     }
 
@@ -286,7 +289,7 @@ class LyricStage(c: Context) : View(c) {
             val i = l.at(ms)
             if (i >= 0) {
                 var lastStart = -1
-                for ((_, s) in LyricLooks.words(l.lines[i])) if (s <= ms) lastStart = s
+                for ((_, s) in byLine[i]) if (s <= ms) lastStart = s
                 if (lastStart >= 0 && lastStart != lastWord) { lastWord = lastStart; if (ms - lastStart < 300) pulse = 1.0 }
             }
         }
@@ -371,7 +374,7 @@ class LyricStage(c: Context) : View(c) {
         val i = line(ms)
         val l = lyrics ?: return
         if (i < 0) return
-        val bottom = wordsIn(c, LyricLooks.words(l.lines[i]), RectF(w * 0.06f, cy + side / 2 + 16 * d, w * 0.94f, cy + side / 2 + 16 * d + h * 0.26f), min(w * 0.075f, 30 * d), ms, bold)
+        val bottom = wordsIn(c, byLine[i], RectF(w * 0.06f, cy + side / 2 + 16 * d, w * 0.94f, cy + side / 2 + 16 * d + h * 0.26f), min(w * 0.075f, 30 * d), ms, bold)
         if (i + 1 < l.lines.size) {
             p.typeface = Typeface.DEFAULT; p.textSize = min(w * 0.045f, 17 * d); p.color = 0x73FFFFFF
             val t = l.lines[i + 1].text
@@ -412,20 +415,18 @@ class LyricStage(c: Context) : View(c) {
         c.drawCircle(cx, cy, r, p)
         p.style = Paint.Style.FILL
         val i = line(ms)
-        val l = lyrics ?: return
         if (i < 0) return
         val box = if (wide) RectF(w * 0.05f, h * 0.15f, cx - r * 1.9f, h * 0.85f) else RectF(w * 0.07f, cy + r * 1.9f, w * 0.93f, h * 0.97f)
-        wordsIn(c, LyricLooks.words(l.lines[i]), box, min(box.width() * 0.09f, 30 * d), ms, bold, caps = true)
+        wordsIn(c, byLine[i], box, min(box.width() * 0.09f, 30 * d), ms, bold, caps = true)
     }
 
     // ------------------------------------------------------------ Dots
 
     private fun dots(c: Canvas, w: Float, h: Float, ms: Long) {
         val i = line(ms)
-        val l = lyrics
         if (i != dotsLine || dotsSize != w.toInt() * 10000 + h.toInt()) {
             dotsLine = i; dotsSize = w.toInt() * 10000 + h.toInt()
-            dotsWords = if (l != null && i >= 0) layDots(LyricLooks.words(l.lines[i]), w, h) else emptyList()
+            dotsWords = if (i >= 0) layDots(byLine[i], w, h) else emptyList()
         }
         val cell = dotsCell
         // the panel: every dot, faintly
@@ -514,13 +515,9 @@ class LyricStage(c: Context) : View(c) {
 
     // ------------------------------------------------------------ Clock
 
-    private val digits = mapOf(
-        '0' to "01110 10001 10011 10101 11001 10001 01110", '1' to "00100 01100 00100 00100 00100 00100 01110",
-        '2' to "01110 10001 00001 00010 00100 01000 11111", '3' to "11110 00001 00001 01110 00001 00001 11110",
-        '4' to "00010 00110 01010 10010 11111 00010 00010", '5' to "11111 10000 11110 00001 00001 10001 01110",
-        '6' to "00110 01000 10000 11110 10001 10001 01110", '7' to "11111 00001 00010 00100 01000 01000 01000",
-        '8' to "01110 10001 10001 01110 10001 10001 01110", '9' to "01110 10001 10001 01111 00001 00010 01100",
-        ':' to "00000 00100 00100 00000 00100 00100 00000")
+    /** The app's own dot digits, but with a rounder 3 and a thinner colon. */
+    private val digits = DotTextView.GLYPHS + mapOf('3' to "11110 00001 00001 01110 00001 00001 11110".split(' '),
+        ':' to "00000 00100 00100 00000 00100 00100 00000".split(' '))
 
     private fun clockLook(c: Canvas, w: Float, h: Float, ms: Long) {
         val cal = Calendar.getInstance()
@@ -531,7 +528,7 @@ class LyricStage(c: Context) : View(c) {
         var x = (w - (text.length * 6 - 1) * cell) / 2
         val y0 = h * 0.2f
         for (ch in text) {
-            val rowsOf = digits[ch]?.split(' ') ?: continue
+            val rowsOf = digits[ch] ?: continue
             for ((ry, row) in rowsOf.withIndex()) for ((rx, v) in row.withIndex()) {
                 p.color = if (v == '1') 0xFFF2F2F2.toInt() else 0x14FFFFFF
                 c.drawCircle(x + rx * cell + cell / 2, y0 + ry * cell + cell / 2, cell * 0.36f, p)
@@ -544,8 +541,8 @@ class LyricStage(c: Context) : View(c) {
         val sw = p.measureText(song).coerceAtMost(w * 0.9f)
         c.drawText(song, 0, song.length, (w - sw) / 2, under + 30 * d, p)
         val i = line(ms)
-        val l = lyrics ?: return
-        if (i >= 0) wordsIn(c, LyricLooks.words(l.lines[i]), RectF(w * 0.06f, under + 46 * d, w * 0.94f, h * 0.92f), min(w * 0.065f, 26 * d), ms, bold)
+        if (lyrics == null) return
+        if (i >= 0) wordsIn(c, byLine[i], RectF(w * 0.06f, under + 46 * d, w * 0.94f, h * 0.92f), min(w * 0.065f, 26 * d), ms, bold)
         p.color = accent; p.alpha = (255 * (if (moves && playing()) 0.4 + 0.6 * (0.5 + 0.5 * sin(clock * 2.4)) else 0.8)).toInt()
         c.drawCircle(w / 2, h * 0.95f, 3.5f * d, p)
     }

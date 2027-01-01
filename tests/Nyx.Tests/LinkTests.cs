@@ -30,6 +30,17 @@ public class LinkTests : IDisposable
         try { Directory.Delete(_dir, true); } catch { }
     }
 
+    /// <summary>With two phones on cables the call helper goes to the linked one only.</summary>
+    [Fact]
+    public async Task A_phone_says_which_one_it_is_before_anything_else()
+    {
+        using var phone = new FakePhone("phone-1", _secret);
+        Assert.Equal("phone-1", await BridgeClient.WhoAsync(phone.EndPoint));
+        using var other = new FakePhone("phone-1", _secret, FakePhone.Mode.Garbage);
+        Assert.Equal("", await BridgeClient.WhoAsync(other.EndPoint));
+        Assert.Equal("", await BridgeClient.WhoAsync(new IPEndPoint(IPAddress.Loopback, 1))); // nobody there
+    }
+
     [Fact]
     public async Task A_dead_link_can_be_dropped_and_says_so()
     {
@@ -86,6 +97,28 @@ public class LinkTests : IDisposable
         await Task.Delay(300);
         Assert.Equal("USB", client.Kind);
         Assert.Equal(0, drops);
+        client.Close();
+    }
+
+    [Fact]
+    public async Task A_message_waiting_its_turn_goes_over_the_link_that_took_over()
+    {
+        using var old = new FakePhone("phone-1", _secret, FakePhone.Mode.Deaf);
+        using var fresh = new FakePhone("phone-1", _secret);
+        var client = new BridgeClient();
+        await client.ConnectLanAsync(old.EndPoint, _pair);
+        // Windows takes one big message whole even when nobody reads it; the next one gets stuck
+        JsonObject Big() => new() { ["t"] = "big", ["x"] = new string('x', 8_000_000) };
+        await client.SendAsync(Big()).WaitAsync(TimeSpan.FromSeconds(5));
+        var stuck = client.SendAsync(Big());
+        await Task.Delay(300);
+        Assert.False(stuck.IsCompleted);
+        var waiting = client.SendAsync("get_contacts");
+        await client.ConnectLanAsync(fresh.EndPoint, _pair, kind: "USB");
+        await Task.WhenAll(stuck, waiting).WaitAsync(TimeSpan.FromSeconds(5));
+        for (int i = 0; i < 3; i++) await client.SendAsync("ping");
+        var inbox = await fresh.Received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("get_contacts", inbox[0]["t"]!.ToString());
         client.Close();
     }
 

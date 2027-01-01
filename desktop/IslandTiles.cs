@@ -142,7 +142,7 @@ public static class IslandTiles
             "calendar" => new CalendarTile(it.H > 1),
             "clock" => new ClockTile(it.H > 1),
             "phone" => new PhoneTile(it.H > 1),
-            "app" => AppTile(it, open),
+            "app" => AppTile(it),
             "folder" => FolderTile(it, open),
             _ => ActionTile(it),
         };
@@ -152,14 +152,6 @@ public static class IslandTiles
     }
 
     // ------------------------------------------------------------------ pieces
-
-    public static Border Face(double pad = 12)
-    {
-        var b = new Border { CornerRadius = new CornerRadius(Radius), Padding = new Thickness(pad), BorderThickness = new Thickness(1), SnapsToDevicePixels = true, ClipToBounds = true };
-        b.SetResourceReference(Border.BackgroundProperty, "Tile2");
-        b.SetResourceReference(Border.BorderBrushProperty, "Line");
-        return b;
-    }
 
     public static TextBlock Text(string s, double size = 12, string ink = "Ink", FontWeight? weight = null)
     {
@@ -263,12 +255,7 @@ public static class IslandTiles
         return b;
     }
 
-    static FrameworkElement ActionTile(IslandLayout.Item it)
-    {
-        var k = IslandLayout.Of(it.Kind)!;
-        var b = new ActionButton(it.Kind, k);
-        return b;
-    }
+    static FrameworkElement ActionTile(IslandLayout.Item it) => new ActionButton(it.Kind, IslandLayout.Of(it.Kind)!);
 
     /// <summary>An action with a state it shows (mute, focus).</summary>
     sealed class ActionButton : ContentControl, IIslandLive
@@ -329,7 +316,7 @@ public static class IslandTiles
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool LockWorkStation();
 
-    static FrameworkElement AppTile(IslandLayout.Item it, Action<IslandLayout.Item> open)
+    static FrameworkElement AppTile(IslandLayout.Item it)
     {
         var app = new IslandLayout.App(it.Name, it.Target);
         return new AppButton(app, () => IslandData.Open(app));
@@ -348,9 +335,8 @@ public static class IslandTiles
             Show();
             if (IslandIcons.AppPic(app.Target) == null && !IslandIcons.AppsLoaded)
             {
-                void Ready() { IslandIcons.AppsReady -= Ready; Show(); }
+                void Ready() { IslandIcons.AppsReady -= Ready; Show(); } // (off the screen too: a folder may be open just then)
                 IslandIcons.AppsReady += Ready;
-                Unloaded += (_, _) => IslandIcons.AppsReady -= Ready;
             }
         }
 
@@ -372,9 +358,8 @@ public static class IslandTiles
             if (!IslandIcons.AppsLoaded && it.Inside.Count > 0)
             {
                 _ = IslandIcons.AppPic(it.Inside[0].Target);
-                void Ready() { IslandIcons.AppsReady -= Ready; Show(); }
+                void Ready() { IslandIcons.AppsReady -= Ready; Show(); } // (off the screen too: a folder may be open just then)
                 IslandIcons.AppsReady += Ready;
-                Unloaded += (_, _) => IslandIcons.AppsReady -= Ready;
             }
         }
 
@@ -559,13 +544,7 @@ public static class IslandTiles
             _playIcon.Content = mark;
             if (_prev != null) { _prev.IsEnabled = m.CanPrev; _next!.IsEnabled = m.CanNext; }
             SetBar(_bar, m.Length > 0 ? (double)m.Now / m.Length : 0, "Red");
-            _bar.ToolTip = m.Length > 0 ? Time(m.Now) + " / " + Time(m.Length) : null;
-        }
-
-        static string Time(long ms)
-        {
-            int s = (int)(ms / 1000);
-            return s >= 3600 ? $"{s / 3600}:{s / 60 % 60:00}:{s % 60:00}" : $"{s / 60}:{s % 60:00}";
+            _bar.ToolTip = m.Length > 0 ? LyricsView.Clock(m.Now) + " / " + LyricsView.Clock(m.Length) : null;
         }
     }
 
@@ -977,7 +956,7 @@ public static class IslandTiles
         public override void Refresh()
         {
             var now = DateTime.Now;
-            string t = now.ToString(CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern.Contains('H') ? "HH:mm" : "h:mm", CultureInfo.InvariantCulture);
+            string t = Sys.Clock(now);
             if (_time.Text != t) _time.Text = t;
             _date.Text = now.ToString(Big ? "dddd, d MMMM" : "ddd d MMM", CultureInfo.CurrentCulture);
         }

@@ -36,11 +36,10 @@ needs full system rights, so it needs careful design and review first.
 - **iPhone, next stages.** Notifications are in (beta). Then calls (answer, decline, sound,
   over the hands-free profile Nyx already uses), texts and iMessage (Bluetooth MAP: new
   messages and replies, no history), and contacts (Bluetooth PBAP).
-
-- **Signed laptop installer.** Code-sign the Windows package (MSIX) so Nyx installs
-  without Developer Mode, and add auto-update.
-- **Call sound reliability.** Connect the phone's Bluetooth hands-free link
-  automatically when a call starts, instead of using the Use this laptop button.
+- **Signed laptop app.** Code-sign `Nyx-windows-x64.exe`, so Windows no longer warns about an
+  unknown publisher the first time.
+- **Tones during a call.** Send the keypad's digits into a running call ("press 1 for…")
+  over the hands-free link, now that calls can use the laptop's mic and speakers.
 - **Notification actions.** Reply to messaging-app notifications that offer a reply
   action, beyond texts.
 - **MMS and RCS.** Pictures and group chats in Texts.

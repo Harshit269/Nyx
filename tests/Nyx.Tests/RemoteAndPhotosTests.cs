@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using PhoneBridge;
 using Xunit;
 
@@ -72,6 +74,12 @@ public class PhotoItemTests
 
     [Fact]
     public void BrokenPreviewIsIgnored() => Assert.Null(PhotoItem.Image("not base64!"));
+
+    [Fact]
+    public void AnOddShotIsJustAPhoto() => Assert.False(PhotoItem.From(new JsonObject { ["id"] = "1", ["shot"] = "yes" })!.Shot);
+
+    [Fact] // some apps save their pictures with a time a thousand times too big
+    public void AnImpossibleTimeIsJustAPhoto() => Assert.NotNull(PhotoItem.From(new JsonObject { ["id"] = "1", ["time"] = 1_700_000_000_000_000L }));
 }
 
 public class AlbumTests
@@ -132,6 +140,78 @@ public class SquareGridTests
 
     [Fact]
     public void UnknownWidthIsSafe() => Assert.Equal(4, SquareGrid.Fit(double.PositiveInfinity).Columns);
+}
+
+public class FullPictureTests
+{
+    /// <summary>48 x 32 as it's saved, red in its first corner and green in the next, with a note of how to turn it.</summary>
+    static string Save(BitmapEncoder enc, string kind, int note)
+    {
+        var px = new byte[48 * 32 * 3];
+        for (int i = 0; i < 48 * 32; i++)
+        {
+            int x = i % 48, y = i / 48, at = i * 3;
+            bool red = x < 16 && y < 16, green = x >= 32 && y < 16;
+            px[at] = (byte)(red || green ? 0 : 255);
+            px[at + 1] = (byte)(red ? 0 : 255);
+            px[at + 2] = (byte)(green ? 0 : 255);
+        }
+        var meta = note == 0 ? null : new BitmapMetadata(kind);
+        meta?.SetQuery("/app1/ifd/{ushort=274}", (ushort)note);
+        enc.Frames.Add(BitmapFrame.Create(BitmapSource.Create(48, 32, 96, 96, PixelFormats.Bgr24, null, px, 48 * 3), null, meta, null));
+        string path = Path.Combine(Path.GetTempPath(), "nyx-test-" + Guid.NewGuid().ToString("N") + "." + kind);
+        using var f = File.Create(path);
+        enc.Save(f);
+        return path;
+    }
+
+    /// <summary>Where a colour (0 blue, 1 green, 2 red) stands alone: "top left" and so on.</summary>
+    static string Where(BitmapSource img, int colour)
+    {
+        var flat = new FormatConvertedBitmap(img, PixelFormats.Bgr32, null, 0);
+        var px = new byte[4];
+        foreach (var (name, x, y) in new[] { ("top left", 5, 5), ("top right", img.PixelWidth - 6, 5), ("bottom left", 5, img.PixelHeight - 6), ("bottom right", img.PixelWidth - 6, img.PixelHeight - 6) })
+        {
+            flat.CopyPixels(new System.Windows.Int32Rect(x, y, 1, 1), px, 4, 0);
+            if (px[colour] > 180 && px[(colour + 1) % 3] < 80 && px[(colour + 2) % 3] < 80) return name;
+        }
+        return "nowhere";
+    }
+
+    [Theory]
+    [InlineData(1, 48, 32, "top left", "top right")]
+    [InlineData(2, 48, 32, "top right", "top left")]
+    [InlineData(3, 48, 32, "bottom right", "bottom left")]
+    [InlineData(4, 48, 32, "bottom left", "bottom right")]
+    [InlineData(5, 32, 48, "top left", "bottom left")]
+    [InlineData(6, 32, 48, "top right", "bottom right")] // the usual portrait photo
+    [InlineData(7, 32, 48, "bottom right", "top right")]
+    [InlineData(8, 32, 48, "bottom left", "top left")]
+    public void A_photo_saved_lying_down_is_turned_the_right_way_up(int note, int width, int height, string red, string green)
+    {
+        string path = Save(new JpegBitmapEncoder { QualityLevel = 95 }, "jpg", note);
+        try
+        {
+            var before = File.ReadAllBytes(path);
+            var img = PhotoItem.Full(path);
+            Assert.Equal((width, height, red, green), (img.PixelWidth, img.PixelHeight, Where(img, 2), Where(img, 1)));
+            Assert.Equal(before, File.ReadAllBytes(path)); // the file itself stays as the phone sent it
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Theory] [InlineData("png")] [InlineData("bmp")] [InlineData("gif")] [InlineData("jpg")]
+    public void A_picture_without_a_note_stays_as_it_is(string kind)
+    {
+        BitmapEncoder enc = kind switch { "png" => new PngBitmapEncoder(), "bmp" => new BmpBitmapEncoder(), "gif" => new GifBitmapEncoder(), _ => new JpegBitmapEncoder { QualityLevel = 95 } };
+        string path = Save(enc, kind, 0);
+        try
+        {
+            var img = PhotoItem.Full(path);
+            Assert.Equal((48, 32, "top left", "top right"), (img.PixelWidth, img.PixelHeight, Where(img, 2), Where(img, 1)));
+        }
+        finally { File.Delete(path); }
+    }
 }
 
 public class AuditTests

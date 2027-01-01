@@ -58,7 +58,7 @@ public static class Firewall
         if (exe == null) return 2;
         int Netsh(params string[] a)
         {
-            var psi = new ProcessStartInfo("netsh") { UseShellExecute = false, CreateNoWindow = true };
+            var psi = new ProcessStartInfo(Sys.Tool("netsh.exe")) { UseShellExecute = false, CreateNoWindow = true };
             foreach (var x in a) psi.ArgumentList.Add(x);
             using var p = Process.Start(psi)!;
             p.WaitForExit(20_000);

@@ -25,6 +25,8 @@ jobs:
 
       - name: Laptop tests
         run: dotnet test tests/Nyx.Tests -c Release
+        env:
+          NYX_HANDS_ON: 1 # also those that use the screen, the taskbar and the speakers
 
       - name: Phone tests and lint
         working-directory: android

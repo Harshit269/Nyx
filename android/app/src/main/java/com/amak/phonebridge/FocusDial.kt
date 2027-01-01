@@ -113,7 +113,7 @@ class FocusDial(c: Context) : View(c) {
 
     override fun performClick(): Boolean { super.performClick(); return true }
 
-    // a screen reader moves it five minutes at a time
+    // a screen reader moves it one step at a time
     override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         info.className = "android.widget.SeekBar"

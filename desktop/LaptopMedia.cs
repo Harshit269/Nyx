@@ -15,7 +15,9 @@ public sealed class LaptopMedia : IDisposable
 {
     GlobalSystemMediaTransportControlsSessionManager? _mgr;
     GlobalSystemMediaTransportControlsSession? _session;
-    string _lastSent = "", _artFor = "";
+    string _lastSent = "";
+    readonly CoverSent _cover = new();
+    int _newProps; // 1: the app changed something about the song, maybe its cover
     readonly SemaphoreSlim _gate = new(1, 1);
     CancellationTokenSource? _debounce;
 
@@ -31,7 +33,7 @@ public sealed class LaptopMedia : IDisposable
         try
         {
             var mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            if (!Enabled) return; // switched off while Windows was answering
+            if (!Enabled) return; // closed while Windows was answering
             _mgr = mgr;
             _mgr.CurrentSessionChanged += OnSessions;
             _mgr.SessionsChanged += OnSessions;
@@ -41,24 +43,17 @@ public sealed class LaptopMedia : IDisposable
         catch (Exception ex) { Diag.Log("laptop media: " + ex.Message); }
     }
 
-    public void Stop()
-    {
-        Enabled = false;
-        Changed?.Invoke(new JsonObject { ["t"] = "pc_media", ["none"] = true });
-        _lastSent = "";
-    }
-
     /// <summary>The phone just linked: tell it again.</summary>
-    public void Resend() { _lastSent = ""; _artFor = ""; Later(); }
+    public void Resend() { _lastSent = ""; _cover.Forget(); Later(); }
 
     static bool IsNyx(GlobalSystemMediaTransportControlsSession s) =>
         s.SourceAppUserModelId.Contains("Nyx", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Windows' current session, unless it's Nyx's own; then any other one, playing first.</summary>
     readonly object _picking = new();
 
     void Pick() { lock (_picking) try { PickNow(); } catch (Exception ex) { Diag.Log("laptop media: " + ex.Message); } }
 
+    /// <summary>Windows' current session, unless it's Nyx's own; then any other one, playing first.</summary>
     void PickNow()
     {
         if (_mgr == null) return;
@@ -86,7 +81,7 @@ public sealed class LaptopMedia : IDisposable
     }
 
     void OnSessions(GlobalSystemMediaTransportControlsSessionManager m, object e) => Later();
-    void OnProps(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs e) => Later();
+    void OnProps(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs e) { Interlocked.Exchange(ref _newProps, 1); Later(); }
     void OnPlayback(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs e) => Later();
 
     // apps say where they are every second or so; the phone only needs to hear when it jumped
@@ -143,6 +138,7 @@ public sealed class LaptopMedia : IDisposable
             var s = _session;
             GlobalSystemMediaTransportControlsSessionMediaProperties? p = null;
             (long Pos, long Length)? at = null;
+            bool newProps = Interlocked.Exchange(ref _newProps, 0) != 0; // (before asking: what changes from here on says so again)
             try { if (s != null) p = await s.TryGetMediaPropertiesAsync(); } catch { p = null; }
             if (s == null || p == null || string.IsNullOrWhiteSpace(p.Title))
             {
@@ -167,16 +163,13 @@ public sealed class LaptopMedia : IDisposable
             string key = o.ToJsonString();
             bool playing = o["playing"]?.GetValue<bool>() == true;
             bool jumped = at != null && Jumped(_sentPos, _sentPlaying, DateTime.UtcNow - _sentAt, at.Value.Pos);
-            string artKey = o["none"] == null ? (o["app"] + "|" + o["title"] + "|" + o["artist"]) : "";
-            if (!force && !jumped && key == _lastSent && artKey == _artFor) return;
-            if (artKey.Length > 0 && artKey != _artFor && p?.Thumbnail != null)
-            {
-                var art = await ArtAsync(p.Thumbnail);
-                if (art != null) o["art"] = art;
-            }
-            if (!Enabled) return; // switched off meanwhile
+            string song = o["none"] == null ? (o["app"] + "|" + o["title"] + "|" + o["artist"]) : "";
+            string? art = song.Length > 0 && (newProps || _cover.Missing(song)) && p?.Thumbnail != null ? await ArtAsync(p.Thumbnail) : null;
+            art = _cover.New(song, art);
+            if (!force && !jumped && key == _lastSent && art == null) return;
+            if (!Enabled) return; // closed meanwhile
             _lastSent = key;
-            _artFor = artKey;
+            if (art != null) o["art"] = art;
             if (at != null) o["pos"] = at.Value.Pos;
             (_sentPos, _sentPlaying, _sentAt) = (at?.Pos ?? -1, playing, DateTime.UtcNow);
             Changed?.Invoke(o);
@@ -271,5 +264,26 @@ public sealed class LaptopMedia : IDisposable
         }
         _session = null;
         _mgr = null;
+    }
+}
+
+/// <summary>
+/// Which cover the phone and the cards here have. One can come later than its song's title (browsers
+/// load it first), and until then the last song's may still be there.
+/// </summary>
+internal sealed class CoverSent
+{
+    string _song = "", _art = "";
+
+    public void Forget() => _song = "";
+
+    public bool Missing(string song) => song != _song;
+
+    /// <summary>The cover to send along with this song ("" when nothing plays); null when it has none, or they have it.</summary>
+    public string? New(string song, string? art)
+    {
+        if (song == _song && (art == null || art == _art)) return null;
+        (_song, _art) = art == null ? ("", "") : (song, art);
+        return art;
     }
 }

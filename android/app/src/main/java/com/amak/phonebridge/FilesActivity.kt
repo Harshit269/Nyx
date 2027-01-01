@@ -159,7 +159,7 @@ class FilesActivity : Activity() {
         tell("Loading…")
         LinkService.instance?.send(JSONObject().put("t", "get_files").put("folder", folder).put("way", way))
         val asked = "$folder/$way"
-        main.postDelayed({ if ("$folder/$way" == asked && empty.text == "Loading…") tell("The laptop didn't answer. It needs Nyx 1.9.") }, 10_000)
+        main.postDelayed({ if ("$folder/$way" == asked && empty.text == "Loading…") tell("The laptop didn't answer.") }, 10_000)
     }
 
     private fun tell(s: String) { empty.text = s; empty.visibility = if (s.isEmpty()) View.GONE else View.VISIBLE }

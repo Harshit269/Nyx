@@ -63,11 +63,11 @@ public partial class MainWindow
                 break;
             case "get_lyrics": _ = SendLyrics(S(m, "of") == "phone"); break;
             case "get_files":
-                // only a link that proved itself: a Bluetooth one only says who it is
-                if (!_client.IsVerified) { _ = _client.TrySendAsync(new JsonObject { ["t"] = "pc_files", ["on"] = true, ["folder"] = m["folder"] == null ? -1 : RemoteInput.Int(m, "folder"), ["way"] = S(m, "way"), ["msg"] = "Files need the Wi-Fi or USB link." }); break; }
-                if (!LaptopFiles.On) { _ = _client.TrySendAsync(new JsonObject { ["t"] = "pc_files", ["on"] = false }); break; }
                 int folder = m["folder"] == null ? -1 : RemoteInput.Int(m, "folder");
                 string way = S(m, "way");
+                // only a link that proved itself: a Bluetooth one only says who it is
+                if (!_client.IsVerified) { _ = _client.TrySendAsync(new JsonObject { ["t"] = "pc_files", ["on"] = true, ["folder"] = folder, ["way"] = way, ["msg"] = "Files need the Wi-Fi or USB link." }); break; }
+                if (!LaptopFiles.On) { _ = _client.TrySendAsync(new JsonObject { ["t"] = "pc_files", ["on"] = false }); break; }
                 _ = ShotReply(() => LaptopFiles.List(LaptopFiles.Folders(), folder, way));
                 break;
             case "get_file":
@@ -165,7 +165,7 @@ public partial class MainWindow
         var path = await Task.Run(() => LaptopFiles.Get(LaptopFiles.Folders(), folder, way, out why));
         if (path != null && _sendingFiles) { path = null; why = "The laptop is still sending something else."; }
         if (path == null) await _client.TrySendAsync(new JsonObject { ["t"] = "pc_file_no", ["way"] = way, ["msg"] = why });
-        else await SendFilesAsync(new[] { path });
+        else if (await SendFilesAsync(new[] { path }) is { } failed) await _client.TrySendAsync(new JsonObject { ["t"] = "pc_file_no", ["way"] = way, ["msg"] = failed });
     }
 
     // ------------------------------------------------------------------ the folders, in Settings

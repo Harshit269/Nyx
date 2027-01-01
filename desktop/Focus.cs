@@ -69,9 +69,6 @@ public sealed class FocusState
                 Join(named) + ". Click to see them.");
     }
 
-    /// <summary>Forget what was held without a summary (you opened the list and saw them).</summary>
-    public void ClearHeld() => _held.Clear();
-
     static string Join(List<string> parts) =>
         parts.Count <= 1 ? string.Concat(parts) : string.Join(", ", parts.Take(parts.Count - 1)) + " and " + parts[^1];
 
@@ -90,5 +87,4 @@ public sealed class FocusState
         int mins = Math.Max(1, (int)Math.Ceiling(left.TotalMinutes));
         return mins < 60 ? mins + " min left" : mins / 60 + " h" + (mins % 60 > 0 ? " " + mins % 60 + " min" : "") + " left";
     }
-
 }

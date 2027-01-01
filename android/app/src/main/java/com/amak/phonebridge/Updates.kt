@@ -41,6 +41,7 @@ object Updates {
     private const val DAY = 23 * 3_600_000L
     private const val CHANNEL = "updates"
     private const val NOTIF_ID = 0x4E58
+    private const val ASK_ID = 7341
     private const val JOB = 7301
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
@@ -117,6 +118,12 @@ object Updates {
             if (!ok) to.delete()
         }
     }
+
+    /**
+     * Back from Android's "install unknown apps" switch: the update goes on by itself when you were
+     * sent there a moment ago. Later than that it would come as a surprise, so then you tap Update again.
+     */
+    fun carryOn(askedAt: Long, now: Long) = askedAt > 0 && now - askedAt in 0..5 * 60_000L
 
     // ------------------------------------------------------------------ checking
 
@@ -248,8 +255,8 @@ object Updates {
                 }
                 val problem = wrong(app, apk)
                 if (problem != null) throw IOException(problem)
+                say("Android asks you to confirm…", true) // before it's asked: the answer can be back at once
                 hand(app, apk)
-                say("Android asks you to confirm…", true)
             } catch (e: Exception) {
                 say(if (e is java.net.UnknownHostException || e is java.net.SocketException || e is java.net.SocketTimeoutException)
                     "Couldn't reach GitHub. Check the internet connection and try again."
@@ -311,10 +318,10 @@ object Updates {
 
     private fun askLater(c: Context, ask: Intent) {
         try {
-            val nm = c.getSystemService(android.app.NotificationManager::class.java)
-            nm.createNotificationChannel(android.app.NotificationChannel("nyx_update_ask", "Updates", android.app.NotificationManager.IMPORTANCE_HIGH))
-            val pi = PendingIntent.getActivity(c, 7341, ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            nm.notify(7341, android.app.Notification.Builder(c, "nyx_update_ask")
+            val nm = c.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel("nyx_update_ask", "Updates", NotificationManager.IMPORTANCE_HIGH))
+            val pi = PendingIntent.getActivity(c, ASK_ID, ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            nm.notify(ASK_ID, Notification.Builder(c, "nyx_update_ask")
                 .setSmallIcon(R.drawable.ic_stat_nyx)
                 .setContentTitle("Nyx update ready")
                 .setContentText("Tap to install it.")
@@ -325,7 +332,11 @@ object Updates {
     /** Android's answers while installing. */
     class Result : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            when (i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            val status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+            // answered, either way: the notification has nothing more to ask
+            if (status != PackageInstaller.STATUS_PENDING_USER_ACTION)
+                try { c.getSystemService(NotificationManager::class.java).cancel(ASK_ID) } catch (e: Exception) {}
+            when (status) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     @Suppress("DEPRECATION")
                     val ask = if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
@@ -338,7 +349,7 @@ object Updates {
                     askLater(c, ask)
                     say("Tap Update in Android's question (or in Nyx's notification).", false)
                 }
-                PackageInstaller.STATUS_SUCCESS -> { try { c.getSystemService(android.app.NotificationManager::class.java).cancel(7341) } catch (e: Exception) {}; say("", false) }
+                PackageInstaller.STATUS_SUCCESS -> say("", false)
                 PackageInstaller.STATUS_FAILURE_ABORTED -> say("Not updated: cancelled.", false)
                 PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
                     say("Android won't install it over this copy. Get the new one from the website.", false)

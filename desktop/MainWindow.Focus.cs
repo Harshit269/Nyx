@@ -1,6 +1,5 @@
 ﻿using System.Text.Json.Nodes;
 using System.Windows;
-using System.Windows.Media;
 
 namespace PhoneBridge;
 
@@ -20,7 +19,7 @@ public partial class MainWindow
         RefreshFocusQuick();
         // runs out by itself: look every few seconds (cheap, and only while it's on)
         _focusTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        _focusTimer.Tick += (_, _) => { if (_focus.On) RefreshFocus(); else FocusChanged(); }; // (saved, and told to the phone, only when it changes)
+        _focusTimer.Tick += (_, _) => { if (_focus.On) RefreshFocus(); else if (_focusWas) FocusChanged(); else TellFocusSummary(); }; // (saved, and told to the phone, only when it changes)
         FocusChanged();
     }
 
@@ -51,18 +50,27 @@ public partial class MainWindow
     {
         bool on = _focus.On;
         AppPrefs.SetText("focusUntil", _focus.Saved);
-        if (_focusTimer != null) _focusTimer.IsEnabled = on;
         if (_focusWas != on) Diag.Log("focus: " + (on ? "on (" + _focus.Label() + ")" : "off"));
         if (_focusWas && !on)
-        {
-            // it's over: one pop-up with what came in, instead of each of them
-            if (_focus.TakeSummary() is { } sum)
-                ToastWindow.Show(sum.Title, sum.Body, () => Dispatcher.InvokeAsync(() => ShowFromTray(PageNotifications)), 10, "Focus");
-        }
+            _summaryWaits = true;
         if (_focusWas != on || on) SendFocus();
         _focusWas = on;
-        _trayMenu = null; // its first line follows Focus
+        TellFocusSummary();
+        if (_focusTimer != null) _focusTimer.IsEnabled = on || _summaryWaits;
+        DropTrayMenu(); // its first line follows Focus
         RefreshFocus();
+    }
+
+    bool _summaryWaits;
+
+    /// <summary>Focus is over: one pop-up with what came in, instead of each of them. After the game, if there's one on.</summary>
+    void TellFocusSummary()
+    {
+        if (_focus.On || (_summaryWaits && !Quiet.PopUpsAllowed())) return;
+        if (_summaryWaits && _focus.TakeSummary() is { } sum)
+            ToastWindow.Show(sum.Title, sum.Body, () => Dispatcher.InvokeAsync(() => ShowFromTray(PageNotifications)), 10, "Focus");
+        _summaryWaits = false;
+        if (_focusTimer != null) _focusTimer.IsEnabled = false;
     }
 
     /// <summary>Button, bar, tray tip.</summary>
@@ -158,7 +166,7 @@ public partial class MainWindow
         {
             AppPrefs.SetText(which == 0 ? "focusA" : "focusB", m.ToString());
             RefreshFocusQuick();
-            _trayMenu = null;
+            DropTrayMenu();
         }, editing: "Quick length " + (which + 1)).Show();
 
     void FocusQuick1_Click(object sender, RoutedEventArgs e) => EditFocusQuick(0);
@@ -177,7 +185,6 @@ public partial class MainWindow
         if (_focus.On && !_focus.ByPhone) EndFocus();
         else OpenFocusPicker();
     }
-
 
     void FocusFollow_Click(object sender, RoutedEventArgs e)
     {

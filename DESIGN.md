@@ -32,7 +32,7 @@ dashboard (Haulix): an icon rail, a top bar with live status, then rounded tiles
 Colours live in `desktop/Colors.Light.xaml` and `desktop/Colors.Dark.xaml`.
 Everything else uses `DynamicResource`, so swapping one dictionary repaints the
 whole app. Nothing in C# names a colour value.
-`android/.../MainActivity.kt` mirrors the light values.
+The phone app keeps close to them: its two sets are at the top of `MainActivity.kt`.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
@@ -61,10 +61,10 @@ decoration. If it is red, it is live or needs you.
 All motion uses an exponential or back ease-out and is skipped when Windows
 animations are off.
 
-- **Theme switch:** a 380 ms crossfade (ease in-out). A still picture of the old
-  theme is laid over the window, every colour switches underneath, and the
-  picture fades out, so text stays readable throughout. The title bar flips at
-  the midpoint.
+- **Theme switch:** the new look spreads from the theme button in soft dots, 1.5 s
+  (`GooTransition`). With no button to spread from, a 380 ms crossfade (ease in-out): a
+  still picture of the old theme is laid over the window, every colour switches
+  underneath, and the picture fades out, so text stays readable throughout.
 - **Pages:** tiles rise 18 px and fade in, 45 ms apart.
 - **Rail puck and theme thumb:** glide with a slight overshoot.
 - **New notifications and messages:** slide down into their lists.
@@ -88,4 +88,4 @@ animations are off.
 theme for one run. `--page N` opens on page N (0 = Overview). The theme choice
 is saved to `%APPDATA%\Nyx\settings.json`; pairings live in `pairs.json` and
 other preferences in `prefs.json` next to it. `--minimized` starts in the
-taskbar (used by "Start Nyx with Windows").
+tray (used by "Start Nyx with Windows").

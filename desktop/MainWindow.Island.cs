@@ -59,7 +59,7 @@ public partial class MainWindow
         else if (!on && _island != null) _island.Close();
         IslandOptions.IsEnabled = on;
         IslandOnBox.IsChecked = on;
-        _trayMenu = null; // its Show/Hide line follows
+        DropTrayMenu(); // its Show/Hide line follows
     }
 
     /// <summary>The phone as the island shows it.</summary>
@@ -268,9 +268,5 @@ public partial class MainWindow
         ? ("Hide the island", IslandIcons.Geo("eyeoff"), false, () => IslandAct("hide"))
         : ("Show the island", IslandIcons.Geo("eye"), false, () => { AppPrefs.Set("islandOn", true); ShowIsland(true); });
 
-    void IslandPeekTry_Click(object sender, RoutedEventArgs e)
-    {
-        if (_island == null) return;
-        _island.Open();
-    }
+    void IslandPeekTry_Click(object sender, RoutedEventArgs e) => _island?.Open();
 }

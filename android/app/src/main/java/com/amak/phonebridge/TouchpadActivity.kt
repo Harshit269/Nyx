@@ -9,7 +9,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.wifi.WifiManager
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -45,13 +44,14 @@ import kotlin.math.roundToInt
  */
 class TouchpadActivity : Activity() {
     companion object {
-        var current: TouchpadActivity? = null
+        @Volatile private var current: TouchpadActivity? = null
         /** The laptop said phone control is switched off there. */
         fun refused() = current?.runOnUiThread { current?.say("Phone control is off on the laptop: Nyx > Settings > Allow control from the phone.") }
-        private const val SENTINEL = "​" // one invisible character, so a backspace on "empty" still shows up
+        private const val SENTINEL = "\u200B" // one invisible character, so a backspace on "empty" still shows up
         private val TABS = listOf("Pad", "Keys", "Media", "Slides")
         private const val PAD = 0
         private const val KEYS = 1
+        private const val MEDIA = 2
         private const val SLIDES = 3
     }
 
@@ -152,12 +152,7 @@ class TouchpadActivity : Activity() {
     override fun onResume() {
         super.onResume()
         // Wi-Fi dozes between packets to save power; the pointer would hitch after every pause
-        try {
-            @Suppress("DEPRECATION")
-            val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
-            wifiLock = applicationContext.getSystemService(WifiManager::class.java)
-                .createWifiLock(mode, "nyx:mousepad").also { it.setReferenceCounted(false); it.acquire() }
-        } catch (e: Exception) {}
+        wifiLock = WifiAwake.take(this, "nyx:mousepad")
         ticking.run()
     }
 
@@ -166,8 +161,7 @@ class TouchpadActivity : Activity() {
         ui.removeCallbacks(ticking)
         pad.letGo()
         for (r in repeats) ui.removeCallbacks(r)
-        try { wifiLock?.release() } catch (e: Exception) {}
-        wifiLock = null
+        WifiAwake.give(wifiLock); wifiLock = null
     }
 
     override fun onDestroy() {
@@ -182,7 +176,7 @@ class TouchpadActivity : Activity() {
             val kind = LinkService.linkKind
             status.text = if (kind.isEmpty()) "Not linked" else kind
             status.setTextColor(if (kind.isEmpty()) P.red else P.text2)
-            if (tab == 2) renderMedia()
+            if (tab == MEDIA) renderMedia()
             if (tab == SLIDES) renderClock()
             ui.postDelayed(this, 500)
         }
@@ -236,8 +230,8 @@ class TouchpadActivity : Activity() {
         }
         feelBtn.visibility = if (i == PAD) View.VISIBLE else View.GONE
         feel.visibility = View.GONE
-        if (i == KEYS) { if (fromTap && resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) showKeyboard() } else { hideKeyboard(); typed.text = ""; typedText.setLength(0); renderTyped() }
-        if (i == 2) renderMedia()
+        if (i == KEYS) { if (fromTap && resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) showKeyboard() } else { hideKeyboard(); typedText.setLength(0); renderTyped() }
+        if (i == MEDIA) renderMedia()
         if (i == SLIDES) { if (slidesFrom == 0L) slidesFrom = SystemClock.elapsedRealtime(); renderClock() }
     }
 
@@ -519,13 +513,18 @@ class TouchpadActivity : Activity() {
         clock.text = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date()) + "  ·  " + "%d:%02d".format(java.util.Locale.ROOT, s / 60, s % 60) + " since start  ·  volume keys flip slides"
     }
 
+    private fun flips(code: Int) = tab == SLIDES && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)
+
     override fun onKeyDown(code: Int, e: KeyEvent): Boolean {
-        if (tab == SLIDES && (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP)) {
+        if (flips(code)) {
             if (e.repeatCount == 0) key(if (code == KeyEvent.KEYCODE_VOLUME_DOWN) "right" else "left")
             return true
         }
         return super.onKeyDown(code, e)
     }
+
+    // letting go is a volume key too: Android would beep in the middle of the talk
+    override fun onKeyUp(code: Int, e: KeyEvent) = flips(code) || super.onKeyUp(code, e)
 
     // ------------------------------------------------------------------ building blocks
 

@@ -29,6 +29,7 @@
     <!-- only for "Use as microphone", asked the first time you use it -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" /> <!-- switches the phone's mic back on if a call on the laptop ends halfway -->
     <!-- screen mirroring over Wi-Fi (Android asks "Start sharing?" every time) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -90,6 +91,7 @@
             android:label="Send to laptop"
             android:excludeFromRecents="true"
             android:noHistory="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|fontScale|density|keyboardHidden"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -190,7 +192,6 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
 
-        <!-- the phone as a second screen for the laptop -->
         <!-- Android's "move to trash?" question, when the laptop asks to delete pictures -->
         <activity
             android:name=".TrashActivity"
@@ -229,6 +230,7 @@
             android:exported="false"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
+        <!-- the phone as a second screen for the laptop -->
         <activity
             android:name=".ScreenActivity"
             android:exported="false"
@@ -259,7 +261,6 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|fontScale|density|keyboardHidden"
             android:exported="false"
             android:excludeFromRecents="true"
-            android:noHistory="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- taps from the laptop while mirroring. Off (not even listed) unless a mirror is running,
              because some payment and bank apps refuse to run while any app has an accessibility service -->
@@ -288,6 +289,15 @@
 
         <receiver
             android:name=".ApprovalReceiver"
+            android:exported="false" />
+
+        <!-- "Talk on the phone", while a call's sound is on the laptop; only Nyx's own notification sends to it -->
+        <receiver
+            android:name=".CallWire$BackReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".LaptopSpeaker$StopReceiver"
             android:exported="false" />
 
         <receiver

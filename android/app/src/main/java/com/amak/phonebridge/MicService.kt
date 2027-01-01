@@ -157,7 +157,8 @@ class MicService : Service() {
             recorder = rec
             rec.startRecording()
 
-            val spec = SecretKeySpec(key, "AES")
+            // pressed twice on the laptop: it uses the key it made last
+            val spec = SecretKeySpec(pendingKey?.also { pendingKey = null } ?: key, "AES")
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             val pcm = ByteArray(FRAME * 2)
             var counter = 0L

@@ -101,6 +101,10 @@ public class PairStoreTests : IDisposable
     }
 
     [Fact]
+    public void Explorer_finds_a_file_with_a_comma_in_its_name() =>
+        Assert.Equal("/select,\"C:\\Pictures\\Lisbon,2024.jpg\"", Sys.Select("C:\\Pictures\\Lisbon,2024.jpg"));
+
+    [Fact]
     public void An_old_plain_text_file_is_sealed_on_first_load()
     {
         string secret = Convert.ToBase64String(new byte[32].Select((_, i) => (byte)i).ToArray());
@@ -151,7 +155,7 @@ public class InputCheckTests
 
     [Theory]
     [InlineData("+91 98765 43210", true)]
-    [InlineData("(022) 6953-9639", true)]
+    [InlineData("(022) 5550-1234", true)]
     [InlineData("121", true)]
     [InlineData("AD-SBIUPI-S", false)]   // business sender: texts only
     [InlineData("JM-ZOMATO-S", false)]
@@ -200,7 +204,7 @@ public class AppTagTests
     [InlineData("Google Pay", "GPay")]
     [InlineData("Meera Iyer", "MI")]
     [InlineData("Uber", "UB")]           // hand-set code
-    [InlineData("+91 98200 11223", "#")]
+    [InlineData("+91 55501 00123", "#")]
     [InlineData("", "#")]
     [InlineData("   ", "#")]
     [InlineData("😀 Party", "Pa")]        // emoji skipped, one word gives two letters

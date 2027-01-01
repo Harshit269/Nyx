@@ -11,12 +11,6 @@ import android.view.accessibility.AccessibilityEvent
 import org.json.JSONObject
 
 /**
- * Lets the laptop press things on the phone while its screen is mirrored: tap, long-press,
- * swipe, and Back / Home / Recents. Android only allows this through an accessibility service
- * you switch on yourself (Settings > Accessibility > Nyx). Nyx reads nothing on screen with it,
- * and ignores every command unless you're sharing the screen with the laptop right now.
- */
-/**
  * Payment and banking apps (UPI apps, banks) refuse to run while any app on the phone *has* an
  * accessibility service, even one that's switched off. So Nyx's control service doesn't exist
  * (its component is disabled, so Android doesn't list it) except while you mirror. When the
@@ -35,10 +29,20 @@ object ControlSwitch {
      * switch page can't be opened directly: Android keeps that for system apps.)
      */
     fun openSwitch(c: android.app.Activity) {
+        opened = true
         // listed again so it can be switched on; the page opens once Android really lists it
         present(c, true) {
             if (!c.isFinishing) try { c.startActivity(android.content.Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e: Exception) {}
         }
+    }
+
+    private var opened = false
+
+    /** Back from that page: not switched on after all means not listed either. */
+    fun back(c: Context) {
+        if (!opened) return
+        opened = false
+        if (!MirrorService.running && !ControlService.enabled(c)) present(c, false)
     }
 
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -95,12 +99,13 @@ object ControlSwitch {
 
     /**
      * On: make it exist, then switch it on as soon as Android lists it.
-     * Off: switch it off and make it disappear again. False when Nyx isn't allowed to switch it.
+     * Off: switch it off and make it disappear again. False when Nyx isn't allowed to switch it: then it's
+     * your own switch, and it's listed for as long as you have it on (or while you're on its page).
      */
     fun set(c: Context, on: Boolean): Boolean {
+        if (!canToggle(c)) { present(c, ControlService.enabled(c) || opened); return false }
         if (on) {
             val app = c.applicationContext
-            if (!canToggle(c)) { present(c, true); return false }
             present(c, true) {
                 // marked on but not running: writing the same thing again changes nothing for Android,
                 // so it goes off first
@@ -112,7 +117,6 @@ object ControlSwitch {
             }
             return true
         }
-        if (!canToggle(c)) return false // without the permission it's the user's own switch: leave it
         val ok = write(c, false)
         present(c, false)
         return ok
@@ -134,6 +138,12 @@ object ControlSwitch {
     }
 }
 
+/**
+ * Lets the laptop press things on the phone while its screen is mirrored: tap, long-press,
+ * swipe, and Back / Home / Recents. Android only allows this through an accessibility service
+ * you switch on yourself (Settings > Accessibility > Nyx). Nyx reads nothing on screen with it,
+ * and ignores every command unless you're sharing the screen with the laptop right now.
+ */
 class ControlService : AccessibilityService() {
 
     companion object {

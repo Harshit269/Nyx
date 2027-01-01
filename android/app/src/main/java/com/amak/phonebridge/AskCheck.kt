@@ -33,6 +33,20 @@ object AskCheck {
         if (locked) LinkService.instance?.send(JSONObject().put("t", "ask_locked").put("what", what))
     }
 
+    private const val OFFER = "offer"
+    private val offers = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** [start] for the laptop's newest question about [what]. */
+    fun newest(what: String, start: android.content.Intent): android.content.Intent =
+        start.putExtra(OFFER, offers.merge(what, 1, Int::plus) ?: 1)
+
+    /**
+     * Android may hold a question's screen back while Nyx is hidden, and then opens every one it
+     * held when you next open Nyx. Only the newest still counts, and only while its [key] does.
+     */
+    fun stale(i: android.content.Intent, what: String, key: ByteArray?) =
+        i.hasExtra(OFFER) && (key == null || i.getIntExtra(OFFER, 0) != offers[what])
+
     /**
      * With Nyx on screen, opens [screen] straight away instead of asking through a notification
      * (an app in front may open its own screens; only a hidden one has to ask). True if it did.

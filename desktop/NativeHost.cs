@@ -151,4 +151,11 @@ public static class NativeHost
         }
         catch (Exception ex) { Diag.Log("browser setup: " + ex.Message); return false; }
     }
+
+    /// <summary>Takes Nyx out of the browsers again.</summary>
+    public static void Unregister()
+    {
+        foreach (var key in BrowserKeys)
+            try { Registry.CurrentUser.DeleteSubKeyTree(key + @"\" + Name, throwOnMissingSubKey: false); } catch { }
+    }
 }

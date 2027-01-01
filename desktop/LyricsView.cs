@@ -93,13 +93,7 @@ public sealed class LyricsView : Grid
         _glow = int.TryParse(g, out int n) ? Math.Clamp(n, 0, 100) / 100.0 : 0.3;
         _calm = AppPrefs.GetText("lyricsMotion", "full") == "calm";
         _colour = AppPrefs.GetText("lyricsColour", "cover");
-        _custom = ParseColour(AppPrefs.GetText("lyricsCustom", "#5B8CFF")) ?? _custom;
-    }
-
-    internal static Color? ParseColour(string hex)
-    {
-        if (hex.Length != 7 || hex[0] != '#' || !int.TryParse(hex.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out int v)) return null;
-        return Color.FromRgb((byte)(v >> 16), (byte)(v >> 8 & 0xFF), (byte)(v & 0xFF));
+        _custom = IslandColours.Parse(AppPrefs.GetText("lyricsCustom", "#5B8CFF")) ?? _custom;
     }
 
     static void Tweaked() => LooksTweaked?.Invoke();
@@ -252,8 +246,8 @@ public sealed class LyricsView : Grid
         if (!small)
         {
             Children.Add(_stage);
-            ReadLookPrefs(); // before the options panel is made: it shows them
-            _rail = MakeRail(other, out _options);
+            ReadLookPrefs();
+            _rail = MakeRail(other);
             Children.Add(_rail);
         }
         else
@@ -270,16 +264,8 @@ public sealed class LyricsView : Grid
             // the looks and their options, from the card too
             var gear = IconButton("M4 7h9 M17 7h3 M4 17h3 M11 17h9 M15 4.5v5 M9 14.5v5", "Looks and their options", 30, 12, "BtnIcon");
             gear.Margin = new Thickness(0, 8, 0, 0);
-            var pop = new System.Windows.Controls.Primitives.Popup
-            {
-                PlacementTarget = gear, Placement = System.Windows.Controls.Primitives.PlacementMode.Left, HorizontalOffset = -8,
-                StaysOpen = false, AllowsTransparency = true, Child = OptionsPanel()
-            };
-            gear.Click += (_, _) => { if (Environment.TickCount64 - _popClosedAt > 300) pop.IsOpen = !pop.IsOpen; };
-            pop.Closed += (_, _) => _popClosedAt = Environment.TickCount64;
             corner.Children.Add(gear);
-            corner.Children.Add(pop);
-            _options = pop;
+            corner.Children.Add(_options = OptionsOf(gear, -8));
             SetColumn(corner, 1);
             body.Children.Add(corner);
             _cardBar = new CardControls(this) { Margin = new Thickness(18, 0, 0, 26), Visibility = Visibility.Collapsed }; // clear of the card's round corner
@@ -329,9 +315,10 @@ public sealed class LyricsView : Grid
         }
     }
 
-    static TextBlock Small()
+    /// <summary>The times beside a bar: small, their digits all as wide.</summary>
+    internal static TextBlock Small(double size = 12)
     {
-        var t = new TextBlock { FontSize = 12 };
+        var t = new TextBlock { FontSize = size };
         t.SetResourceReference(TextBlock.ForegroundProperty, "Ink2");
         System.Windows.Documents.Typography.SetNumeralAlignment(t, FontNumeralAlignment.Tabular);
         return t;
@@ -350,8 +337,8 @@ public sealed class LyricsView : Grid
 
     // ------------------------------------------------------------------ looks
 
-    /// <summary>The bar on the right: back to the card, the four looks and their options.</summary>
-    Border MakeRail(Button other, out System.Windows.Controls.Primitives.Popup options)
+    /// <summary>The bar on the right: back to the card, the looks and their options.</summary>
+    Border MakeRail(Button other)
     {
         var stack = new StackPanel();
         // one way out (back to the card; Esc closes): a cross beside it would do the same
@@ -376,16 +363,7 @@ public sealed class LyricsView : Grid
         gear.Margin = new Thickness(0, 6, 0, 0);
         stack.Children.Add(gear);
         ShowLookButtons();
-
-        options = new System.Windows.Controls.Primitives.Popup
-        {
-            PlacementTarget = gear, Placement = System.Windows.Controls.Primitives.PlacementMode.Left, HorizontalOffset = -12,
-            StaysOpen = false, AllowsTransparency = true, Child = OptionsPanel()
-        };
-        var pop = options;
-        gear.Click += (_, _) => { if (Environment.TickCount64 - _popClosedAt > 300) pop.IsOpen = !pop.IsOpen; };
-        pop.Closed += (_, _) => { _popClosedAt = Environment.TickCount64; Wake(); };
-        stack.Children.Add(pop);
+        stack.Children.Add(_options = OptionsOf(gear, -12));
 
         var rail = new Border
         {
@@ -396,6 +374,32 @@ public sealed class LyricsView : Grid
         rail.SetResourceReference(Border.BorderBrushProperty, "Line");
         AutomationProperties.SetName(rail, "Lyrics looks");
         return rail;
+    }
+
+    /// <summary>
+    /// What a gear button opens. The panel is made each time it opens: the card and the whole window
+    /// each have one, and what was picked in the other has to show here too.
+    /// </summary>
+    System.Windows.Controls.Primitives.Popup OptionsOf(Button gear, double offset)
+    {
+        var pop = new System.Windows.Controls.Primitives.Popup
+        {
+            PlacementTarget = gear, Placement = System.Windows.Controls.Primitives.PlacementMode.Left, HorizontalOffset = offset,
+            StaysOpen = false, AllowsTransparency = true
+        };
+        gear.Click += (_, _) =>
+        {
+            if (Environment.TickCount64 - _popClosedAt <= 300) return; // this very click closed it
+            if (!pop.IsOpen)
+            {
+                _lookPills.Clear();
+                pop.Child = OptionsPanel();
+                ShowLookButtons();
+            }
+            pop.IsOpen = !pop.IsOpen;
+        };
+        pop.Closed += (_, _) => { _popClosedAt = Environment.TickCount64; Wake(); };
+        return pop;
     }
 
     FrameworkElement OptionsPanel()
@@ -438,20 +442,20 @@ public sealed class LyricsView : Grid
         var hue = new HueStrip { Height = 22, Margin = new Thickness(2, 0, 2, 0) };
         void Pick(Color c, bool fromStrip)
         {
-            AppPrefs.SetText("lyricsCustom", $"#{c.R:X2}{c.G:X2}{c.B:X2}");
+            AppPrefs.SetText("lyricsCustom", IslandColours.Hex(c));
             if (!fromStrip) hue.Show(c);
             Tweaked();
         }
         foreach (var hex in new[] { "#EB2F37", "#FF7A1A", "#FFC83D", "#3DD68C", "#2EC4D6", "#5B8CFF", "#9B6BFF", "#FF5FB4" })
         {
-            var c = ParseColour(hex)!.Value;
+            var c = IslandColours.Parse(hex)!.Value;
             var sw = new Button { Width = 26, Height = 26, Margin = new Thickness(0, 0, 8, 8), Tag = "13", Padding = new Thickness(0), Style = Theme.StyleOf("Btn"), Background = new SolidColorBrush(c), BorderThickness = new Thickness(0), ToolTip = hex };
             AutomationProperties.SetName(sw, "Colour " + hex);
             sw.Click += (_, _) => Pick(c, false);
             swatches.Children.Add(sw);
         }
         picker.Children.Add(swatches);
-        hue.Show(ParseColour(AppPrefs.GetText("lyricsCustom", "#5B8CFF")) ?? _custom);
+        hue.Show(IslandColours.Parse(AppPrefs.GetText("lyricsCustom", "#5B8CFF")) ?? _custom);
         hue.Picked += c => Pick(c, true);
         picker.Children.Add(hue);
         p.Children.Add(picker);
@@ -570,7 +574,6 @@ public sealed class LyricsView : Grid
         _stage.Visibility = list ? Visibility.Collapsed : Visibility.Visible;
         if (list)
         {
-            _active = null;
             foreach (var r in _rows) r.Show(-1);
             _now = -2;
             _follow = double.NaN;
@@ -672,8 +675,6 @@ public sealed class LyricsView : Grid
 
     internal void Do(string cmd) { Wake(); Command?.Invoke(cmd); }
 
-    internal System.Windows.Controls.Primitives.Popup? OptionsPopup => _options;
-
     internal void SeekTo(double fraction)
     {
         if (_canSeek && _length > 0) GoTo((long)(Math.Clamp(fraction, 0, 1) * _length));
@@ -733,9 +734,10 @@ public sealed class LyricsView : Grid
         AutomationProperties.SetName(_play, playing ? "Pause" : "Play");
         _bar.IsEnabled = _canSeek;
         _bar.Visibility = _timeNow.Visibility = _timeLeft.Visibility = length > 0 && position >= 0 ? Visibility.Visible : Visibility.Collapsed;
+        _lines.Cursor = LinesGo ? Cursors.Hand : null;
         _active?.SongChanged();
         _cardBar?.Update();
-        if (IsOpen && _shown != Key) Load();
+        if (IsOpen && _shown != SongKey) Load();
     }
 
     public void Cover(BitmapSource? img)
@@ -749,7 +751,7 @@ public sealed class LyricsView : Grid
         _active?.CoverChanged();
     }
 
-    string Key => _title + "\n" + _artist;
+    string SongKey => _title + "\n" + _artist;
 
     /// <summary>Where the song is now, in milliseconds; below zero when the phone doesn't say.</summary>
     double Now()
@@ -783,7 +785,7 @@ public sealed class LyricsView : Grid
         Wake();
         if (_small) _close.Focus(); else Focus();
         _keysMoved = false;
-        if (_shown != Key || _lyrics == null) Load(); else { foreach (var r in _rows) r.Show(-1); _now = -2; _follow = double.NaN; }
+        if (_shown != SongKey || _lyrics == null) Load(); else { foreach (var r in _rows) r.Show(-1); _now = -2; _follow = double.NaN; }
     }
 
     public void Close()
@@ -805,22 +807,22 @@ public sealed class LyricsView : Grid
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         _keyAt = Environment.TickCount64;
-        if (e.Key is System.Windows.Input.Key.Tab or System.Windows.Input.Key.Left or System.Windows.Input.Key.Right or System.Windows.Input.Key.Up or System.Windows.Input.Key.Down) _keysMoved = true;
+        if (e.Key is Key.Tab or Key.Left or Key.Right or Key.Up or Key.Down) _keysMoved = true;
         Wake();
-        if (e.Key == Key_Escape)
+        if (e.Key == Key.Escape)
         {
             if (_options?.IsOpen == true) _options.IsOpen = false;
             else if (_full != null) FullScreen(false); // Esc leaves full screen before it closes anything
             else Close();
             e.Handled = true;
         }
-        else if (!_small && e.Key == System.Windows.Input.Key.F11)
+        else if (!_small && e.Key == Key.F11)
         {
             FullScreen(_full == null);
             e.Handled = true;
         }
         else if (!_small && Keyboard.Modifiers == ModifierKeys.None && LookForKey(e.Key) is { } look && Shown().Contains(look)) { UseLook(look); e.Handled = true; }
-        else if (!_small && e.Key == System.Windows.Input.Key.Space && Keyboard.Modifiers == ModifierKeys.None
+        else if (!_small && e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None
             && !(_keysMoved && Keyboard.FocusedElement is System.Windows.Controls.Primitives.ButtonBase) && _canPause)
         {
             Do("play_pause");
@@ -853,14 +855,14 @@ public sealed class LyricsView : Grid
         }
     }
 
-    static LookKind? LookForKey(System.Windows.Input.Key k) => k switch
+    static LookKind? LookForKey(Key k) => k switch
     {
-        System.Windows.Input.Key.D1 or System.Windows.Input.Key.NumPad1 => LookKind.List,
-        System.Windows.Input.Key.D2 or System.Windows.Input.Key.NumPad2 => LookKind.Stage,
-        System.Windows.Input.Key.D3 or System.Windows.Input.Key.NumPad3 => LookKind.Glow,
-        System.Windows.Input.Key.D4 or System.Windows.Input.Key.NumPad4 => LookKind.Orbit,
-        System.Windows.Input.Key.D5 or System.Windows.Input.Key.NumPad5 => LookKind.Dots,
-        System.Windows.Input.Key.D6 or System.Windows.Input.Key.NumPad6 => LookKind.Clock,
+        Key.D1 or Key.NumPad1 => LookKind.List,
+        Key.D2 or Key.NumPad2 => LookKind.Stage,
+        Key.D3 or Key.NumPad3 => LookKind.Glow,
+        Key.D4 or Key.NumPad4 => LookKind.Orbit,
+        Key.D5 or Key.NumPad5 => LookKind.Dots,
+        Key.D6 or Key.NumPad6 => LookKind.Clock,
         _ => null
     };
 
@@ -879,13 +881,11 @@ public sealed class LyricsView : Grid
         base.OnPreviewMouseMove(e);
     }
 
-    const System.Windows.Input.Key Key_Escape = System.Windows.Input.Key.Escape;
-
     async void Load()
     {
         _asking?.Cancel();
         var stop = _asking = new CancellationTokenSource();
-        string key = _shown = Key;
+        string key = _shown = SongKey;
         _lyrics = null;
         Fill();
         if (_title.Length == 0) { Say("Play a song on your phone to see its lyrics."); return; }
@@ -946,16 +946,16 @@ public sealed class LyricsView : Grid
         foreach (var l in _lyrics.Lines)
         {
             var row = new LyricLine(l, timed, _small) { Opacity = timed ? 0.34 : 0.85 };
-            if (timed && _canSeek)
-            {
-                row.Cursor = Cursors.Hand;
-                row.MouseLeftButtonUp += (_, _) => SeekMs(l.Start);
-            }
+            row.MouseLeftButtonUp += (_, _) => { if (LinesGo) SeekMs(l.Start); };
             _rows.Add(row);
             _lines.Children.Add(row);
         }
+        _lines.Cursor = LinesGo ? Cursors.Hand : null;
         Pad();
     }
+
+    /// <summary>A click on a line goes there. (Asked at the click: a song's length can come after its words.)</summary>
+    bool LinesGo => _canSeek && _pos >= 0 && _lyrics is { Timed: true };
 
     void ShowCredit()
     {
@@ -1202,7 +1202,7 @@ public sealed class LyricsView : Grid
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            double to = e.Key switch { System.Windows.Input.Key.Left or System.Windows.Input.Key.Down => _at - KeyStep, System.Windows.Input.Key.Right or System.Windows.Input.Key.Up => _at + KeyStep, System.Windows.Input.Key.Home => 0, System.Windows.Input.Key.End => 1, _ => double.NaN };
+            double to = e.Key switch { Key.Left or Key.Down => _at - KeyStep, Key.Right or Key.Up => _at + KeyStep, Key.Home => 0, Key.End => 1, _ => double.NaN };
             if (double.IsNaN(to)) { base.OnKeyDown(e); return; }
             e.Handled = true;
             Pick(to);

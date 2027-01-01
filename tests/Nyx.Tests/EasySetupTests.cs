@@ -1,5 +1,6 @@
-using System.IO;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using PhoneBridge;
 using Xunit;
 
@@ -158,5 +159,19 @@ public class AdminSetupTests
             Assert.Null(AdminSetup.ReadIfMatches(f + ".missing", 0, null));
         }
         finally { File.Delete(f); }
+    }
+
+    [Fact]
+    public void The_admin_copy_works_where_nobody_else_can_leave_something_first()
+    {
+        // a folder or a link that somebody without admin made there under Nyx's name would decide where the admin copy writes
+        var place = new DirectoryInfo(Path.GetDirectoryName(AdminSetup.Root)!);
+        var anybody = new[] { WellKnownSidType.WorldSid, WellKnownSidType.AuthenticatedUserSid, WellKnownSidType.InteractiveSid, WellKnownSidType.BuiltinUsersSid };
+        const FileSystemRights change = FileSystemRights.CreateFiles | FileSystemRights.CreateDirectories | FileSystemRights.Delete |
+            FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
+        Assert.DoesNotContain(place.GetAccessControl().GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>(), r =>
+            r.AccessControlType == AccessControlType.Allow && !r.PropagationFlags.HasFlag(PropagationFlags.InheritOnly) &&
+            (r.FileSystemRights & change) != 0 && anybody.Any(((SecurityIdentifier)r.IdentityReference).IsWellKnown));
+        Assert.Equal(AdminSetup.Root, Path.GetDirectoryName(AdminSetup.LogPath)); // the log too
     }
 }

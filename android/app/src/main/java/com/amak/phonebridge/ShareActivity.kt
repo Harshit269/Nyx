@@ -12,6 +12,10 @@ import android.widget.Toast
  * No screen of its own. The files are opened right away, while the share still allows it.
  */
 class ShareActivity : Activity() {
+    // (another app may put anything in here)
+    private val text by lazy { try { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() } catch (e: Exception) { null } ?: "" }
+    private val uris by lazy { try { urisOf(intent) } catch (e: Exception) { emptyList() } }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Android's share sheet is trusted. Any other app that opens this screen directly (it has to
@@ -23,32 +27,24 @@ class ShareActivity : Activity() {
         // doesn't (seen on Android 14), so "unknown" is the normal case. Files are fine then: they can
         // only be ones that app could read anyway, and they land as downloads. But opening a link
         // or changing the laptop's clipboard happens there by itself, so those ask first.
-        if (from == null && silentOnLaptop()) { confirm(null); return }
+        if (from == null && uris.isEmpty() && text.isNotBlank()) { confirm(null); return }
         go()
-    }
-
-    /** A link to open or text for the clipboard: what would take effect on the laptop unseen. */
-    private fun silentOnLaptop(): Boolean {
-        val uris = try { urisOf(intent) } catch (e: Exception) { emptyList() }
-        val text = try { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() } catch (e: Exception) { null }
-        return uris.isEmpty() && !text.isNullOrBlank()
     }
 
     private fun confirm(from: String?) {
         val who = if (from == null) "An app" else try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(from, 0)).toString() } catch (e: Exception) { from }
-        val text = try { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() } catch (e: Exception) { null }
-        val count = try { urisOf(intent).size } catch (e: Exception) { 0 }
+        val count = uris.size
         val what = when {
             count == 1 -> "a file"
             count > 1 -> "$count files"
-            !text.isNullOrBlank() -> "\"" + text.take(200) + (if (text.length > 200) "…" else "") + "\""
+            text.isNotBlank() -> "\"" + text.take(200) + (if (text.length > 200) "…" else "") + "\""
             else -> "nothing"
         }
         android.app.AlertDialog.Builder(this)
             .setTitle("Send to your laptop?")
             .setMessage(when {
                 count == 0 && Links.find(text) != null -> "$who wants to open this link in your laptop's browser:\n\n" + Links.find(text)
-                count == 0 && !text.isNullOrBlank() -> "$who wants to put this on your laptop's clipboard:\n\n$what"
+                count == 0 && text.isNotBlank() -> "$who wants to put this on your laptop's clipboard:\n\n$what"
                 else -> "$who wants to send $what to your laptop."
             })
             .setPositiveButton("Send") { _, _ -> go() }
@@ -58,10 +54,8 @@ class ShareActivity : Activity() {
     }
 
     private fun go() {
-        val uris = try { urisOf(intent) } catch (e: Exception) { emptyList() } // another app may put anything in it
         val svc = LinkService.instance
-        val text = try { intent.getCharSequenceExtra(Intent.EXTRA_TEXT) } catch (e: Exception) { null }
-        val link = if (uris.isEmpty()) Links.find(text?.toString()) else null
+        val link = if (uris.isEmpty()) Links.find(text) else null
         when {
             // a shared web link opens in the laptop's browser
             link != null && (svc == null || LinkService.linkKind.isEmpty()) ->
@@ -71,19 +65,21 @@ class ShareActivity : Activity() {
                 toast("Opening on your laptop")
             }
             // other shared text (a link, a note, Android's copy preview) goes onto the laptop's clipboard
-            uris.isEmpty() && !text.isNullOrBlank() -> toast(ClipShare.say(ClipShare.send(text.toString(), onlyIfNew = false)))
+            uris.isEmpty() && text.isNotBlank() -> toast(ClipShare.say(ClipShare.send(text, onlyIfNew = false)))
             uris.isEmpty() -> toast("Nothing to send.")
             svc == null || LinkService.linkKind.isEmpty() -> toast("Your laptop isn't linked. Open Nyx on the phone, with the laptop on the same Wi-Fi.")
             else -> {
-                if (uris.size > 50) android.widget.Toast.makeText(this, "The first 50 are sent. Send the rest after.", android.widget.Toast.LENGTH_LONG).show()
+                if (uris.size > 50) toast("The first 50 are sent. Send the rest after.")
                 // opening one from a cloud drive can take a while: not on the screen's own thread
                 kotlin.concurrent.thread(name = "share") {
-                    val files = uris.take(50).mapNotNull { FileShare.open(this, it) }
+                    val chosen = uris.take(50)
+                    val files = chosen.mapNotNull { FileShare.open(this, it) }
                     runOnUiThread {
                         if (files.isEmpty()) toast("Couldn't open that file.")
                         else {
                             svc.sendFiles(files)
                             toast(if (files.size == 1) "Sending ${files[0].name} to your laptop" else "Sending ${files.size} files to your laptop")
+                            if (files.size < chosen.size) toast("${chosen.size - files.size} of them couldn't be opened.")
                         }
                         finish() // (only now: Nyx may read them while this is open)
                     }

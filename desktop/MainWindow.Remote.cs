@@ -16,7 +16,7 @@ public partial class MainWindow
     PhonePad? _padMade;
     PhonePad Pad => _padMade ??= new(() => new ViGEmPort(), m => _ = _client.TrySendAsync(m));
 
-    partial void RemoteGone() { _pump.Release(); _padMade?.Release(); }
+    void RemoteGone() { _pump.Release(); _padMade?.Release(); }
 
     void AllowControlChanged()
     {
@@ -24,7 +24,7 @@ public partial class MainWindow
         lock (_controlGate) // nothing slips in after the letting go
         {
             _allowControl = on;
-            if (!on) { _pump.Release(); _padMade?.Release(); } // at once, mid-drag too
+            if (!on) RemoteGone(); // at once, mid-drag too
         }
     }
 
@@ -37,7 +37,8 @@ public partial class MainWindow
             if (PhonePad.Is(m["t"]?.ToString())) Pad.Add(m); else _pump.Add(m);
             return;
         }
-        if (DateTime.UtcNow - _remoteRefusedAt <= TimeSpan.FromSeconds(5)) return;
+        // (once is enough while a finger moves, but a controller being plugged in waits for its answer)
+        if (m["t"]?.ToString() != "pad_on" && DateTime.UtcNow - _remoteRefusedAt <= TimeSpan.FromSeconds(5)) return;
         _remoteRefusedAt = DateTime.UtcNow;
         _ = _client.TrySendAsync(new JsonObject { ["t"] = "remote_off" });
     }
@@ -62,7 +63,7 @@ public partial class MainWindow
             if (problem != null) { Diag.Log("pad driver: " + problem); PadDriverState.Text = problem; return; }
             await RefreshPadDriver();
         }
-        catch (Exception ex) { Diag.Log("pad driver: " + ex); PadDriverState.Text = "Something went wrong: " + ex.Message; }
+        catch (Exception ex) { Diag.Log("pad driver: " + ex); PadDriverState.Text = "Something went wrong: " + ErrorText.Plain(ex); }
         finally { PadDriverBtn.IsEnabled = true; }
     }
 }

@@ -16,6 +16,7 @@ public sealed class TrayMenu
 {
     readonly Window _host;
     readonly ContextMenu _menu;
+    bool _done;
 
     public TrayMenu(IEnumerable<(string Label, Geometry? Icon, bool Danger, Action Run)?> items)
     {
@@ -33,7 +34,7 @@ public sealed class TrayMenu
             mi.Click += (_, _) => run();
             _menu.Items.Add(mi);
         }
-        _menu.Closed += (_, _) => _host.Hide();
+        _menu.Closed += (_, _) => { if (_done) _host.Close(); else _host.Hide(); };
     }
 
     public void Show()
@@ -42,6 +43,13 @@ public sealed class TrayMenu
         _host.Activate();
         _menu.PlacementTarget = _host;
         _menu.IsOpen = true;
+    }
+
+    /// <summary>It isn't shown again. (A window that is only forgotten stays until Nyx quits.)</summary>
+    public void Close()
+    {
+        _done = true;
+        if (!_menu.IsOpen) _host.Close(); // else when you're done with it
     }
 
     // ------------------------------------------------------------------ looks

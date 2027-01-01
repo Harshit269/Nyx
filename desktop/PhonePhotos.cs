@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Text.Json.Nodes;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace PhoneBridge;
@@ -79,14 +80,12 @@ public sealed class PhotoItem : INotifyPropertyChanged
     {
         var id = o["id"]?.ToString() ?? "";
         if (id.Length is 0 or > 20 || !id.All(char.IsDigit)) return null;
-        long ms = 0;
-        try { ms = o["time"]?.GetValue<long>() ?? 0; } catch { }
         return new PhotoItem
         {
             Id = id,
             Name = SafeName(o["name"]?.ToString()),
-            Time = ms > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(ms).LocalDateTime : DateTime.Now,
-            Shot = o["shot"]?.GetValue<bool>() == true,
+            Time = MainWindow.TimeOf(o),
+            Shot = o["shot"] is JsonValue v && v.TryGetValue(out bool shot) && shot,
             Preview = o["thumb"]?.ToString(),
             Album = o["album"]?.ToString() ?? "",
         };
@@ -100,6 +99,22 @@ public sealed class PhotoItem : INotifyPropertyChanged
 
     /// <summary>A small JPEG sent as base64.</summary>
     public static BitmapImage? Image(string? b64) => PhoneMedia.Picture(b64);
+
+    /// <summary>
+    /// The full picture, the right way up. A phone saves a portrait photo lying on its side with a
+    /// note of how to turn it, and Windows' decoder leaves the turning to whoever shows the picture.
+    /// </summary>
+    internal static BitmapSource Full(string path)
+    {
+        using var file = File.OpenRead(path);
+        var saved = BitmapDecoder.Create(file, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
+        int note = 1;
+        try { note = Convert.ToInt32((saved.Metadata as BitmapMetadata)?.GetQuery("System.Photo.Orientation") ?? 1); }
+        catch { } // a kind of file that has no such note
+        (bool mirrored, int turn) = note switch { 2 => (true, 0), 3 => (false, 180), 4 => (true, 180), 5 => (true, 270), 6 => (false, 90), 7 => (true, 90), 8 => (false, 270), _ => (false, 0) };
+        if (!mirrored && turn == 0) return saved;
+        return new TransformedBitmap(saved, new TransformGroup { Children = { new ScaleTransform(mirrored ? -1 : 1, 1), new RotateTransform(turn) } });
+    }
 }
 
 /// <summary>Square cells, as many across as fit at 160 or wider, filling the width.</summary>

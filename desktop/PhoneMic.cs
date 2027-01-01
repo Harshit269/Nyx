@@ -20,7 +20,7 @@ public sealed class PhoneMic : IDisposable
     const int MaxPacket = 64 * 1024;
 
     /// <summary>A virtual cable: where Nyx plays, and what to pick as the microphone in a call.</summary>
-    public sealed record Cable(int Device, string PlayInto, string PickInCall);
+    public sealed record Cable(int Device, string PickInCall);
 
     readonly CancellationTokenSource _stop = new();
     TcpClient? _tcp;
@@ -50,10 +50,10 @@ public sealed class PhoneMic : IDisposable
     {
         // (Steam's "Streaming Microphone" looks like one, but only passes sound while Steam streams)
         if (name.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase))
-            return new Cable(device, name, "CABLE Output (VB-Audio Virtual Cable)");
+            return new Cable(device, "CABLE Output (VB-Audio Virtual Cable)");
         if (name.Contains("Voicemeeter Input", StringComparison.OrdinalIgnoreCase) ||
             name.Contains("VoiceMeeter Input", StringComparison.OrdinalIgnoreCase))
-            return new Cable(device, name, "Voicemeeter Out B1 (VB-Audio Voicemeeter VAIO)");
+            return new Cable(device, "Voicemeeter Out B1 (VB-Audio Voicemeeter VAIO)");
         return null;
     }
 
@@ -82,7 +82,8 @@ public sealed class PhoneMic : IDisposable
         catch (StreamDoor.Closed ex) { Status?.Invoke(ex.Message); }
         catch (Exception ex)
         {
-            Status?.Invoke("Microphone stopped: " + ex.Message);
+            Diag.Log("microphone: " + ex);
+            Status?.Invoke("Microphone stopped: " + ErrorText.Plain(ex));
         }
         finally
         {
@@ -109,25 +110,6 @@ public sealed class PhoneMic : IDisposable
         }
     }
 
-    /// <summary>For testing the cable: a 1 kHz tone, played the way phone audio is.</summary>
-    internal static void ProbeTone(int device, TimeSpan length)
-    {
-        using var p = new Player(device);
-        var until = DateTime.UtcNow + length;
-        int t = 0;
-        while (DateTime.UtcNow < until)
-        {
-            var pcm = new byte[960 * 2];
-            for (int i = 0; i < 960; i++, t++)
-            {
-                short s = (short)(Math.Sin(2 * Math.PI * 1000 * t / Rate) * 12000);
-                pcm[2 * i] = (byte)s; pcm[2 * i + 1] = (byte)(s >> 8);
-            }
-            p.Play(pcm);
-            Thread.Sleep(20);
-        }
-    }
-
     public void Stop()
     {
         if (!_stop.IsCancellationRequested) _stop.Cancel();
@@ -142,10 +124,10 @@ public sealed class PhoneMic : IDisposable
     /// <summary>The laptop's normal speakers or headphones (whatever Windows plays sound through).</summary>
     internal const int DefaultOutput = -1; // WAVE_MAPPER
 
-    /// <summary>Plays PCM into one output device, keeping only a short queue so the sound stays live.</summary>
     /// <summary>The laptop's own speaker or cable failed: not the phone's fault, so not said to be.</summary>
     public sealed class SoundDeviceException(string message) : IOException(message) { }
 
+    /// <summary>Plays PCM into one output device, keeping only a short queue so the sound stays live.</summary>
     internal sealed class Player : IDisposable
     {
         const int Slots = 12;

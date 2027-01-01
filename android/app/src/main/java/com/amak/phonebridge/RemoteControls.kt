@@ -42,6 +42,8 @@ class DotSlider(c: Context) : View(c) {
     var onSet: ((Int) -> Unit)? = null
     /** While the finger moves, and -1 when it lifts. */
     var onDrag: ((Int) -> Unit)? = null
+    /** Set by hand, once the finger lifts: also where it was already. */
+    var onDone: (() -> Unit)? = null
 
     private val d = resources.displayMetrics.density
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -90,6 +92,7 @@ class DotSlider(c: Context) : View(c) {
                 if (!dragging) { dragging = true; move(at(e.x)) }
                 dragging = false
                 onDrag?.invoke(-1)
+                onDone?.invoke()
             }
             MotionEvent.ACTION_CANCEL -> { dragging = false; onDrag?.invoke(-1) }
         }
@@ -110,6 +113,7 @@ class DotSlider(c: Context) : View(c) {
             move((value + if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) 5 else -5).coerceIn(0, 100))
             dragging = false
             onDrag?.invoke(-1)
+            if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) onDone?.invoke()
             return true
         }
         return super.performAccessibilityAction(action, args)

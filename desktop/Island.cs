@@ -442,7 +442,7 @@ public sealed partial class Island : Window
         _bands = null;
     }
 
-    static string Now() => DateTime.Now.ToString(System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern.Contains('H') ? "HH:mm" : "h:mm", System.Globalization.CultureInfo.InvariantCulture);
+    static string Now() => Sys.Clock(DateTime.Now);
 
     static DotText Dots(string text, string ink = "Ink", double dot = 2.1)
     {
@@ -544,7 +544,6 @@ public sealed partial class Island : Window
         t.VerticalAlignment = VerticalAlignment.Center;
         _pillRow.Children.Add(t);
     }
-
 
     /// <summary>The little bars move with the sound; with no sound to hear, a slow sway.</summary>
     void Bars()

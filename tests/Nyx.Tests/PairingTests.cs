@@ -15,7 +15,6 @@ namespace Nyx.Tests;
 [Collection("store")]
 public class PairingTests : IDisposable
 {
-    const string DPhone = "CTjq8nlFexnyP4p7VUA/1DJ72EYm7UcOYOXIHye29B4=";
     const string DLaptop = "PuEFDYaXt8bOd5Nc+776XH7gPHC3g1d39RU3lLm04Qo=";
     const string PubPhone = "BHQJW89MN0HtxsmNKaCkh1Hl7IDwuf2L0QcHbvkREp+qqhWIlfytCdHt7YR6JBmkyZ5miPOkGV20jlHHI7qvn2k=";
     const string PubLaptop = "BFKBEjGRoZnabJNfZFU+wloDfTKap0uXWZk0zVFzOSV326PdHDiNb1X3zegV0+GX/aZSe6iP1qWsUJ0gLDpmi3E=";

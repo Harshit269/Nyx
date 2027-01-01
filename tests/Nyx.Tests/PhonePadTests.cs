@@ -58,6 +58,13 @@ public class PhonePadTests
         _pad.Add(Pad(2)); // not plugged in: nothing
         Thread.Sleep(60);
         Assert.DoesNotContain("2 0", Port.Log);
+        // the phone hears once that it has to plug in again
+        _pad.Add(Pad(4));
+        Until(() => _told.Any(t => t["why"]?.ToString() == "gone"));
+        Thread.Sleep(60);
+        Assert.Single(_told, t => t["why"]?.ToString() == "gone");
+        _pad.Add(On()); _pad.Add(Pad(8));
+        Until(() => Port.Log.Contains("8 0"));
         _pad.Dispose();
     }
 

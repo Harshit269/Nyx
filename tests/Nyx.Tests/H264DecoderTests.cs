@@ -66,22 +66,12 @@ public class H264DecoderTests
 public class WifiAdbTests
 {
     [Fact]
-    public void Finds_the_phone_plugged_in_by_usb_not_wifi_ones()
-    {
-        var output = "List of devices attached\r\n10.1.28.213:5555\tdevice\r\nR5CT10ABCDE\tdevice\r\n";
-        Assert.Equal("R5CT10ABCDE", Mirror.UsbSerial(output));
-        Assert.Null(Mirror.UsbSerial("List of devices attached\r\nR5CT10ABCDE\tunauthorized\r\n"));
-        Assert.Null(Mirror.UsbSerial("List of devices attached\r\n10.1.28.213:5555\tdevice\r\n"));
-        Assert.Null(Mirror.UsbSerial("List of devices attached\r\nbad;rm -rf\tdevice\r\n"));
-    }
-
-    [Fact]
     public void Knows_when_adb_connect_worked()
     {
-        Assert.True(Mirror.Connected("connected to 10.1.28.213:5555"));
-        Assert.True(Mirror.Connected("already connected to 10.1.28.213:5555"));
-        Assert.False(Mirror.Connected("cannot connect to 10.1.28.213:5555: No connection could be made"));
-        Assert.False(Mirror.Connected("failed to connect to '10.1.28.213:5555': Connection refused"));
+        Assert.True(Mirror.Connected("connected to 192.168.50.35:5555"));
+        Assert.True(Mirror.Connected("already connected to 192.168.50.35:5555"));
+        Assert.False(Mirror.Connected("cannot connect to 192.168.50.35:5555: No connection could be made"));
+        Assert.False(Mirror.Connected("failed to connect to '192.168.50.35:5555': Connection refused"));
     }
 }
 

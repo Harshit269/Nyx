@@ -4,21 +4,21 @@ Your Android phone and your Windows laptop, linked. Nyx is named after Pluto's s
 moon: the laptop is the planet, the phone is its moon.
 
 No account, no cloud. The phone and the laptop talk to each other directly, over your
-own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.14.0**.
+own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.15.0**.
 
 | On the laptop | On the phone |
 |---|---|
-| Notifications from the phone: everything in the shade, cleared when it's cleared on the phone; mark as read or dismiss from either side; quiet during full-screen games | Lock, sleep, restart or shut down the laptop (Cancel during the 15-second countdown) |
+| Notifications from the phone: everything in the shade, cleared when it's cleared on the phone; mark as read or dismiss from either side; **pop up, quiet or off** for each app; quiet for one person or group; calm when someone floods you; quiet during full-screen games; words hidden while you stream | Lock, sleep, restart or shut down the laptop (Cancel during the 15-second countdown) |
 | Texts: read, reply, start new ones, live incoming, mark all read | Wake the laptop from sleep (Wi-Fi wake-on-LAN) |
 | Calls: incoming panel, answer, decline, dial, hang up | **Requests to laptop**: what you asked for and how it went, gone when nothing's pending |
-| Call sound on the laptop's mic and speakers (Bluetooth hands-free) | **Use as second screen**: extend the laptop's desktop onto the phone, with real touch |
+| **Talk through the laptop**: a call's sound on its mic and speakers or on your headset, over Wi-Fi, the cable or Bluetooth, and back to the phone mid-call | **Use as second screen**: extend the laptop's desktop onto the phone, with real touch. Each program's sound plays where its window is, or where you choose |
 | **Screen mirroring**: scrcpy over USB or Wi-Fi (up to 120 fps, with sound), or Nyx's own Wi-Fi mirror (H.264 video, sound, click to tap) | **Use as webcam** in Meet, Zoom or Teams (via OBS Virtual Camera) |
 | **Phone sound on the laptop** (moves there; the phone goes quiet) | **Use as microphone** (via VB-Audio Virtual Cable) |
 | Your phone's wallpaper, battery, signal and charging state | The laptop's on/off log (today or the last 7 days) |
 | Find phone: ring it at full volume, even on silent | Share any file or photo to the laptop (Share > Nyx) |
-| Send files to the phone: drag onto the window, Send file, or right-click > **Send to > Nyx (phone)**, or **Share > Nyx** | Pick **Wi-Fi or the USB cable** from the link pill |
+| Send files to the phone: drag onto the window, Send file, or right-click > **Send to > Nyx (phone)** | Pick **Wi-Fi or the USB cable** from the link pill |
 | **Shared clipboard** both ways | Share a web link to Nyx and it **opens in the laptop's browser** |
-| **Right-click any link: Open link on phone** (Chrome, Vivaldi, Edge, Brave extension), or Share > Nyx | |
+| **Right-click any link: Open link on phone** (Chrome, Vivaldi, Edge, Brave extension) | |
 | **Lock when you walk away** with your phone (optional) | **Mousepad**: pointer, keyboard, media keys and slide clicker for the laptop |
 | **Now playing**: the phone's music, play/pause and skip, with **lyrics** lit up as they're sung; also in Windows' media controls and media keys | **Playing on your laptop**: the laptop's music with a seek bar and **lyrics** lit up as they're sung, also in Android's media controls |
 | **Photos from your phone**: every album, click a picture to open, copy, share or delete it (optional) | **Laptop screenshots**: see, save, share or delete them |
@@ -34,7 +34,7 @@ own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.14.0**.
     tests/     Laptop test suite (xUnit)
     docs/      The website (GitHub Pages)
     browser/   The "open on phone" browser extension (built into Nyx.exe)
-    design/    App icon source and the theme toggle demo
+    design/    App icon source
     DESIGN.md  The visual system and the rules behind it
     ROADMAP.md What's next, including features on hold
 
@@ -48,8 +48,8 @@ own Wi-Fi (encrypted), the USB cable or Bluetooth. Current version: **1.14.0**.
        cd desktop
        dotnet run -- --demo
 
-3. Install it properly (needed for call sound on the laptop, see below):
-   turn on Settings > System > For developers > **Developer Mode**, then
+3. Optional, for developers: register your build folder as a Windows app, which adds Nyx to
+   Windows' Share window. (Everybody else presses **Install** in Nyx.) Turn on Settings > System > For developers > **Developer Mode**, then
 
        cd desktop
        powershell -ExecutionPolicy Bypass -File .\register-package.ps1
@@ -94,12 +94,13 @@ your paired phone:
   nonces). Both sides must prove they hold the pairing secret before any message moves.
 - **Every message** after that is AES-256-GCM encrypted with a key unique to the
   connection.
-- **Bluetooth** links need your approval on the phone the first time ("Allow this
-  laptop?"). A laptop you deny can't ask again for 10 minutes.
+- **Bluetooth** links need your approval on the phone the first time ("Allow
+  [your laptop] to link with Nyx?"). A laptop you deny can't ask again for 10 minutes.
 - **On the laptop**, pairing secrets are sealed with Windows DPAPI for your account. On
   the phone, Nyx's data is excluded from cloud backup and device-to-device transfer.
-- **The phone** only listens on your Wi-Fi network, never on mobile data, and limits
-  half-open connections.
+- **The phone's door for links** is only on your Wi-Fi network, never on mobile data, and
+  half-open connections are limited. A stream (mirror, webcam, sound, a call) opens a door of
+  its own for a moment, sealed with a key made for that one stream.
 - **Everything from the phone is checked** before use. For example, the address handed
   to scrcpy must be a plain IPv4 address, so nothing extra can reach its command line.
 - The laptop keeps a short activity log (`%LOCALAPPDATA%\Nyx\nyx.log`) with events and
@@ -126,7 +127,7 @@ One free extra adds more, only if you want it:
 
 | Extra | What it's for | Where | Get it |
 |---|---|---|---|
-| **scrcpy** | Mirror over USB, "USB quality over Wi-Fi", and the one-time "Keep payment apps working" fix | Laptop | **Download scrcpy** on Nyx's Mirror page (or `winget install Genymobile.scrcpy`) |
+| **scrcpy** | Mirror over USB, "USB quality over Wi-Fi", linking over the USB cable, Automatic clipboard, call sound without Bluetooth, and the one-time "Keep payment apps working" fix | Laptop | **Download scrcpy** on Nyx's Mirror page (or `winget install Genymobile.scrcpy`) |
 
 ## Updates
 
@@ -150,11 +151,11 @@ with Windows follows the exe you last opened.
 
 - **Laptop to phone:** drag files onto the Nyx window, press **Send file** (Overview or the
   tray panel), right-click files in File Explorer and pick **Send to > Nyx (phone)** or
-  **Share > Nyx** (installed app only), or run
+  **Share > Nyx** (only with `register-package.ps1`), or run
   `Nyx.exe photo.jpg`. They land in the phone's `Download/Nyx`. (Settings > Show Nyx in File
   Explorer's Send to menu switches the Send to entry off.)
-- **Phone to laptop:** share any photo or file and pick **Nyx**, or press **Send files to
-  laptop** in the app. They land in the laptop's `Downloads\Nyx`.
+- **Phone to laptop:** share any photo or file and pick **Nyx**, or press **Send files**
+  in the app. They land in the laptop's `Downloads\Nyx`.
 
 Files travel in chunks over the same encrypted link, up to 4 GB each. The receiver keeps a
 file only if its size and SHA-256 match, cleans its name (no folders, no reserved names) and
@@ -170,7 +171,7 @@ never opens it by itself.
   browser open `chrome://extensions` (`vivaldi://extensions`), switch on **Developer mode**, click
   **Load unpacked** and pick the folder Nyx opened. The extension only talks to the Nyx app on
   this laptop (browser native messaging, no network port), and Nyx accepts only its extension.
-  Apps with Windows' **Share** button can also pick **Nyx** (installed app only). With the phone unlocked and Nyx allowed to display over other apps
+  With `register-package.ps1`, apps with Windows' **Share** button can pick **Nyx** too. With the phone unlocked and Nyx allowed to display over other apps
   (the Auto clipboard setup asks for this), the page opens on the phone right away; otherwise a
   "Link from your laptop" notification appears: tap it. Shared text goes to the phone's clipboard.
 
@@ -194,8 +195,8 @@ Settings > Control your phone's music here (and, under it, Phone music in Window
 apps that have notification access, which Nyx already has.
 
 YouTube gives Android a video's title but usually no picture, so Nyx on the phone asks youtube.com for the video
-with exactly that title and channel and shows its picture (the app's icon if there's none). Only the title and channel
-are sent: no account, no cookies, though YouTube sees your internet address, as any website does. Switch it off in
+with exactly that title and channel and shows its picture (the app's icon if there's none). Only the title, the channel
+and your phone's language are sent: no account, no cookies, though YouTube sees your internet address, as any website does. Switch it off in
 Nyx on the phone: Settings > Music controls > YouTube pictures. Shorts tell Android nothing, so they show as "YouTube".
 
 **Lyrics.** Press the microphone on Now playing to see the song's words, lit up as they're sung, in the card or over
@@ -251,7 +252,7 @@ notification.
 - **Find my phone** while the laptop rings it, with Stop.
 - **Screen and sound sharing**: mirroring, the phone as the laptop's mic, and its sound on the laptop.
 
-Settings > Live updates on the phone: switch them off, pick which kinds show, and their look (colour, a few words or
+On the phone, Settings > **Live updates**: switch them off, pick which kinds show, and their look (colour, a few words or
 just the icon in the chip, dots or a line for progress) with a moving preview and *Try it*. The chip itself is drawn
 by Android in grey; the colour is for the card.
 
@@ -308,7 +309,7 @@ only plugged in while that screen is open, and lets go if the phone goes quiet f
 
 ## Laptop screenshots on your phone
 
-In Nyx on the phone, tap **Screenshots** on Home or **Tools > Laptop screenshots**: the 30 newest pictures in the laptop's Screenshots
+In Nyx on the phone, tap **Tools > Screenshots** (you can put it on Home): the 30 newest pictures in the laptop's Screenshots
 folder. Tap one to see it, pinch to zoom, and **Save to phone** puts the full picture in
 Downloads/Nyx. **Share** sends it to any app on the phone (and keeps it in Downloads/Nyx), and **Delete**
 moves it to the laptop's Recycle Bin after asking you. Press and hold to pick several.
@@ -331,7 +332,7 @@ typing, not when you press Disconnect, and not when the laptop wakes from sleep.
 - **Laptop to phone:** copy any text on the laptop and it's ready to paste on the phone.
 - **Phone to laptop:** Android only lets the app in front read the clipboard, so after
   copying on the phone either open Nyx, long-press the Nyx icon and pick **Send clipboard**,
-  tap the **Send clipboard** quick-settings tile (Nyx > Settings > Clipboard tile), use the button in
+  tap the **Send clipboard** quick-settings tile (Nyx > Settings > Quick settings buttons), use the button in
   Nyx's notification, or share the text to **Nyx**.
 - **Phone to laptop, automatic (optional):** plug the phone in by USB with USB debugging on,
   press **Settings > Sharing > Automatic clipboard > Set up** on the laptop, then in Nyx on the phone tap
@@ -364,25 +365,73 @@ Apple's specification; the Bluetooth connection still needs testing on real iPho
 
 ## Call sound on the laptop
 
-Answering, declining and dialling always work, because the phone does them. Moving the
-call's sound to the laptop uses Windows' Bluetooth hands-free support:
+Answering and dialling always work, because the phone does them (declining and hanging up need Android 9 or
+newer). Switch on **Talk through this laptop** (Calls page, or Settings > General > Calls) and a call's sound comes too.
 
-- Nyx must be installed with `register-package.ps1` (Windows only allows this for an
-  installed app).
-- The phone must be connected to the laptop over **Bluetooth** (Nyx's own link can be
-  Wi-Fi), with "Phone calls" allowed for the laptop in the phone's Bluetooth settings.
-- Microsoft Phone Link must not be holding the link: turn off Settings > Bluetooth &
-  devices > Mobile devices.
+Calls you answer or dial on the laptop then use the speakers or headphones and the mic that are set as
+default in Windows, and Nyx shows which. (Software that comes with a headset often puts an output of its
+own in between, "7.1 Surround Sound" say. Nyx then takes the call to the headset itself.) For a call you
+took on the phone, press **Sound here** at the top of Nyx; **To phone** gives it back. On the phone,
+**Settings > Sharing > Calls on laptop** says what's missing, if anything.
 
-Then press **Use this laptop** on the Calls page.
+There are two ways for the sound to get here.
 
-If it still says the laptop can't reach the phone over Bluetooth, check whether Microsoft
-Phone Link can put a call through the laptop. If Phone Link can't either, the laptop's
-Bluetooth isn't accepting the connection, and no app can fix that. Things to try:
-untick "Allow the computer to turn off this device to save power" for the Bluetooth
-adapter in Device Manager, restart, and install the newest Bluetooth driver from the
-laptop maker. Some Wi-Fi/Bluetooth combo chips (seen on a MediaTek MT7922) don't answer
-connection requests from a paired phone at all.
+### Over Wi-Fi or the cable
+
+Nyx uses this one whenever it can. The sound goes where everything else goes, encrypted, and Bluetooth can
+stay off. It needs Android 12 or newer, and once:
+
+1. scrcpy on the laptop (**Download scrcpy** on the Mirror page): it brings adb along.
+2. **USB debugging** switched on in the phone's Developer options.
+3. The phone **plugged in for a moment**. Allow the laptop to use USB debugging when the phone asks.
+
+Nyx then starts a small helper on the phone, and you can unplug it. Leave USB debugging on: the helper ends
+when that is switched off, when the phone restarts, or when you turn call sound off or pick Bluetooth. After
+that, plug the phone in once more. Nyx says when it's time.
+
+In the first call Nyx asks whether they can hear you. How a mic gets into a call differs from phone to
+phone, so if they can't, Nyx tries the next way, and remembers the one that worked. **They can't hear me**
+on the Calls page does the same at any time.
+
+**Why a helper, and what it may do.** Android keeps a call's sound from every app; only what is started over
+USB debugging gets near it. The helper is a part of Nyx's own app. It opens no door of its own: it comes to Nyx on
+the phone, and both prove to each other that they belong to your pairing. It touches a call's sound only while
+your paired laptop asks for it, and Nyx sends that on encrypted, like everything else. Emergency calls stay on the
+phone. While it's there, Nyx's own mirror uses it too (see Screen mirroring).
+
+### Over Bluetooth
+
+For older phones, while the helper isn't there, or because you like it better (**Use Bluetooth instead** on
+the Calls page). To your phone, the laptop is then a Bluetooth headset. It needs:
+
+- **Bluetooth on, on both.** Nyx offers to switch the laptop's on.
+- **The phone paired with the laptop** in Windows' Bluetooth settings, with calls allowed when
+  the phone asks. (Nyx's own link can stay on Wi-Fi.)
+- **One Windows question, the first time.** See below why.
+
+You can also pick the laptop in the phone's own call screen, as with any headset. Moving a call from Nyx
+needs Windows 11; on Windows 10, pick the laptop on the phone. After you've been out of range the link comes
+back by itself, at the latest when somebody calls.
+
+**Two calls at once.** Answering or dialling a second one puts the first on hold; if the second one
+hangs up, **Resume** brings the first back. (That button needs the Bluetooth way: over Wi-Fi or the cable,
+resume on the phone.) Decline turns down only the new caller, which needs Android 12 or newer: before that,
+Android lets an app end only the call you're in, so Nyx asks you to decline on the phone instead.
+
+**If Bluetooth doesn't connect**, Nyx says why: Bluetooth off on either side, not paired, Windows' privacy page
+keeping calls from apps, or another app holding the phone's calls (Microsoft Phone Link, or Windows'
+own Mobile devices). If everything is on and paired and it still only waits, lay the phone right beside
+the laptop, and switch Bluetooth off and on, on both. If it only works that close, the laptop's Bluetooth
+is weak (its antenna cable may have come loose inside): use the way over Wi-Fi, have that looked at, or get a
+small USB Bluetooth adapter. If Windows ever stops noticing your calls, Nyx says so and offers to restart the
+laptop's Bluetooth.
+
+**Why Windows asks (Bluetooth only).** Windows hands calls only to apps it can name, as it can with apps from the
+Store. A downloaded program has no such name, so Nyx makes itself a tiny package: a name, the icon and
+the permissions it asks for, no program in it, pointing at your `Nyx.exe`. Windows wants it signed, so
+the admin copy of Nyx makes a certificate on the spot, signs with it, throws its key away, and has
+Windows trust the certificate only until the package is in: seconds later it's taken out again. Nothing
+on the laptop trusts anything new afterwards. Uninstalling Nyx removes the package.
 
 ## Screen mirroring
 
@@ -402,6 +451,14 @@ downloaded unless you press it. A scrcpy you already have is used instead. Then:
 **Nyx's own Wi-Fi mirror** (no developer options): press Mirror over Wi-Fi and the phone asks
 one question, "Start?" (Android 14+ always shares the whole screen, so there's no app picker).
 With laptop control on, the question pops up by itself; otherwise tap Nyx's notification.
+
+**No question, and no red button at the top of the phone.** Android shows both for every app that shares the
+screen, and no app can hide them. Nyx's helper, the one that brings a call's sound to the laptop, doesn't need them:
+while it runs, Nyx's own mirror starts straight away, the top of the screen stays clean, and all sound comes
+through, Spotify's too. So it takes what the helper takes: **Talk through this laptop** on, USB debugging on, and
+the phone plugged in once since its last restart. While you mirror, a quiet notification on the phone says so, with a
+**Stop** button. Notifications on the phone stay readable on the laptop, as with scrcpy; screens that apps
+protect (banking, passwords) stay black. Without the helper, with that notification switched off, or if it gets no picture, it's Android's way again.
 To skip the question for good, plug the phone in by USB once and press **Stop asking on the
 phone** (Android's own setting, set over adb; press again to undo). Only your paired laptop
 can start it, over Nyx's encrypted link.
@@ -417,10 +474,10 @@ can start it, over Nyx's encrypted link.
   the button turns into **Unlock laptop control**, which opens App info, where ⋮ > **Allow
   restricted settings** lifts the lock.
 
-**USB quality over Wi-Fi** (on by default, Mirror page): whenever the phone is plugged in,
+**USB quality over Wi-Fi** (off until you switch it on, Mirror page): whenever the phone is plugged in,
 Nyx turns on its Wi-Fi debugging (port 5555, until the phone restarts). Mirror over Wi-Fi then
 opens scrcpy over Wi-Fi: up to 120 fps, notifications stay visible (Android hides them during
-normal screen sharing), Spotify's sound comes through, and the phone asks nothing. The first
+their own screen sharing), Spotify's sound comes through, and the phone asks nothing. The first
 time, tick "Always allow from this computer" on the phone. Without it, Nyx's own mirror is used.
 
 The picture is real video: the phone's hardware H.264 encoder (720x1600, up to 120 fps) and
@@ -432,13 +489,13 @@ scroll; Nyx remembers the level for the next mirror). If there's no sound at all
 scrcpy records the sound after the volume, so a phone turned all the way down sends silence
 (Nyx warns you when it is).
 
-The phone's screen stays on (dimmed) while mirroring, because Android ends screen sharing when
+The phone's screen stays on (dimmed) while mirroring, because Android ends its screen sharing when
 the phone locks. Turning the phone sideways turns the window too.
 
 With sound, the sound *moves* to the laptop: the phone's media is muted while it streams and
-comes back when it ends (the window's speaker button sends it back to the phone). Sound that
-Android can't capture stays on the phone and the window says so: Spotify plays through
-Android's low-latency path, which no app can capture. For Spotify on the laptop, use
+comes back when it ends (the window's speaker button sends it back to the phone). Without
+Nyx's helper, sound that Android can't capture stays on the phone and the window says so: Spotify plays through
+Android's low-latency path, which no app can capture. For Spotify on the laptop, use the helper,
 Spotify's own "Connect to a device", or Mirror over USB with sound.
 
 ## Phone as a webcam
@@ -450,7 +507,7 @@ webcam, over Wi-Fi, so you can move around.
    **OBS Virtual Camera** that [OBS Studio](https://obsproject.com/download) installs. Press
    **Get OBS** on the Mirror page: Nyx installs OBS with winget, Windows' own installer (it
    checks the download), and Windows asks once. OBS itself doesn't need to be running.
-2. Mirror > **Use phone camera**, or on the phone **Use as webcam**.
+2. Mirror > **Use phone camera**, or on the phone **Tools > Webcam**.
 3. In the call's camera menu, pick **OBS Virtual Camera** (Meet: the arrow next to the camera
    button). Calls remember it.
 
@@ -470,7 +527,7 @@ the webcam (the **Mic** button on the phone's webcam screen).
    Mirror page: Nyx downloads it from vb-audio.com, runs its installer only if Windows confirms
    it's validly signed by VB-Audio, and Windows asks once. Some laptops need a restart before
    the new microphone shows.
-2. Mirror > **Use phone mic**, or on the phone **Use as microphone**.
+2. Mirror > **Use phone mic**, or on the phone **Tools > Microphone**.
 3. In the call, pick **CABLE Output (VB-Audio Virtual Cable)** as the microphone.
 
 The phone shows a notification with **Stop** while it's in use, and keeps going while you use
@@ -478,7 +535,7 @@ other apps. 48 kHz mono, 20 ms packets, each sealed with a fresh session key.
 
 ## Phone audio on the laptop
 
-Mirror > **Play phone audio** (or on the phone, **Play phone audio on laptop**): the phone's
+Mirror > **Play phone audio** (or on the phone, **Sound on laptop**): the phone's
 music, videos and games play through the laptop's speakers or headphones, over Wi-Fi.
 Android 10+ captures what apps play after the same "Start sharing?" question as screen
 sharing; apps can opt out (calls and some streaming apps do), and Spotify's sound can't be
@@ -500,20 +557,34 @@ screen off again.
    official GitHub release (one fixed version, checked against its SHA-256 before use), and
    installs it with one display, phone-shaped sizes included. Windows asks once (tap Yes, and
    Install if it asks about the driver). Already have it? The button doesn't show.
-2. Mirror > **Extend to phone**, or on the phone **Use as second screen**. If Windows went
+2. Mirror > **Extend to phone**, or on the phone **Tools > Second screen**. If Windows went
    back to one screen (it does after sleep or a restart), Nyx extends it again.
 3. The new screen starts empty, like any new monitor. On the phone, tap **Windows** to
-   bring one of the laptop's windows over (tap one marked ✓ to send it back), or drag a
+   bring one of the laptop's windows over (tap one marked **Here** to send it back), or drag a
    window off the edge of the laptop screen, or press Win+Shift+→ on it.
 
-**Sound.** Tick **With sound** beside Extend to phone, or tap **Sound off** on the phone once
-the picture is there. The laptop's sound then plays on the phone (or its headphones) and the
-laptop's own speakers are muted, until it ends. Tap **Sound on** for mute, volume and turn off;
-the phone's volume keys work too.
+**Sound.** Each program's sound goes with its window: a video you brought to the phone plays on
+the phone, Spotify on the laptop keeps playing on the laptop. On the phone, **Sound > Turn off**
+sends it to the laptop while the video stays, and **Turn on** (or turning the volume up there,
+with the phone's keys too) brings it back. Under **More** there, or on the laptop under Mirror > **Laptop sound on your
+phone**, everything can play on the phone, or one program can be fixed to either side.
+
+- Calls (Discord, Teams, WhatsApp) stay on the laptop, with its microphone. Windows lets no
+  program pick up a call's sound, so Nyx leaves it alone.
+- A program that doesn't let its sound be picked up stays on the laptop too, and the list says so.
+- Something meant for the phone is silent on both? Its own volume may be at 0 (Spotify's slider,
+  say). The list says that, too.
+- A browser has one sound for all its windows and tabs: it goes with the window that plays. Two
+  things at once in one browser can't be split; use Spotify's own app, or a second browser.
+- What plays on the phone is turned down here in Windows' volume mixer meanwhile, and gets its
+  volume back at once when it ends, also if Nyx is closed halfway.
+
+**Play on the phone** in the same place (on the phone: Tools > **Laptop sound here**) makes the
+phone the laptop's speaker without a second screen, with the phone's screen off too.
 
 The phone must be on the Wi-Fi link. Every session gets a fresh AES-256-GCM key sent
-inside Nyx's encrypted link; frames are JPEG, about 20 a second, and an unchanged screen
-isn't sent again. Touches only ever land on the extra display.
+inside Nyx's encrypted link; the picture is H.264 video, up to 60 a second, and an unchanged
+screen isn't sent again. Touches only ever land on the extra display.
 
 ## Waking the laptop from the phone
 
@@ -535,8 +606,8 @@ them; then Wake works only while the laptop is awake or after it wakes for anoth
 
 ## Tests
 
-    dotnet test tests/Nyx.Tests        (laptop: 279 tests)
-    cd android && gradlew testDebugUnitTest lintRelease   (phone: 66 tests + lint)
+    dotnet test tests/Nyx.Tests                           (laptop)
+    cd android && gradlew testDebugUnitTest lintRelease   (phone)
 
 Both suites check the same encryption "known answers", generated independently with
 Python's cryptography library, so phone, laptop and reference agree byte for byte. The
@@ -544,7 +615,9 @@ laptop tests also run the full Wi-Fi handshake against a separately written fake
 that misbehaves in every way it can: wrong key, wrong id, forged proof, garbage,
 silence, tampered frames and oversized lines.
 
-One laptop test listens on Nyx's discovery port, so close Nyx before running the suite.
+One laptop test listens on Nyx's discovery port, so close Nyx before running the suite. Three more use the
+real screen, taskbar and speakers (a small window shows up, the sound goes off for two seconds): they are
+skipped unless `NYX_HANDS_ON=1` is set, as it is on GitHub.
 
 ## Releasing
 

@@ -24,6 +24,15 @@ class RequestsTest {
         assertTrue(Requests.items.isEmpty())        // then gone
     }
 
+    @Test fun anAnswerNobodyOnScreenWaitsForIsKnown() {
+        assertFalse(Requests.waits("lock"))         // pressed on the tile or the widget
+        Requests.add("lock", "Lock", now = 0)
+        assertTrue(Requests.waits("lock"))
+        Requests.finish("lock", ok = false, msg = "Off.", now = 1)
+        assertFalse(Requests.waits("lock"))
+        assertTrue(Requests.waits("cancel"))
+    }
+
     @Test fun wakeWithoutTheLaptopComingBackSaysWhy() {
         Requests.add("wake", "Wake", now = 0)
         assertFalse(Requests.expire(30_000))
@@ -48,5 +57,47 @@ class RequestsTest {
         assertEquals(Requests.FAILED, a.state)
         assertEquals(Requests.WAITING, b.state)
         assertFalse(Requests.finish("lock", ok = true, msg = "", now = 30))
+    }
+
+    @Test fun aBigFileMayTakeAsLongAsItNeeds() {
+        Requests.add("file:a1", "Send film.mp4", now = 0)
+        Requests.add("lock", "Lock", now = 0)
+        assertTrue(Requests.expire(3 * 3_600_000L))
+        assertEquals("a file isn't given up by the clock, everything else is",
+            listOf(Requests.WAITING, Requests.FAILED), Requests.items.map { it.state })
+        assertTrue(Requests.finish("file:a1", ok = true, msg = "Sent.", now = 4 * 3_600_000L))
+        assertEquals(Requests.DONE, Requests.items.first().state)
+    }
+
+    private fun heard(json: String) = Requests.heard(org.json.JSONObject(json))
+    private fun states() = Requests.items.map { it.kind + " " + it.state }
+
+    @Test fun anAnswerCountsWithoutTheMainScreen() {
+        for (k in listOf("lock", "wake", "link_wifi", "link_usb", "file:a1", "file:b2")) Requests.add(k, k)
+        heard("""{"t":"pc_result","action":"lock","ok":true}""")
+        heard("""{"t":"pc_result","action":"link_usb","ok":false,"msg":"No cable."}""")
+        heard("""{"t":"file_done","id":"b2","ok":false,"msg":"The laptop is out of disk space."}""")
+        assertEquals(listOf("lock done", "wake waiting", "link_wifi waiting", "link_usb failed", "file:a1 waiting", "file:b2 failed"), states())
+        heard("""{"t":"link","kind":""}""") // the link ended: says nothing about these
+        assertEquals("wake waiting", states()[1])
+        heard("""{"t":"link","kind":"Wi-Fi"}""")
+        heard("""{"t":"file_done","id":"a1","ok":true,"msg":"Saved on the laptop."}""")
+        assertEquals(listOf("lock done", "wake done", "link_wifi done", "link_usb failed", "file:a1 done", "file:b2 failed"), states())
+        assertEquals("Sent.", Requests.items[4].msg)
+    }
+
+    @Test fun onlyAnAwakeLaptopSendsItsLog() {
+        Requests.add("wake", "Wake")
+        heard("""{"t":"power_log","items":[]}""")
+        assertEquals(listOf("wake done"), states())
+    }
+
+    @Test fun aStoppedCountdownIsSaidOnTheRestartLine() {
+        Requests.add("restart", "Restart")
+        heard("""{"t":"pc_result","action":"restart","ok":true}""")
+        assertTrue(Requests.items[0].cancelUntil > 0)
+        heard("""{"t":"pc_result","action":"cancel","ok":true}""")
+        assertEquals("Cancelled.", Requests.items[0].msg)
+        assertEquals(0L, Requests.items[0].cancelUntil)
     }
 }

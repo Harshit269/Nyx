@@ -44,7 +44,6 @@ public sealed class WifiPairing : IDisposable
         var p = new WifiPairing(tcp); // the stream only exists once connected
         try
         {
-
             var hello = await p.ReadAsync(t.Token);
             if (hello["t"]?.ToString() != "nyx_hello" || hello["phone"]?.ToString() != expectedPhoneId)
                 throw new InvalidDataException("That isn't the phone that announced itself.");

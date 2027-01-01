@@ -7,7 +7,7 @@ namespace PhoneBridge;
 /// <summary>Small on/off preferences, kept in %APPDATA%\Nyx\prefs.json.</summary>
 public static class AppPrefs
 {
-    static readonly string FilePath = Path.Combine(
+    internal static string FilePath { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Nyx", "prefs.json");
 
     static readonly object Gate = new();
@@ -64,9 +64,8 @@ public static class AppPrefs
     static bool Packaged => HandsFree.IsInstalledApp;
 
     /// <summary>
-    /// Whether Nyx starts (minimised) when you sign in to Windows. The installed app uses
-    /// Windows' startup task, so it starts as the installed app (call audio needs that);
-    /// a copy run from its build folder falls back to the Run key.
+    /// Whether Nyx starts (minimised) when you sign in to Windows: an entry under the Run key.
+    /// The packaged developer build has Windows' startup task instead, so it starts as that package.
     /// </summary>
     public static bool StartWithWindows
     {

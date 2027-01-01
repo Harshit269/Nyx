@@ -1,6 +1,4 @@
-using System.IO;
 using System.Text;
-using System.Text.Json.Nodes;
 using System.Windows.Media;
 using PhoneBridge;
 using Xunit;
@@ -10,6 +8,19 @@ namespace Nyx.Tests;
 /// <summary>One test for each thing the 1.11 audit found that can be checked without a phone.</summary>
 public class ReleaseAuditTests
 {
+    static string Desktop([System.Runtime.CompilerServices.CallerFilePath] string here = "") =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "desktop"));
+
+    /// <summary>A bare name ("netsh.exe") is looked for next to Nyx.exe first: in Downloads that could be anybody's file.</summary>
+    [Fact]
+    public void Every_program_Nyx_starts_is_named_by_its_full_path()
+    {
+        var bare = Directory.EnumerateFiles(Desktop(), "*.cs")
+            .Where(f => System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), "(ProcessStartInfo|Process\\.Start)\\(\"(?!ms-)"))
+            .Select(Path.GetFileName);
+        Assert.Empty(bare);
+    }
+
     [Theory]
     [InlineData("holiday\u202Egpj.exe", "holidaygpj.exe")] // reads "holidayexe.jpg" with the hidden mark in
     [InlineData("a\u200Bb.txt", "ab.txt")]

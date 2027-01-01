@@ -1,29 +1,28 @@
-using Windows.ApplicationModel.Calls;
 using Windows.Devices.Enumeration;
 
 namespace PhoneBridge;
 
-/// <summary>
-/// Asks Windows to act as a Bluetooth hands-free unit for the phone, so call
-/// audio uses the laptop mic and speakers (same API family Phone Link uses).
-/// </summary>
+/// <summary>Finding this phone among the ones Windows is paired with for calls, and who else may hold them.</summary>
 public static class HandsFree
 {
-    static PhoneLineTransportDevice? _device;
+    /// <summary>True when Nyx runs as a full installed (packaged) app: the developer build (register-package.ps1).</summary>
+    public static bool IsInstalledApp => PackageName is { } n && n != CallIdentity.Name;
 
-    public const string NeedsInstall =
-        "Answer, dial and hang up from here. The call's sound stays on your phone, so talk into the phone or into earbuds " +
-        "connected to it. (Windows hands call sound only to apps from the Microsoft Store, which Nyx isn't.)";
+    /// <summary>True in the small second Nyx that holds the hands-free role (<see cref="CallSoundHost"/>).</summary>
+    public static bool HasCallIdentity => PackageName == CallIdentity.Name;
 
-    /// <summary>True when Nyx runs as an installed (packaged) app, which call audio requires.</summary>
-    public static bool IsInstalledApp
+    static string? PackageName
     {
         get
         {
-            try { return Windows.ApplicationModel.Package.Current != null; }
-            catch { return false; } // no package identity
+            try { return Windows.ApplicationModel.Package.Current?.Id.Name; }
+            catch { return null; } // no package identity
         }
     }
+
+    /// <summary>The program known to hold a phone's calls, by the name you'd look for; empty when none is running.</summary>
+    public static string Blocker =>
+        PhoneLinkRunning ? "Microsoft Phone Link" : WindowsMobileDevicesTakesCalls ? "Windows' Mobile devices (Settings > Bluetooth & devices)" : "";
 
     /// <summary>Phone Link keeps running in the background and holds the hands-free link.</summary>
     public static bool PhoneLinkRunning =>
@@ -47,24 +46,6 @@ public static class HandsFree
         }
     }
 
-    const string MobileDevicesHint =
-        "Windows' own Mobile devices feature is taking your phone's calls, so Windows turns Nyx away. " +
-        "Open Settings > Bluetooth & devices > Mobile devices and turn off \"Allow this PC to access your mobile devices\" " +
-        "(or open Manage devices and turn off Calls for your phone). Then press Use this laptop again.";
-
-    /// <summary>Whether the phone has a classic Bluetooth connection to this laptop; null when unknown.</summary>
-    static async Task<bool?> BluetoothConnected(string? mac)
-    {
-        if (mac == null || mac.Length != 12) return null;
-        try
-        {
-            var bt = await Windows.Devices.Bluetooth.BluetoothDevice.FromBluetoothAddressAsync(Convert.ToUInt64(mac, 16));
-            if (bt == null) return null;
-            using (bt) return bt.ConnectionStatus == Windows.Devices.Bluetooth.BluetoothConnectionStatus.Connected;
-        }
-        catch { return null; }
-    }
-
     static string Norm(string s) => new string(s.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
 
     /// <summary>The 12 hex digits of a Bluetooth address found in a Windows device id, if any.</summary>
@@ -78,84 +59,49 @@ public static class HandsFree
 
     /// <summary>
     /// Picks the hands-free device that is this phone: by Bluetooth address when we know it,
-    /// then by name (Windows may call it "Nothing Phone (3)" while it's "Sam's Nothing
-    /// Phone (3)" elsewhere). Never guesses between several phones.
+    /// then by name (Windows may call it "Pixel 9" while it's "Sam's Pixel 9"
+    /// elsewhere). Never guesses between several phones, and once the phone has said its
+    /// own Bluetooth name (<paramref name="sure"/>) not at all: the only one paired may be an old phone.
     /// </summary>
-    public static DeviceInformation? Pick(IReadOnlyList<DeviceInformation> infos, IEnumerable<string> names, IEnumerable<string> btIds)
+    /// <param name="guess">It was taken only because no other is paired: nothing says it's this phone.</param>
+    public static DeviceInformation? Pick(IReadOnlyList<DeviceInformation> infos, IReadOnlyList<string> names, IReadOnlyList<string> btIds, bool sure, out bool guess)
     {
-        var macs = btIds.Select(MacOf).Where(m => m != null).ToHashSet();
-        var byMac = infos.FirstOrDefault(i => macs.Any(m => Norm(i.Id).Contains(m!)));
-        if (byMac != null) return byMac;
-        var wanted = names.Select(Norm).Where(n => n.Length > 0).ToList();
-        var exact = infos.FirstOrDefault(i => wanted.Contains(Norm(i.Name)));
-        if (exact != null) return exact;
-        var close = infos.Where(i => Norm(i.Name).Length > 0 && wanted.Any(w => w.Contains(Norm(i.Name)) || Norm(i.Name).Contains(w))).ToList();
-        if (close.Count == 1) return close[0];
-        return infos.Count == 1 ? infos[0] : null;
+        var all = infos.Select(i => (i.Id, i.Name)).ToList();
+        int at = PickAt(all, names, btIds, sure);
+        guess = at >= 0 && Guessed(all, names, btIds);
+        return at < 0 ? null : infos[at];
     }
 
-    /// <returns>A status line for the UI.</returns>
-    public static async Task<string> ConnectAsync(IEnumerable<string> names, IEnumerable<string> btIds)
+    internal static bool Guessed(IReadOnlyList<(string Id, string Name)> all, IReadOnlyList<string> names, IReadOnlyList<string> btIds) => PickAt(all, names, btIds, sure: true) < 0;
+
+    /// <summary>
+    /// The addresses worth telling, the surest first: the one Nyx is linked by, else those paired under
+    /// the phone's own name (the first one), else any that fit. An old phone of the same model may still be paired.
+    /// </summary>
+    /// <param name="linked">The device Nyx is linked with over Bluetooth right now, if it is.</param>
+    /// <param name="picked">The one last picked in Nyx's list.</param>
+    internal static List<string> MacsOf(bool sure, IReadOnlyList<string> names, string linked, string picked, IReadOnlyList<(string Id, string Name)> paired)
     {
-        if (!IsInstalledApp) return NeedsInstall;
-        try
+        var ids = linked.Length > 0 ? new[] { linked }
+            : (sure ? names.Take(1) : names).SelectMany(n => paired.Where(d => d.Name == n)).Select(d => d.Id).Append(sure ? "" : picked);
+        return ids.Select(MacOf).OfType<string>().Distinct().ToList();
+    }
+
+    /// <summary>Which of these it is, or -1.</summary>
+    internal static int PickAt(IReadOnlyList<(string Id, string Name)> all, IEnumerable<string> names, IEnumerable<string> btIds, bool sure)
+    {
+        int Only(Func<(string Id, string Name), bool> fits)
         {
-            string selector = PhoneLineTransportDevice.GetDeviceSelector(PhoneLineTransport.Bluetooth);
-            var infos = await DeviceInformation.FindAllAsync(selector);
-            if (infos.Count == 0)
-                return "Windows does not see a phone that offers hands-free audio. Pair the phone again and allow calls during pairing.";
-            var info = Pick(infos, names, btIds);
-            if (info == null)
-                return "Windows knows several phones for call audio (" + string.Join(", ", infos.Select(i => i.Name)) +
-                       ") and Nyx couldn't tell which is yours. Connect over Bluetooth once, then try again.";
-
-            var device = PhoneLineTransportDevice.FromId(info.Id);
-            if (device == null)
-                return "Windows could not open the phone's hands-free link. Turn Bluetooth off and on, then try again.";
-
-            var access = await device.RequestAccessAsync();
-            if (access == DeviceAccessStatus.DeniedByUser)
-                return "Call audio is switched off for Nyx. Turn it on in Settings > Privacy & security > Calls > Let apps make phone calls > Nyx.";
-            if (access == DeviceAccessStatus.DeniedBySystem)
-                return MobileDevicesHint;
-            if (access != DeviceAccessStatus.Allowed)
-                return "Windows refused the phone line (" + access + "). Close Microsoft Phone Link (it holds the same link), then try again.";
-
-            if (!device.IsRegistered())
-                device.RegisterApp();
-
-            // The phone often opens its own calls channel to the laptop at the same moment (when
-            // Bluetooth reconnects, or when it's tapped in the phone's Bluetooth list). Both ends
-            // then collide and both attempts die. Once the phone's attempt is over, a retry gets through.
-            bool ok = false;
-            for (int attempt = 0; attempt < 4 && !ok; attempt++)
-            {
-                if (attempt > 0) await Task.Delay(TimeSpan.FromSeconds(3 + 2 * attempt));
-                ok = await device.ConnectAsync();
-                Diag.Log("call audio: attempt " + (attempt + 1) + (ok ? " connected" : " refused"));
-            }
-            _device = ok ? device : null;
-            if (ok) return "On this laptop: calls with " + info.Name + " now use its mic and speakers.";
-            if (PhoneLinkRunning)
-                return "Microsoft Phone Link is running in the background and holding your phone's call audio. Quit it (Phone Link > Settings, or end \"Phone Link\" in Task Manager), then press Use this laptop again.";
-            if (WindowsMobileDevicesTakesCalls)
-                return MobileDevicesHint;
-            // call audio rides on the classic Bluetooth connection, which is separate from Nyx's
-            // own link (often Wi-Fi). If the phone isn't connected that way, say exactly that.
-            if (await BluetoothConnected(MacOf(info.Id)) == false)
-                return "The laptop can't reach your phone over Bluetooth right now. It's paired but not connected (Nyx's own link can be Wi-Fi, but call audio needs Bluetooth). " +
-                       "Turn this laptop's Bluetooth off and on (Action Center), then on the phone open Bluetooth and tap " + Environment.MachineName +
-                       ". When Windows Settings > Bluetooth & devices shows the phone as Connected, press Use this laptop again.";
-            return "The phone is connected over Bluetooth but refused call audio. On the phone: Bluetooth > the gear next to " + Environment.MachineName +
-                   " > switch on \"Phone calls\". Then press Use this laptop again.";
+            var hits = Enumerable.Range(0, all.Count).Where(i => fits(all[i])).ToList();
+            return hits.Count == 1 ? hits[0] : -1;
         }
-        catch (UnauthorizedAccessException)
-        {
-            return NeedsInstall;
-        }
-        catch (Exception ex)
-        {
-            return "Still on the phone. Windows said: " + ex.Message;
-        }
+        // (both lists have the surest first)
+        foreach (var mac in btIds.Select(MacOf).OfType<string>())
+            for (int i = 0; i < all.Count; i++) if (Norm(all[i].Id).Contains(mac)) return i;
+        var wanted = names.Select(Norm).Where(n => n.Length > 0).ToList();
+        foreach (var name in wanted)
+            for (int i = 0; i < all.Count; i++) if (Norm(all[i].Name) == name) return i;
+        int close = Only(d => Norm(d.Name).Length > 0 && wanted.Any(w => w.Contains(Norm(d.Name)) || Norm(d.Name).Contains(w)));
+        return close >= 0 ? close : !sure && all.Count == 1 ? 0 : -1;
     }
 }

@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using PhoneBridge;
 using Xunit;
@@ -63,6 +64,34 @@ public class SecondScreenTests
         listener.Stop();
     }
 
+    /// <summary>Windows hands a display's pictures to a program only once at a time: kept, the next second screen is the slow kind.</summary>
+    [Fact]
+    public async Task A_phone_that_just_goes_away_leaves_the_quick_capture_free_again()
+    {
+        Rectangle main;
+        using (SecondScreen.PerMonitorDpi()) main = new Rectangle(0, 0, GetSystemMetrics(0), GetSystemMetrics(1));
+        if (main.Width > SecondScreen.MaxWidth || (main.Width | main.Height) % 2 != 0 || !H264Encoder.Available || !CanCapture()) return; // not on this PC
+
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        using var screen = new SecondScreen { Video = true };
+        var run = screen.RunAsync("127.0.0.1", ((System.Net.IPEndPoint)listener.LocalEndpoint).Port, new SecondScreen.Display("test", main));
+        using (var phone = await listener.AcceptTcpClientAsync())
+            await phone.GetStream().ReadExactlyAsync(new byte[4]); // the first picture is on its way
+        listener.Stop();
+        await run.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(CanCapture());
+
+        bool CanCapture()
+        {
+            using var dpi = SecondScreen.PerMonitorDpi();
+            try { using var d = new DesktopDup(main); return true; }
+            catch (InvalidOperationException) { return false; }
+        }
+    }
+
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+
     [Fact]
     public void An_odd_virtual_display_gets_a_phone_friendly_size()
     {
@@ -86,9 +115,11 @@ public class SecondScreenTests
         Assert.True(display.Contains(SecondScreen.Map(display, double.NaN, double.PositiveInfinity)));
     }
 
-    [Fact]
+    [HandsOnFact]
     public void An_app_sent_back_takes_its_dialog_along()
     {
+        // a laptop with its display off pretends to have a tiny one, all of it inside the corner used below
+        if (System.Windows.Forms.Screen.PrimaryScreen is not { Bounds.Width: >= 1000 }) return;
         // a corner of the main screen stands in for the phone's display
         var phone = new Rectangle(0, 0, 420, 320);
         bool went = false, dialogLeft = true;
@@ -108,5 +139,18 @@ public class SecondScreenTests
         ui.Join();
         Assert.True(went);
         Assert.False(dialogLeft);
+    }
+
+    [Fact]
+    public void After_a_big_change_the_still_picture_is_sharpened_longer_than_after_a_blinking_cursor()
+    {
+        const int stride = 400, rows = 1000;
+        var last = new byte[stride * rows];
+        var cursor = (byte[])last.Clone();
+        for (int y = 500; y < 520; y++) cursor[y * stride + 80] = 255;
+        var page = (byte[])last.Clone();
+        for (int y = 100; y < 900; y++) page[y * stride + 8] = 1;
+        Assert.InRange(SecondScreen.Repeats(cursor, last, stride), 1, 10);
+        Assert.InRange(SecondScreen.Repeats(page, last, stride), 45, 90);
     }
 }

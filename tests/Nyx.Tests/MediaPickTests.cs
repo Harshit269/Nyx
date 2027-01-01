@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using PhoneBridge;
 using Xunit;
 
@@ -40,6 +41,48 @@ public class LaptopAppNameTests
     [InlineData(@"C:\Program Files\VideoLAN\VLC\vlc.exe", "VLC")]
     [InlineData("MSEdge", "Edge")]
     public void Names_apps_plainly(string aumid, string name) => Assert.Equal(name, LaptopMedia.AppName(aumid));
+}
+
+public class CoverSentTests
+{
+    [Fact] public void A_cover_that_comes_after_its_title_goes_along_then_and_only_once()
+    {
+        var c = new CoverSent();
+        Assert.Null(c.New("song", null));
+        Assert.Equal("cover", c.New("song", "cover"));
+        Assert.Null(c.New("song", "cover")); // paused, say
+        Assert.Null(c.New("song", null));
+    }
+
+    [Fact] public void The_last_songs_cover_is_put_right_when_the_new_one_comes()
+    {
+        var c = new CoverSent();
+        Assert.Equal("first", c.New("one", "first"));
+        Assert.Equal("first", c.New("two", "first")); // (or two songs of one album)
+        Assert.Equal("second", c.New("two", "second"));
+    }
+
+    [Fact] public void A_song_that_comes_back_brings_its_cover_again()
+    {
+        var c = new CoverSent();
+        Assert.Equal("cover", c.New("song", "cover"));
+        Assert.Null(c.New("", null)); // nothing plays: whoever shows it has cleared it
+        Assert.Equal("cover", c.New("song", "cover"));
+    }
+
+    /// <summary>The card shows the phone's song for a while, then this laptop's again: its cover came long ago.</summary>
+    [Fact] public void The_card_keeps_a_songs_cover_through_pauses_and_the_phone_isnt_sent_it_again()
+    {
+        static JsonObject Song(string title, string? art = null) { var o = new JsonObject { ["title"] = title, ["artist"] = "a", ["app"] = "p" }; if (art != null) o["art"] = art; return o; }
+        var paused = Song("one");
+        var kept = MainWindow.WithCover(paused, Song("one", "cover"));
+        Assert.Equal("cover", kept["art"]!.ToString());
+        Assert.Null(paused["art"]); // that one goes to the phone
+        Assert.Equal("cover", MainWindow.WithCover(Song("one"), kept)["art"]!.ToString());
+        Assert.Equal("new", MainWindow.WithCover(Song("one", "new"), kept)["art"]!.ToString());
+        Assert.Null(MainWindow.WithCover(Song("two"), kept)["art"]);
+        Assert.Null(MainWindow.WithCover(Song("one"), null)["art"]);
+    }
 }
 
 public class TitleOnlySongTests

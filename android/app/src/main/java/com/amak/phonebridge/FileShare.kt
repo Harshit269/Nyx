@@ -31,10 +31,10 @@ object FileShare {
 
     // ------------------------------------------------------------------ names
 
-    /** A safe file name: no folders, no control or reserved characters, sensible length. */
+    /** A safe file name: no folders, no control, hidden or reserved characters, sensible length. The laptop makes the same of it. */
     fun safeName(raw: String): String {
         var n = raw.substringAfterLast('/').substringAfterLast('\\')
-        n = n.filter { it >= ' ' && it !in "<>:\"|?*" }.trim().trimEnd('.', ' ')
+        n = n.filter { it >= ' ' && it !in "<>:\"|?*" && Character.getType(it) != Character.FORMAT.toInt() && !it.isISOControl() }.trim().trimEnd('.', ' ')
         if (n.isEmpty() || n == "." || n == "..") n = "file"
         if (n.length > 120) {
             val dot = n.lastIndexOf('.')
@@ -46,7 +46,10 @@ object FileShare {
 
     // ---------------------------------------------------------------- sending
 
-    class Outgoing(val name: String, val size: Long, val input: InputStream)
+    class Outgoing(val name: String, val size: Long, val input: InputStream) {
+        /** What the link and the laptop's answer call it. */
+        val id = java.util.UUID.randomUUID().toString().take(12)
+    }
 
     /** Opens a picked or shared file while we still have permission to read it. */
     fun open(c: Context, uri: Uri): Outgoing? {
@@ -81,8 +84,7 @@ object FileShare {
      * synchronously so a big file never piles up in memory.
      */
     fun send(c: Context, f: Outgoing, laptopName: String, quiet: Boolean = false, send: (JSONObject) -> Boolean): String? {
-        val id = java.util.UUID.randomUUID().toString().take(12)
-        val nm = c.getSystemService(NotificationManager::class.java)
+        val id = f.id
         val notifId = id.hashCode()
         try {
             if (f.size > MAX_SIZE) return "That file is bigger than 4 GB."
@@ -107,8 +109,8 @@ object FileShare {
                     if (!quiet && now - lastShown > 400) { lastShown = now; Live.file(c, notifId, f.name, true, laptopName, sent, f.size) }
                 }
             }
-            send(JSONObject().put("t", "file_end").put("id", id).put("size", sent).put("sha256", hex(sha.digest())))
-            return null
+            val whole = send(JSONObject().put("t", "file_end").put("id", id).put("size", sent).put("sha256", hex(sha.digest())))
+            return if (whole) null else "The link dropped while sending."
         } catch (e: Exception) {
             send(JSONObject().put("t", "file_cancel").put("id", id))
             return "Couldn't read that file."
@@ -248,21 +250,6 @@ object FileShare {
 
     private fun channel(nm: NotificationManager) =
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Files", NotificationManager.IMPORTANCE_DEFAULT))
-
-    private fun progress(c: Context, nm: NotificationManager, id: Int, name: String, to: String, sent: Long, size: Long) {
-        try {
-            channel(nm)
-            val pct = if (size > 0) (sent * 100 / size).toInt().coerceIn(0, 100) else 0
-            nm.notify(id, Notification.Builder(c, CHANNEL)
-                .setSmallIcon(R.drawable.ic_stat_nyx)
-                .setContentTitle("Sending $name")
-                .setContentText("To $to")
-                .setProgress(100, pct, size <= 0)
-                .setOnlyAlertOnce(true)
-                .setOngoing(true)
-                .build())
-        } catch (e: Exception) {}
-    }
 
     private fun received(c: Context, f: Incoming) {
         try {

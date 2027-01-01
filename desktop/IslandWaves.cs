@@ -80,7 +80,6 @@ public sealed class IslandWaves : Window
     double _centre, _half, _k = 1;
     Color _colour = Colors.Black;
     Brush _fill = Brushes.Black;
-    Pen _edge = new(Brushes.Gray, 0.7);
 
     public IslandWaves()
     {
@@ -120,8 +119,6 @@ public sealed class IslandWaves : Window
             _colour = colour;
             _fill = new SolidColorBrush(colour) { Opacity = 0.92 };
             _fill.Freeze();
-            _edge = new Pen(new SolidColorBrush(IslandColours.Mix(colour, IslandColours.IsLight(colour) ? Colors.Black : Colors.White, 0.28)), 0.7);
-            _edge.Freeze();
         }
         _k = scale;
         // only as wide as the lines reach: a screen-wide see-through window redrawn 30 times a
@@ -150,7 +147,6 @@ public sealed class IslandWaves : Window
         {
             if (Window.GetWindow(this) is not IslandWaves w) return;
             var fill = w._fill;
-            var edge = w._edge;
             double k = w._k;
             for (int i = 0; i < PerSide; i++)
             {

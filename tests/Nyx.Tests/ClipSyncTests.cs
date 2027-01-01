@@ -33,4 +33,12 @@ public class ClipSyncTests
         Assert.True(ClipSync.Same("a\nb\nc", "a\r\nb\r\nc"));
         Assert.False(ClipSync.Same("a\nb", "a\nc"));
     }
+
+    [Fact]
+    public void The_same_text_copied_again_goes_again_but_an_echo_doesnt()
+    {
+        Assert.True(ClipSync.IsEcho("a\r\nb", "a\nb", TimeSpan.FromMilliseconds(300))); // the phone's text, just put on this clipboard
+        Assert.False(ClipSync.IsEcho("a\nb", "a\nb", TimeSpan.FromSeconds(5)));         // the phone may hold something else by now
+        Assert.False(ClipSync.IsEcho("new", "old", TimeSpan.Zero));
+    }
 }

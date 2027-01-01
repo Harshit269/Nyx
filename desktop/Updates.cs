@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
-using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -97,24 +96,8 @@ public static class Updates
         bool ok = false;
         try
         {
-            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             await using (var f = new FileStream(to, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                var buf = new byte[128 * 1024];
-                long got = 0;
-                int n;
-                while ((n = await body.ReadAsync(buf, ct)) > 0)
-                {
-                    got += n;
-                    if (got > size) throw new InvalidDataException("The download was bigger than it should be, so Nyx threw it away.");
-                    sha.AppendData(buf, 0, n);
-                    await f.WriteAsync(buf.AsMemory(0, n), ct);
-                    progress?.Report((double)got / size);
-                }
-                if (got != size) throw new InvalidDataException("The download stopped early. Try again.");
-            }
-            if (!Convert.ToHexString(sha.GetHashAndReset()).Equals(sha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("The download doesn't match Nyx's release, so Nyx threw it away.");
+                await Download.CopyCheckedAsync(body, f, size, sha256, "The download doesn't match Nyx's release, so Nyx threw it away.", progress, ct);
             ok = true;
         }
         finally
@@ -159,8 +142,8 @@ public static class Updates
         catch { }
     }
 
-    /// <summary>Started by the version this one replaced: let it finish closing, then clear it away.</summary>
-    public static async Task AfterUpdateAsync(string[] args)
+    /// <summary>Started by the version this one replaced, or by the download it was installed from: let that one finish closing first.</summary>
+    public static async Task AfterUpdateAsync(string[] args, double seconds = 20)
     {
         int i = Array.IndexOf(args, "--after-update");
         if (i >= 0 && i + 1 < args.Length && int.TryParse(args[i + 1], out int pid))
@@ -168,11 +151,18 @@ public static class Updates
             try
             {
                 using var p = Process.GetProcessById(pid);
-                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-                await p.WaitForExitAsync(cts.Token);
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
+                try { await p.WaitForExitAsync(cts.Token); }
+                catch (OperationCanceledException) when (p.ProcessName.StartsWith("Nyx", StringComparison.OrdinalIgnoreCase))
+                {
+                    p.Kill(); // stuck on its way out: this one would take it for a running Nyx, and close
+                    await p.WaitForExitAsync();
+                }
             }
             catch { } // already gone
         }
+        if (Installer.RunningInstalled && args.FirstOrDefault(a => a.StartsWith(Installer.TidyArg, StringComparison.Ordinal)) is { } tidy)
+            _ = Task.Run(() => Installer.TidyAsync(tidy[Installer.TidyArg.Length..], Installer.InstalledExe));
     }
 
     /// <summary>

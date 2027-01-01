@@ -14,8 +14,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -79,6 +77,8 @@ class ScreenActivity : Activity() {
             get() = if (android.os.SystemClock.elapsedRealtime() - keyAt < 120_000) field else null
             set(v) { field = v; keyAt = android.os.SystemClock.elapsedRealtime() }
         @Volatile private var current: ScreenActivity? = null
+        /** You left while the laptop was still getting ready: an offer that comes before this isn't wanted any more. */
+        @Volatile private var leftUntil = 0L
         /** Start with the laptop's sound? Null: this laptop's Nyx can't send it. */
         @Volatile private var soundOffer: Boolean? = null
         /** The laptop offers video (Nyx 1.10 on); the display's size. */
@@ -86,22 +86,30 @@ class ScreenActivity : Activity() {
         @Volatile private var offerW = 0
         @Volatile private var offerH = 0
 
-        /** The laptop's own "With sound" box was switched. */
-        fun soundFromLaptop(on: Boolean) {
-            val open = current ?: return
-            open.runOnUiThread { if (on) open.startSound() else open.stopSound() }
-        }
+        /** The second screen is on, and the laptop's sound may play beside it. */
+        val showing get() = current?.running == true
 
         /** The laptop offered a session: hand the key to the open screen, or ask to open it. */
         fun offer(c: Context, key: ByteArray, withSound: Boolean?, video: Boolean = false, w: Int = 0, h: Int = 0) {
+            if (android.os.SystemClock.elapsedRealtime() < leftUntil) { // the answer to a request you walked away from
+                leftUntil = 0
+                LinkService.instance?.send(JSONObject().put("t", "screen_stop"))
+                return
+            }
             pendingKey = key
             soundOffer = withSound
             videoOffer = video
             offerW = w.coerceIn(0, 8192); offerH = h.coerceIn(0, 8192)
-            val open = current
+            val open = current?.takeIf { !it.isFinishing } // one that's closing can't start again
             if (open != null) { open.runOnUiThread { open.begin() }; return }
             if (AskCheck.openIfInFront(c.applicationContext, Intent(c.applicationContext, ScreenActivity::class.java))) return
             notifyOffer(c.applicationContext)
+        }
+
+        /** Its keyboard types through the phone's control, and that is off on the laptop. */
+        fun refused() {
+            val open = current ?: return
+            open.runOnUiThread { open.flash("Phone control is off on the laptop: Nyx > Settings > Allow control from the phone.") }
         }
 
         /** The laptop's open windows, after the Windows button asked for them. */
@@ -131,9 +139,11 @@ class ScreenActivity : Activity() {
         /** The laptop stopped (or couldn't start): close the screen with a word why. */
         fun stopFromLaptop(why: String?) {
             pendingKey = null
+            leftUntil = 0
+            LinkService.instance?.let { try { it.getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) } catch (e: Exception) {} }
             val open = current ?: return
             open.runOnUiThread {
-                if (why.isNullOrEmpty()) open.finish() else open.say(why)
+                if (why.isNullOrEmpty()) open.finish() else { open.end(tell = false); open.say(why) }
             }
         }
 
@@ -165,9 +175,10 @@ class ScreenActivity : Activity() {
     private lateinit var handle: View
     private lateinit var toastView: TextView
     @Volatile private var running = false
+    private var asking = false // the laptop, for a session
+    private var wifi: android.net.wifi.WifiManager.WifiLock? = null
     @Volatile private var server: ServerSocket? = null
     @Volatile private var socket: Socket? = null
-    @Volatile private var video: ScreenVideo? = null
     private var frameW = 0
     private var frameH = 0
     private var shown: Bitmap? = null
@@ -179,7 +190,6 @@ class ScreenActivity : Activity() {
         super.onCreate(savedInstanceState)
         current = this
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28)
             window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
 
@@ -210,6 +220,8 @@ class ScreenActivity : Activity() {
 
         buildBar()
         buildSound()
+        LaptopSpeaker.watchers.add(soundChanged)
+        LaptopSpeaker.say = soundSays
         buildKeyboard()
 
         setContentView(root)
@@ -291,7 +303,11 @@ class ScreenActivity : Activity() {
         }
     }
 
+    private val hideNote = Runnable { note.animate().alpha(0f).setDuration(400).withEndAction { note.visibility = View.GONE; note.alpha = 0.92f } }
+
     fun say(text: String) {
+        main.removeCallbacks(hideNote) // that was for the words before these
+        note.animate().cancel()
         note.text = text
         note.visibility = View.VISIBLE
         note.alpha = 0.92f
@@ -494,17 +510,12 @@ class ScreenActivity : Activity() {
     /** Something on the bar was used: keep it up a little longer. */
     private fun barTouched() { main.removeCallbacks(tuckBar); main.postDelayed(tuckBar, 4500) }
 
-    private fun barButton(label: String, icon: Int, danger: Boolean, tap: () -> Unit) = TextView(this).apply {
+    private fun barButton(label: String, tap: () -> Unit) = TextView(this).apply {
         text = label
-        setTextColor(if (danger) 0xFFFF4D4D.toInt() else Color.WHITE)
+        setTextColor(Color.WHITE)
         textSize = 14f
         gravity = Gravity.CENTER_VERTICAL
         setPadding(px(14), 0, px(16), 0)
-        val d = if (icon == 0) null else getDrawable(icon)?.mutate()
-        d?.setTint(if (danger) 0xFFFF4D4D.toInt() else Color.WHITE)
-        d?.setBounds(0, 0, px(18), px(18))
-        setCompoundDrawables(d, null, null, null)
-        compoundDrawablePadding = px(8)
         background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), GradientDrawable().apply { cornerRadius = px(22).toFloat(); setColor(0x00000000) },
             GradientDrawable().apply { cornerRadius = px(22).toFloat(); setColor(Color.WHITE) })
         contentDescription = label
@@ -547,7 +558,7 @@ class ScreenActivity : Activity() {
         words.addView(TextView(this).apply { text = title; setTextColor(Color.WHITE); textSize = 20f; typeface = android.graphics.Typeface.DEFAULT_BOLD })
         words.addView(TextView(this).apply { text = sub; setTextColor(0x99FFFFFF.toInt()); textSize = 13f })
         head.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
-        head.addView(barButton("Close", 0, false) { closePanel() }, LinearLayout.LayoutParams(-2, px(40)))
+        head.addView(barButton("Close") { closePanel() }, LinearLayout.LayoutParams(-2, px(40)))
         p.addView(head)
         if (top != null) p.addView(top, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = px(14) })
         p.addView(body, LinearLayout.LayoutParams(-1, 0, 1f).also { it.topMargin = px(12) })
@@ -572,9 +583,7 @@ class ScreenActivity : Activity() {
 
     private fun loading(text: String) = TextView(this).apply { this.text = text; setTextColor(0x99FFFFFF.toInt()); textSize = 14f; gravity = Gravity.CENTER }
 
-    private fun icon(b64: String): Bitmap? = try {
-        ShotsActivity.decode(b64, 400_000, 256)
-    } catch (e: Exception) { null }
+    private fun icon(b64: String) = ShotsActivity.decode(b64, 400_000, 256)
 
     // ---- Apps
 
@@ -586,6 +595,7 @@ class ScreenActivity : Activity() {
         val cached = appItems
         if (cached != null) { appsPanel(cached); return }
         openPanel("Apps", "Opens on this screen", loading("Getting the laptop's apps…"))
+        panel?.tag = "apps" // the answer fills only the panel that waits for it: by then another may be open, or none
         LinkService.instance?.send(JSONObject().put("t", "screen_apps"))
     }
 
@@ -596,8 +606,10 @@ class ScreenActivity : Activity() {
             val o = items.optJSONObject(i) ?: continue
             list += AppItem(o.optInt("id"), o.optString("name").take(80), icon(o.optString("icon")))
         }
-        appItems = list
-        if (panel != null) appsPanel(list)
+        appItems = list.takeIf { it.isNotEmpty() } // none: the laptop is still reading them, so the next tap asks again
+        if (panel?.tag != "apps") return
+        if (list.isEmpty()) openPanel("Apps", "Opens on this screen", loading("The laptop is still reading its apps. Tap Apps again in a moment."))
+        else appsPanel(list)
     }
 
     private fun appsPanel(all: List<AppItem>) {
@@ -629,8 +641,8 @@ class ScreenActivity : Activity() {
                 }
                 val a = shownList[p]
                 val img = cell.getChildAt(0) as ImageView
-                if (a.icon != null) img.setImageBitmap(a.icon) else { img.setImageResource(R.drawable.ic_grid); img.imageTintList = ColorStateList.valueOf(0x88FFFFFF.toInt()) }
-                if (a.icon != null) img.imageTintList = null
+                if (a.icon != null) { img.setImageBitmap(a.icon); img.imageTintList = null }
+                else { img.setImageResource(R.drawable.ic_grid); img.imageTintList = ColorStateList.valueOf(0x88FFFFFF.toInt()) }
                 (cell.getChildAt(1) as TextView).text = a.name
                 cell.contentDescription = "Open " + a.name
                 return cell
@@ -673,12 +685,13 @@ class ScreenActivity : Activity() {
     private fun askWindows() {
         if (!running) { flash("The second screen isn't on yet."); return }
         openPanel("Windows", "Open on the laptop", loading("Getting the laptop's windows…"))
+        panel?.tag = "windows"
         LinkService.instance?.send(JSONObject().put("t", "screen_windows"))
     }
 
     /** The laptop's windows: tap one to bring it here (or, if it's here, send it back). */
     fun showWindows(items: JSONArray) {
-        if (isFinishing) return
+        if (isFinishing || panel?.tag != "windows") return
         data class Win(val id: Long, val title: String, val here: Boolean, val icon: Bitmap?)
         val wins = ArrayList<Win>()
         for (i in 0 until minOf(items.length(), 40)) {
@@ -737,7 +750,7 @@ class ScreenActivity : Activity() {
 
     // ------------------------------------------------------------ keyboard
 
-    private val SENTINEL = "​" // one invisible character, so a backspace on "empty" still shows up
+    private val SENTINEL = "\u200B" // one invisible character, so a backspace on "empty" still shows up
     private lateinit var keys: EditText
     private var typing = false
 
@@ -837,16 +850,58 @@ class ScreenActivity : Activity() {
         if (svc == null || LinkService.linkKind.isEmpty()) { say("The laptop isn't linked. Open Nyx on the laptop, then try again."); return }
         if (!LinkService.onNetwork) { say("The second screen needs the Wi-Fi link. Put both on the same Wi-Fi."); return }
         val key = pendingKey
+        stayOn(true)
+        main.removeCallbacks(unanswered)
         if (key == null) {
+            asking = true
+            leftUntil = 0
             say("Asking the laptop…")
             svc.send(JSONObject().put("t", "screen_request"))
+            main.postDelayed(unanswered, 30_000) // (Windows can take its time to switch the extra display on)
             return
         }
         pendingKey = null
+        asking = false
         running = true
+        WifiAwake.give(wifi)
+        wifi = WifiAwake.take(this, "nyx:screen")
         say("Connecting…")
+        // this screen can stay open from one session to the next: the last one's picture and its shape go
+        surface?.let { stage.removeView(it) }
+        image.visibility = if (videoOffer) View.GONE else View.VISIBLE
+        frameW = 0; frameH = 0
         fitStage()
         if (videoOffer) startVideo(key) else Thread { receive(key, null) }.start()
+    }
+
+    private val unanswered = Runnable {
+        asking = false
+        stayOn(false)
+        say("The laptop didn't answer. Open Nyx on the laptop, then try again.")
+    }
+
+    /** Only while there's something to see or to wait for: words nobody reads mustn't keep the phone awake. */
+    private fun stayOn(on: Boolean) {
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    /**
+     * No more of this session. Right when you leave, not when Android gets round to onDestroy: opened again
+     * straight away, the next session's request must come after this one's end.
+     */
+    private fun end(tell: Boolean) {
+        main.removeCallbacks(unanswered)
+        if (tell && asking) leftUntil = android.os.SystemClock.elapsedRealtime() + 30_000
+        val was = running || asking
+        running = false
+        asking = false
+        try { server?.close() } catch (e: Exception) {}
+        try { socket?.close() } catch (e: Exception) {}
+        if (tell && was) LinkService.instance?.send(JSONObject().put("t", "screen_stop"))
+        WifiAwake.give(wifi)
+        wifi = null
+        stayOn(false)
+        if (was) LaptopSpeaker.screenOver(this) // (not a second time, from onDestroy: the next session may be on by then)
     }
 
     /** Video goes straight to a surface: made first, then the laptop is told where to send. */
@@ -854,8 +909,8 @@ class ScreenActivity : Activity() {
         val sv = SurfaceView(this)
         surface = sv
         stage.addView(sv, 0, FrameLayout.LayoutParams(-1, -1))
-        image.visibility = View.GONE
         sv.holder.addCallback(object : SurfaceHolder.Callback {
+            private var video: ScreenVideo? = null // this session's own: an older one can't be in its way
             override fun surfaceCreated(h: SurfaceHolder) {
                 if (video != null || !running) return
                 val v = ScreenVideo(h.surface, if (offerW > 0) offerW else 1280, if (offerH > 0) offerH else 720)
@@ -883,7 +938,8 @@ class ScreenActivity : Activity() {
             s.receiveBufferSize = 1 shl 20
             s.soTimeout = 10_000 // the laptop sends at least every 2 s
             val input = DataInputStream(s.getInputStream().buffered(1 shl 16))
-            val spec = SecretKeySpec(key, "AES")
+            // pressed twice on the laptop: it uses the key it made last
+            val spec = SecretKeySpec(pendingKey?.also { pendingKey = null } ?: key, "AES")
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             val opts = BitmapFactory.Options()
             var lastCounter = 0L
@@ -922,11 +978,20 @@ class ScreenActivity : Activity() {
         } catch (e: Exception) {
         } finally {
             val wasRunning = running
-            running = false
             try { server?.close() } catch (e: Exception) {}
             try { socket?.close() } catch (e: Exception) {}
-            main.post { stopSound(); soundAsked = false; soundPill.visibility = View.GONE }
-            main.post { if (wasRunning && !isFinishing) say("The laptop stopped sending. Press Extend to phone on the laptop, or go back.") }
+            running = false // last: from here on a new session can begin
+            main.post { LaptopSpeaker.screenOver(this); soundAsked = false; soundPill.visibility = View.GONE }
+            main.post {
+                if (!wasRunning || running || isFinishing || isDestroyed) return@post
+                WifiAwake.give(wifi)
+                wifi = null
+                stayOn(false)
+                // the laptop can offer a new session before this phone knows the old one is over
+                if (pendingKey != null) begin()
+                else say("The laptop stopped sending. Press Extend to phone on the laptop, or go back.")
+            }
+            v?.close()
         }
     }
 
@@ -942,7 +1007,7 @@ class ScreenActivity : Activity() {
             // a new monitor starts empty: say so, or it looks like nothing happened
             hinted = true
             say("This is your laptop's extra screen.\nOpen something from Apps, or bring a window over with Windows.\nUse it like a touchscreen: swipe to scroll, pinch to zoom, hold for right-click.")
-            main.postDelayed({ note.animate().alpha(0f).setDuration(400).withEndAction { note.visibility = View.GONE; note.alpha = 0.92f } }, 6000)
+            main.postDelayed(hideNote, 6000)
         } else if (note.visibility == View.VISIBLE && note.text.startsWith("Connecting")) note.visibility = View.GONE
     }
 
@@ -951,15 +1016,21 @@ class ScreenActivity : Activity() {
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     private lateinit var soundPill: TextView
     private lateinit var mutePill: TextView
+    private lateinit var onPill: TextView
+    private lateinit var morePill: TextView
+    private var soundMore = false
     private lateinit var volume: DotSlider
     private lateinit var volumeText: TextView
     private lateinit var soundState: TextView
-    private lateinit var soundPanel: LinearLayout
-    private var sound: ScreenSound? = null
-    private var isMuted = false
+    private lateinit var soundPanel: View
+    private lateinit var soundChoices: LinearLayout
+    private val soundHere get() = LaptopSpeaker.here
+    private val soundOff get() = !soundHere && !LaptopSpeaker.paused
+    private val isMuted get() = LaptopSpeaker.muted
+    private val soundChanged: () -> Unit = { showSoundState() }
+    private val soundSays: (String) -> Unit = { flash(it) }
     private var soundDragging = false
     private var soundAsked = false
-    private var focus: AudioFocusRequest? = null
     private val hideSoundPanel = Runnable {
         soundPanel.animate().alpha(0f).translationX((if (railLeft) -px(16) else px(16)).toFloat()).setDuration(180).withEndAction { soundPanel.visibility = View.GONE; barTouched() }.start()
     }
@@ -976,9 +1047,18 @@ class ScreenActivity : Activity() {
     private fun showVolume(pct: Int) {
         volume.value = pct
         volumeText.text = if (isMuted) "Muted" else "$pct%"
+        sayState(pct)
     }
 
-    /** The laptop's sound, as a card beside the rail: a dot volume slider, Mute and Turn off. */
+    /** In a few words, where it plays. */
+    private fun sayState(pct: Int) {
+        val s = LaptopSpeaker.state
+        val now = if (LaptopSpeaker.paused) "Paused during the call" else if (!soundHere) "Off: it plays on the laptop" else if (isMuted) "Muted here" else if (s != null && s.split && s.apps.none { it.here }) "Nothing plays here right now"
+            else if (pct == 0) "On, but the volume here is at 0" else if (s != null && !s.split) "Playing here and on the laptop" else "Playing on this phone"
+        if (soundState.text.toString() != now) soundState.text = now
+    }
+
+    /** The laptop's sound, as a card beside the rail: a dot volume slider, on or off, and what plays where under More. */
     private fun buildSound() {
         volumeControlStream = AudioManager.STREAM_MUSIC // the volume keys, even before anything plays
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -1002,22 +1082,34 @@ class ScreenActivity : Activity() {
                 if (v > 0 && isMuted) setMuted(false)
                 volumeText.text = "$v%"
             }
+            onDone = { if (value > 0) wantedHere() }
         }
         mutePill = cardButton("Mute") { setMuted(!isMuted) }
-        val off = cardButton("Turn off") { stopSound(); LinkService.instance?.send(JSONObject().put("t", "screen_audio_stop")) }
+        onPill = cardButton("Turn off") { turnSound(soundOff) }
+        morePill = cardButton("More") { soundMore = !soundMore; showSoundState() }
         val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        buttons.addView(mutePill, LinearLayout.LayoutParams(0, px(42), 1f).also { it.marginEnd = px(8) })
-        buttons.addView(off, LinearLayout.LayoutParams(0, px(42), 1f))
+        buttons.addView(onPill, LinearLayout.LayoutParams(0, px(42), 1f))
+        buttons.addView(morePill, LinearLayout.LayoutParams(px(92), px(42)).also { it.marginStart = px(8) })
 
-        soundPanel = LinearLayout(this).apply {
+        soundChoices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(px(18), px(16), px(18), px(16))
-            background = GradientDrawable().apply { cornerRadius = px(26).toFloat(); setColor(0xFF141414.toInt()); setStroke(px(1), 0x2EFFFFFF) }
             isClickable = true
-            elevation = px(10).toFloat()
             addView(head)
             addView(volume, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = px(10) })
-            addView(buttons, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = px(8) })
+            addView(buttons, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = px(12) })
+            addView(soundChoices, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = px(12) })
+            addView(mutePill, LinearLayout.LayoutParams(-1, px(42)).also { it.topMargin = px(12) })
+        }
+        soundPanel = android.widget.ScrollView(this).apply { // (many programs, a low screen)
+            background = GradientDrawable().apply { cornerRadius = px(26).toFloat(); setColor(0xFF141414.toInt()); setStroke(px(1), 0x2EFFFFFF) }
+            clipToOutline = true
+            isVerticalScrollBarEnabled = false
+            elevation = px(10).toFloat()
+            addView(card)
+            setOnScrollChangeListener { _, _, _, _, _ -> panelSoon(); barTouched() }
+            addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot) post { placeRail() } }
             visibility = View.GONE
         }
         // beside the rail, at its height
@@ -1033,9 +1125,10 @@ class ScreenActivity : Activity() {
     }
 
     private fun soundTapped() {
-        if (sound == null) { startSound(); showSoundPanel() }
-        else if (soundPanel.visibility == View.VISIBLE) hideSoundPanel.run()
-        else showSoundPanel()
+        if (soundPanel.visibility == View.VISIBLE) { hideSoundPanel.run(); return }
+        soundMore = false
+        showSoundState()
+        showSoundPanel()
     }
 
     private fun showSoundPanel() {
@@ -1050,50 +1143,91 @@ class ScreenActivity : Activity() {
 
     private fun panelSoon() {
         main.removeCallbacks(hideSoundPanel)
-        if (!soundDragging) main.postDelayed(hideSoundPanel, 5000)
+        if (!soundDragging) main.postDelayed(hideSoundPanel, if (soundMore) 9000 else 6000)
     }
 
     private fun setMuted(on: Boolean) {
-        isMuted = on
-        sound?.muted = on
-        showSoundState()
+        LaptopSpeaker.muted = on
         panelSoon()
     }
 
+    /** Off: the laptop plays it itself again, the picture stays. On: back here. */
+    private fun turnSound(on: Boolean) {
+        if (!on) LaptopSpeaker.off(this) else if (running && !isFinishing) LaptopSpeaker.turnOn(this)
+    }
+
+    /** Turned up here: so it's wanted here. */
+    private fun wantedHere() { if (soundOff && soundPill.visibility == View.VISIBLE) turnSound(true) }
+
+    override fun onKeyDown(code: Int, ev: KeyEvent): Boolean {
+        if (code == KeyEvent.KEYCODE_VOLUME_UP && ev.repeatCount == 0) wantedHere()
+        return super.onKeyDown(code, ev)
+    }
+
     private fun showSoundState() {
-        soundPill.text = if (sound == null) "Sound off" else if (isMuted) "Muted" else "Sound"
+        soundPill.text = if (LaptopSpeaker.paused) "Paused" else if (!soundHere) "Sound off" else if (isMuted) "Muted" else "Sound"
+        onPill.text = if (soundOff) "Turn on" else "Turn off"
+        onPill.contentDescription = if (soundOff) "Turn on: it plays on this phone" else "Turn off: it plays on the laptop"
+        onPill.setTextColor(if (soundOff) Color.BLACK else Color.WHITE)
+        ((onPill.background as RippleDrawable).getDrawable(0) as GradientDrawable).setColor(if (soundOff) Color.WHITE else 0x1AFFFFFF)
+        morePill.text = if (soundMore) "Less" else "More"
+        morePill.contentDescription = if (soundMore) "Less" else "More: what plays where, and mute"
+        morePill.visibility = if (soundHere) View.VISIBLE else View.GONE
+        mutePill.visibility = if (soundHere && soundMore) View.VISIBLE else View.GONE
         mutePill.text = if (isMuted) "Unmute" else "Mute"
-        soundState.text = if (sound == null) "Off: it plays on the laptop" else if (isMuted) "Muted here" else "Playing on this phone"
-        volume.dim = isMuted || sound == null
+        mutePill.contentDescription = mutePill.text
+        sayState(volume.value)
+        volume.dim = isMuted || !soundHere
         if (::volumeText.isInitialized && isMuted) volumeText.text = "Muted"
+        showChoices()
     }
 
-    fun startSound() {
-        if (sound != null || !running || isFinishing) return
-        lateinit var s: ScreenSound
-        s = ScreenSound { why -> main.post { if (sound === s) { stopSound(); flash(why) } } }
-        isMuted = false
-        sound = s
-        // pauses the phone's own music, and steps aside for calls
-        val f = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
-            .setOnAudioFocusChangeListener({ change ->
-                s.held = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-            }, main).build()
-        focus = f
-        audio.requestAudioFocus(f)
-        s.start()
-        showSoundState()
+    private fun startSound() {
+        if (running && !isFinishing) LaptopSpeaker.start(this)
     }
 
-    fun stopSound() {
-        sound?.stop()
-        sound = null
-        focus?.let { audio.abandonAudioFocusRequest(it) }
-        focus = null
-        isMuted = false
-        hideSoundPanel.run()
-        showSoundState()
+    // under More, what plays where: with its window or all here, and one program at a time (all there: that's Turn off)
+
+    private var soundShown: LaptopSpeaker.State? = null
+
+    /** A few choices side by side, the one that counts filled in. */
+    private fun segments(names: List<String>, chosen: Int, size: Float, says: (Int) -> String, tap: (Int) -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        background = GradientDrawable().apply { cornerRadius = px(18).toFloat(); setColor(0x1AFFFFFF) }
+        names.forEachIndexed { i, name ->
+            addView(TextView(this@ScreenActivity).apply {
+                text = name; textSize = size; gravity = Gravity.CENTER; maxLines = 1
+                setTextColor(if (i == chosen) Color.BLACK else 0xCCFFFFFF.toInt())
+                if (i == chosen) background = GradientDrawable().apply { cornerRadius = px(18).toFloat(); setColor(Color.WHITE) }
+                contentDescription = says(i) + if (i == chosen) ", chosen" else ""
+                setOnClickListener { tap(i); panelSoon(); barTouched() }
+            }, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+    }
+
+    private fun showChoices() {
+        val s = LaptopSpeaker.state?.takeIf { it.split && soundMore && soundHere }
+        if (s == soundShown) return
+        soundShown = s
+        soundChoices.removeAllViews()
+        soundChoices.visibility = if (s == null) View.GONE else View.VISIBLE
+        if (s == null) return
+        val ways = listOf("window", "phone")
+        val long = listOf("Each program plays where its window is", "Everything plays on this phone")
+        soundChoices.addView(segments(listOf("By window", "All here"), ways.indexOf(s.way), 13f, { long[it] }) { LaptopSpeaker.chooseWay(ways[it]) },
+            LinearLayout.LayoutParams(-1, px(38)))
+        val sides = listOf("auto", "phone", "laptop")
+        for (app in s.apps) {
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val words = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            words.addView(TextView(this).apply { text = app.name; setTextColor(Color.WHITE); textSize = 14f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            words.addView(TextView(this).apply { text = app.short; setTextColor(0x99FFFFFF.toInt()); textSize = 11f; maxLines = 1 })
+            line.addView(words, LinearLayout.LayoutParams(0, -2, 1f).also { it.marginEnd = px(8) })
+            line.addView(segments(listOf("Auto", "Here", "Laptop"), sides.indexOf(app.set), 12f,
+                { app.name + listOf(": automatic", ": always on this phone", ": always on the laptop")[it] }) { LaptopSpeaker.choose(app, sides[it]) },
+                LinearLayout.LayoutParams(px(168), px(34)))
+            soundChoices.addView(line, LinearLayout.LayoutParams(-1, -2).also { it.topMargin = px(10) })
+        }
     }
 
     // ------------------------------------------------------------ touch
@@ -1173,20 +1307,20 @@ class ScreenActivity : Activity() {
     /** Left, or the phone locked: Android takes the picture away, so end it properly (the laptop gets its windows back). */
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) finish()
+        if (!isChangingConfigurations) { finish(); end(tell = true) }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (isFinishing) end(tell = true)
     }
 
     override fun onDestroy() {
         if (current === this) current = null
-        val was = running
-        running = false
-        try { server?.close() } catch (e: Exception) {}
-        try { socket?.close() } catch (e: Exception) {}
-        video?.close()
-        video = null
-        if (was) LinkService.instance?.send(JSONObject().put("t", "screen_stop"))
+        end(tell = true)
+        LaptopSpeaker.watchers.remove(soundChanged)
+        if (LaptopSpeaker.say === soundSays) LaptopSpeaker.say = null
         shown = null
-        stopSound()
         main.removeCallbacksAndMessages(null)
         super.onDestroy()
     }

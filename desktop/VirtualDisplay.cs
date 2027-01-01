@@ -1,7 +1,4 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -59,7 +56,7 @@ public static class VirtualDisplay
         catch (HttpRequestException) { return "Couldn't reach GitHub. Check the internet connection, then press Get the virtual display again."; }
         catch (OperationCanceledException) { return "The download took too long. Press Get the virtual display to try again."; }
         catch (InvalidDataException ex) { return ex.Message; }
-        catch (Exception ex) { return "Couldn't download the virtual display: " + ex.Message; }
+        catch (Exception ex) { Diag.Log("vdd: " + ex); return "Couldn't download the virtual display: " + ErrorText.Plain(ex); }
 
         say?.Report("Installing… Windows asks first: tap Yes (and Install, if it asks about the driver).");
         var (code, problem) = await AdminSetup.RunAsync(TimeSpan.FromMinutes(10), Arg, ZipPath);
@@ -93,23 +90,8 @@ public static class VirtualDisplay
         var part = file + ".part";
         try
         {
-            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             await using (var to = File.Create(part))
-            {
-                var buf = new byte[64 * 1024];
-                long got = 0;
-                int n;
-                while ((n = await source.ReadAsync(buf, ct)) > 0)
-                {
-                    got += n;
-                    if (got > size) throw new InvalidDataException("The download was bigger than it should be, so Nyx threw it away.");
-                    sha.AppendData(buf, 0, n);
-                    await to.WriteAsync(buf.AsMemory(0, n), ct);
-                }
-                if (got != size) throw new InvalidDataException("The download stopped early. Try again.");
-            }
-            if (!Convert.ToHexString(sha.GetHashAndReset()).Equals(sha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("The download isn't the official driver, so Nyx threw it away.");
+                await Download.CopyCheckedAsync(source, to, size, sha256, "The download isn't the official driver, so Nyx threw it away.", null, ct);
             File.Move(part, file, true);
         }
         finally { try { File.Delete(part); } catch { } }

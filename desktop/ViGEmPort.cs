@@ -10,8 +10,6 @@ namespace PhoneBridge;
 /// </summary>
 public sealed class ViGEmPort : IPadPort
 {
-    public const string DriverPage = "https://github.com/nefarius/ViGEmBus/releases/latest";
-
     const uint Plugin = 0x801, UnplugTarget = 0x802, CheckVersion = 0x803, WaitReady = 0x804,
         XusbNotify = 0xA01, XusbSubmit = 0xA02, Ds4Submit = 0xA03, Ds4Notify = 0xA04;
 

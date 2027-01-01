@@ -210,10 +210,10 @@ class PillSwitch(c: Context) : View(c) {
     }
 
     fun set(on: Boolean, animate: Boolean = true) {
-        if (on == checked && !(pos != (if (on) 1f else 0f))) return
+        val to = if (on) 1f else 0f
+        if (on == checked && pos == to) return
         checked = on
         contentDescription = (if (says.isEmpty()) "" else "$says, ") + if (on) "on" else "off"
-        val to = if (on) 1f else 0f
         if (!animate || !isAttachedToWindow) { pos = to; invalidate(); return }
         ValueAnimator.ofFloat(pos, to).apply {
             duration = 240

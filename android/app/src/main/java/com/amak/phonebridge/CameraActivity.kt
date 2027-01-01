@@ -65,7 +65,8 @@ class CameraActivity : Activity() {
         private const val NOTIF_ID = 4713
         private const val PERM = 51
         private const val W = 1280
-        private const val H = 720
+        private const val TAKEN = "Another app took the camera (a call?). Start the webcam again when it's free."
+        private const val COULDNT = "The camera couldn't start. Another app may be using it."
 
         @Volatile private var keyAt = 0L
         /** The laptop's key for one session. An offer nobody took up is forgotten after two minutes. */
@@ -76,7 +77,7 @@ class CameraActivity : Activity() {
 
         fun offer(c: Context, key: ByteArray) {
             pendingKey = key
-            val open = current
+            val open = current?.takeIf { !it.isFinishing } // one that's closing can't start again
             if (open != null) { open.runOnUiThread { open.begin() }; return }
             val app = c.applicationContext
             if (AskCheck.openIfInFront(app, Intent(app, CameraActivity::class.java))) return
@@ -146,6 +147,7 @@ class CameraActivity : Activity() {
         // the phone's microphone too, for a whole webcam: camera and voice
         micPill = pill(if (MicService.running) "Mic on" else "Mic off", 0xB3000000.toInt()) { toggleMic() }
         bar.addView(micPill, cell())
+        main.postDelayed(micWatch, 1000)
         bar.addView(pill("Stop", 0xCCD71921.toInt()) { finish() }, cell())
         controls = bar
         root.addView(bar, FrameLayout.LayoutParams(minOf(resources.displayMetrics.widthPixels - (16 * d).toInt(), (400 * d).toInt()), -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).also { it.bottomMargin = (34 * d).toInt() })
@@ -168,10 +170,11 @@ class CameraActivity : Activity() {
 
         try { getSystemService(NotificationManager::class.java).cancel(NOTIF_ID) } catch (e: Exception) {}
         if (Build.VERSION.SDK_INT >= 31) setPictureInPictureParams(pipParams())
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(arrayOf(Manifest.permission.CAMERA), PERM) // begin() once it's answered
-        else begin()
+        begin()
     }
+
+    /** Started from Nyx again while it's still here (in its small window, say). */
+    override fun onNewIntent(intent: Intent?) { super.onNewIntent(intent); begin() }
 
     private fun pill(text: String, colour: Int, onClick: () -> Unit) = TextView(this).apply {
         this.text = text; setTextColor(Color.WHITE); textSize = 15f; maxLines = 1
@@ -184,7 +187,13 @@ class CameraActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
-    fun say(text: String) { note.text = text; note.visibility = View.VISIBLE }
+    private val hideNote = Runnable { note.visibility = View.GONE }
+
+    fun say(text: String) {
+        main.removeCallbacks(hideNote) // that was for the words before these
+        note.text = text
+        note.visibility = View.VISIBLE
+    }
 
     private lateinit var micPill: TextView
     private val MIC_PERM = 52
@@ -194,7 +203,16 @@ class CameraActivity : Activity() {
         else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC_PERM)
         else MicService.start(this)
-        main.postDelayed({ micPill.text = if (MicService.running) "Mic on" else "Mic off" }, 500)
+    }
+
+    /** The microphone also starts and stops elsewhere: on the laptop, or in its notification. */
+    private val micWatch = object : Runnable {
+        override fun run() {
+            if (isDestroyed) return
+            val now = if (MicService.running) "Mic on" else "Mic off"
+            if (micPill.text != now) micPill.text = now
+            main.postDelayed(this, 500)
+        }
     }
 
     private fun fitPreview(vw: Int, vh: Int) {
@@ -240,22 +258,34 @@ class CameraActivity : Activity() {
 
     // ------------------------------------------------------------ session
 
+    private var asking = false // Android's camera question is up, and it takes only one at a time
+
     /** Start with the key the laptop sent, or ask the laptop for one. */
     fun begin() {
-        if (streaming) return
+        if (streaming) {
+            // the laptop only offers when it has no session: the one here lost it (Wi-Fi gone for a moment)
+            if (pendingKey != null) try { socket?.close() } catch (e: Exception) {}
+            return
+        }
         // no frames can come before the camera is allowed, and the laptop gives up on a silent
         // stream after 10 s: someone reading Android's question would lose the webcam
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            if (!asking) requestPermissions(arrayOf(Manifest.permission.CAMERA), PERM) // begin() again once it's answered
+            asking = true
+            return
+        }
         val svc = LinkService.instance
         if (svc == null || LinkService.linkKind.isEmpty()) { say("The laptop isn't linked. Open Nyx on the laptop, then try again."); return }
         if (!LinkService.onNetwork) { say("The webcam needs the Wi-Fi link. Put both on the same Wi-Fi."); return }
         val key = pendingKey
         if (key == null) { say("Asking the laptop…"); svc.send(JSONObject().put("t", "cam_request")); return }
         pendingKey = null
+        latest.set(null) // this screen can stay open between two sessions: not the last one's picture
         streaming = true
         WifiAwake.give(wifi); wifi = WifiAwake.take(this, "nyx:camera")
         say("Connecting to the laptop…")
-        Thread { stream(key) }.start()
+        openCamera() // closed if another app took it since the last time
+        if (streaming) Thread { stream(key) }.start()
     }
 
     private fun stream(key: ByteArray) {
@@ -266,14 +296,15 @@ class CameraActivity : Activity() {
             LinkService.instance?.send(JSONObject().put("t", "cam_ready").put("port", ss.localPort))
             val s = ss.accept()
             try { ss.close() } catch (e: Exception) {}
+            // pressed twice on the laptop: it uses the key it made last
+            val spec = SecretKeySpec(pendingKey?.also { pendingKey = null } ?: key, "AES")
             socket = s
             s.tcpNoDelay = true
-            main.post { say("Live on your laptop. In the call, pick \"OBS Virtual Camera\"."); main.postDelayed({ note.visibility = View.GONE }, 4000) }
+            main.post { if (streaming) { say("Live on your laptop. In the call, pick \"OBS Virtual Camera\"."); main.postDelayed(hideNote, 4000) } }
             val out = DataOutputStream(s.getOutputStream().buffered(1 shl 16))
-            val spec = SecretKeySpec(key, "AES")
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             var counter = 0L
-            while (streaming) {
+            while (streaming && !s.isClosed) {
                 var frame: ByteArray? = latest.getAndSet(null)
                 if (frame == null) {
                     synchronized(lock) { lock.wait(500) }
@@ -292,10 +323,15 @@ class CameraActivity : Activity() {
         } catch (e: Exception) {
         } finally {
             val was = streaming
-            streaming = false
             try { server?.close() } catch (e: Exception) {}
             try { socket?.close() } catch (e: Exception) {}
-            main.post { if (was && !isFinishing) say("The laptop stopped the camera. Start it again from Nyx, or tap Stop.") }
+            streaming = false // last: from here on a new session can begin
+            main.post {
+                if (!was || streaming || isFinishing || isDestroyed) return@post
+                // the laptop can offer a new session before this phone knows the old one is over
+                if (pendingKey != null) begin()
+                else say("The laptop stopped the camera. Start it again from Nyx, or tap Stop.")
+            }
         }
     }
 
@@ -308,6 +344,7 @@ class CameraActivity : Activity() {
             else say("Nyx needs the microphone permission to be the laptop's microphone.")
             return
         }
+        asking = false
         if (requestCode == PERM && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) { openCamera(); begin() }
         else if (requestCode == PERM) {
             say("Nyx needs the camera permission to be a webcam.")
@@ -355,33 +392,35 @@ class CameraActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun openCamera() {
-        if (camera != null || !texture.isAvailable) return
+        if (cameraThread != null || !texture.isAvailable) return // open already, or on its way
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
-        val cm = getSystemService(CameraManager::class.java)
-        val id = cameraId(cm) ?: run { say("This phone has no camera Nyx can use."); return }
-        val ch = cm.getCameraCharacteristics(id)
-        sensorDegrees = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
-        val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return
-        size = pickSize(map.getOutputSizes(ImageFormat.YUV_420_888))
-        fitPreview((texture.parent as View).width, (texture.parent as View).height)
-        zoomRange = if (Build.VERSION.SDK_INT >= 30)
-            ch.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.takeIf { it.lower < 0.95f } else null
-        zoomPill.visibility = if (zoomRange != null) View.VISIBLE else View.GONE
-        if (zoomRange == null) wide = false
-        zoomPill.text = if (wide) "1×" else "0.5×"
-
-        val t = HandlerThread("nyx-camera").also { it.start() }
-        cameraThread = t
-        val h = Handler(t.looper)
-        cameraHandler = h
-        val r = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
-        reader = r
-        r.setOnImageAvailableListener({ rd ->
-            val img = try { rd.acquireLatestImage() } catch (e: Exception) { null } ?: return@setOnImageAvailableListener
-            try { if (streaming && socket != null) encode(img) } catch (e: Exception) {} finally { img.close() }
-        }, h)
-
         try {
+            val cm = getSystemService(CameraManager::class.java)
+            val id = cameraId(cm) ?: return noCamera("none", "This phone has no camera Nyx can use.")
+            val ch = cm.getCameraCharacteristics(id)
+            sensorDegrees = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return
+            size = pickSize(map.getOutputSizes(ImageFormat.YUV_420_888))
+            fitPreview((texture.parent as View).width, (texture.parent as View).height)
+            zoomRange = if (Build.VERSION.SDK_INT >= 30)
+                ch.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.takeIf { it.lower < 0.95f } else null
+            zoomPill.visibility = if (zoomRange != null) View.VISIBLE else View.GONE
+            if (zoomRange == null) wide = false
+            zoomPill.text = if (wide) "1×" else "0.5×"
+
+            val t = HandlerThread("nyx-camera").also { it.start() }
+            cameraThread = t
+            val h = Handler(t.looper)
+            cameraHandler = h
+            // from the camera's own thread; not for one that was closed or flipped meanwhile
+            fun lost(text: String) { main.post { if (cameraHandler === h) noCamera("busy", text) } }
+            val r = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
+            reader = r
+            r.setOnImageAvailableListener({ rd ->
+                val img = try { rd.acquireLatestImage() } catch (e: Exception) { null } ?: return@setOnImageAvailableListener
+                try { if (streaming && socket != null) encode(img) } catch (e: Exception) {} finally { img.close() }
+            }, h)
+
             cm.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(cam: CameraDevice) {
                     if (cameraHandler !== h) { cam.close(); return } // closed (or flipped) while it was opening
@@ -403,19 +442,15 @@ class CameraActivity : Activity() {
                             if (range != null && wide) applyZoom(range)
                             else try { s.setRepeatingRequest(req.build(), null, h) } catch (e: Exception) {}
                         }
-                        override fun onConfigureFailed(s: CameraCaptureSession) { main.post { say("The camera couldn't start.") } }
-                    }, h) } catch (e: Exception) { main.post { say("The camera couldn't start.") } }
+                        override fun onConfigureFailed(s: CameraCaptureSession) = lost(COULDNT)
+                    }, h) } catch (e: Exception) { lost(COULDNT) }
                 }
-                // another app (a call, WhatsApp) took the camera: say so on both sides and end cleanly,
-                // instead of a frozen picture that each side blames on the other
-                override fun onDisconnected(cam: CameraDevice) { cam.close(); main.post { takenAway() } }
-                override fun onError(cam: CameraDevice, error: Int) { cam.close(); main.post { takenAway() } }
+                // another app (a call, WhatsApp) took the camera
+                override fun onDisconnected(cam: CameraDevice) { cam.close(); lost(TAKEN) }
+                override fun onError(cam: CameraDevice, error: Int) { cam.close(); lost(TAKEN) }
             }, h)
-        } catch (e: SecurityException) { say("Nyx needs the camera permission to be a webcam.")
-        } catch (e: Exception) { // in use, switched off in Android's settings, or gone
-            closeCamera()
-            say("The camera couldn't start. Another app may be using it.")
-        }
+        } catch (e: SecurityException) { noCamera("denied", "Nyx needs the camera permission to be a webcam.")
+        } catch (e: Exception) { noCamera("busy", COULDNT) } // in use, switched off in Android's settings, or gone
     }
 
     private var wifi: android.net.wifi.WifiManager.WifiLock? = null
@@ -423,17 +458,21 @@ class CameraActivity : Activity() {
     /** Why the webcam ended, for the laptop ("" = you stopped it). */
     private var stopWhy = ""
 
-    private fun takenAway() {
+    /**
+     * The camera went away, or never came: say so on both sides and end cleanly, instead of a
+     * frozen picture that each side blames on the other.
+     */
+    private fun noCamera(why: String, text: String) {
         if (isFinishing || isDestroyed) return
         closeCamera()
-        stopWhy = "busy"
-        say("Another app took the camera (a call?). Start the webcam again when it's free.")
+        say(text)
         if (streaming) {
             streaming = false
+            pendingKey = null
             synchronized(lock) { lock.notifyAll() }
             try { server?.close() } catch (e: Exception) {}
             try { socket?.close() } catch (e: Exception) {}
-            LinkService.instance?.send(JSONObject().put("t", "cam_stop").put("why", "busy"))
+            LinkService.instance?.send(JSONObject().put("t", "cam_stop").put("why", why))
         }
     }
 

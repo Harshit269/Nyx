@@ -1,4 +1,4 @@
-﻿package com.amak.phonebridge
+package com.amak.phonebridge
 
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -55,7 +55,6 @@ class ScreenEncoder {
                         // a still screen still sends a frame now and then, so the laptop's picture settles sharp
                         setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000)
                         if (Build.VERSION.SDK_INT >= 29) setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
-
                         setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
                         setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
                     }

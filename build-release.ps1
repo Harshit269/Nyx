@@ -25,7 +25,7 @@ Write-Host "== Laptop app"
 dotnet publish (Join-Path $root "desktop\PhoneBridge.csproj") -c Release -r win-x64 --self-contained true `
     -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o $stage
 if ($LASTEXITCODE -ne 0) { throw "Laptop build failed." }
-# one file to download and double-click; settings live in %LOCALAPPDATA%\Nyx, so it runs from anywhere
+# one file to download and double-click; settings live in %APPDATA%\Nyx, so it runs from anywhere
 Copy-Item (Join-Path $stage "Nyx.exe") (Join-Path $out "Nyx-windows-x64.exe") -Force
 
 Write-Host "== Phone app"

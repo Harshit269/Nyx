@@ -23,6 +23,8 @@ public sealed class ClipSync : IDisposable
     HwndSource? _source;
     readonly DispatcherTimer _settle;
     string _last = ""; // the last text that crossed the link either way, so a copy never bounces back
+    DateTime _lastAt;  // when it did, or was last seen here
+    bool _owned;       // it was copied here, and the app it came from was still open
 
     public ClipSync()
     {
@@ -49,9 +51,13 @@ public sealed class ClipSync : IDisposable
     {
         var text = Retry(() => Private() ? null : Clipboard.ContainsText() ? Clipboard.GetText() : null);
         var s = Clean(text);
-        if (s == null || Same(s, _last)) return;
-        _last = s;
-        Copied?.Invoke(s);
+        if (s == null) return;
+        // the app you copied from was closed, and left its text there once more: now nobody owns it
+        bool free = GetClipboardOwner() == IntPtr.Zero;
+        bool echo = IsEcho(s, _last, DateTime.UtcNow - _lastAt) || Same(s, _last) && free && _owned;
+        _owned = !free;
+        (_last, _lastAt) = (s, DateTime.UtcNow);
+        if (!echo) Copied?.Invoke(s);
     }
 
     /// <summary>The phone copied text: put it on this laptop's clipboard.</summary>
@@ -60,9 +66,11 @@ public sealed class ClipSync : IDisposable
         var s = Clean(text);
         if (s == null) return;
         _last = s;
+        _owned = false;
         // Windows wants \r\n line ends; Android sends \n
         var win = s.Replace("\r\n", "\n").Replace("\n", "\r\n");
         Retry(() => { Clipboard.SetDataObject(win, true); return ""; });
+        _lastAt = DateTime.UtcNow;
     }
 
     /// <summary>Text worth sharing, or null: empty, or too big for a clipboard hop.</summary>
@@ -71,6 +79,12 @@ public sealed class ClipSync : IDisposable
 
     /// <summary>Same text, ignoring Windows-vs-Android line ends.</summary>
     public static bool Same(string a, string b) => a.Replace("\r\n", "\n") == b.Replace("\r\n", "\n");
+
+    /// <summary>
+    /// Not a new copy: the phone's text just put here, or an app writing the same thing twice. The same
+    /// text copied again later is one: the phone may hold something else by then.
+    /// </summary>
+    internal static bool IsEcho(string text, string last, TimeSpan since) => since < TimeSpan.FromSeconds(2) && Same(text, last);
 
     /// <summary>
     /// Password managers mark what they copy so Windows keeps it out of clipboard history
@@ -119,6 +133,7 @@ public sealed class ClipSync : IDisposable
 
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool AddClipboardFormatListener(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr GetClipboardOwner();
 
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool RemoveClipboardFormatListener(IntPtr hwnd);

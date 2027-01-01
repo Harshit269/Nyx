@@ -19,6 +19,8 @@ public sealed class PhoneAudio : IDisposable
     public bool Running { get; private set; }
     /// <summary>Silent on the laptop for now (the stream keeps going, so unmuting is instant).</summary>
     public bool Muted { get; set; }
+    /// <summary>How loud it plays here, 0 to 1 (the bar in the mirror's window).</summary>
+    public double Volume { get; set; } = 1;
     public event Action<string>? Status;
     public event Action? Ended;
 
@@ -47,7 +49,8 @@ public sealed class PhoneAudio : IDisposable
         catch (StreamDoor.Closed ex) { Status?.Invoke(ex.Message); }
         catch (Exception ex)
         {
-            Status?.Invoke("Phone audio stopped: " + ex.Message);
+            Diag.Log("phone audio: " + ex);
+            Status?.Invoke("Phone audio stopped: " + ErrorText.Plain(ex));
         }
         finally
         {
@@ -62,6 +65,7 @@ public sealed class PhoneAudio : IDisposable
         using var gcm = new AesGcm(Key, 16);
         var lenBytes = new byte[4];
         long last = 0;
+        double level = Volume;
         while (!_stop.IsCancellationRequested)
         {
             net.ReadExactly(lenBytes);
@@ -70,8 +74,20 @@ public sealed class PhoneAudio : IDisposable
             var buf = new byte[len];
             net.ReadExactly(buf);
             var pcm = PhoneCamera.Open(gcm, buf, ref last);
-            if (pcm.Length >= 4 && !Muted) player.Play(pcm);
+            double to = Volume;
+            if (pcm.Length >= 4 && !Muted) player.Play(AtLevel(pcm, level, to));
+            level = to;
         }
+    }
+
+    /// <summary>Stereo sound at this level, sliding there from the last one so that moving the bar doesn't crackle.</summary>
+    internal static byte[] AtLevel(byte[] pcm, double from, double to)
+    {
+        if (from >= 1 && to >= 1) return pcm;
+        var samples = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, short>(pcm);
+        for (int i = 0; i < samples.Length; i++)
+            samples[i] = (short)(samples[i] * (from + (to - from) * (i | 1) / samples.Length)); // both ears alike
+        return pcm;
     }
 
     public void Stop()

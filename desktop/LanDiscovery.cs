@@ -9,7 +9,7 @@ namespace PhoneBridge;
 /// <summary>
 /// Listens for the phone's "I'm here" beacon on the local network. While the phone is on
 /// Wi-Fi it broadcasts a tiny UDP packet every two seconds:
-///   {"nyx":1,"phone":"&lt;id&gt;","port":47823,"name":"Sam's Nothing Phone (3)"}
+///   {"nyx":1,"phone":"&lt;id&gt;","port":47823,"name":"Sam's Pixel 9"}
 /// When a paired phone is heard, PhoneSeen fires (on a background thread) with the
 /// address to connect to. Windows asks once to allow Nyx through the firewall.
 /// </summary>

@@ -42,14 +42,8 @@ public static class Mirror
         catch { }
         if (ScrcpyDownload.Installed is { } own) return own; // the copy the Mirror page's Download button got
         // not C:\scrcpy: any account on this PC can make that folder and put its own adb there
-        foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) })
-        {
-            var p = Path.Combine(root, "scrcpy", "scrcpy.exe");
-            if (File.Exists(p)) return p;
-            p = Path.Combine(root, "scrcpy.exe");
-            if (File.Exists(p)) return p;
-        }
-        return null;
+        var programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        return new[] { Path.Combine(programs, "scrcpy", "scrcpy.exe"), Path.Combine(programs, "scrcpy.exe") }.FirstOrDefault(File.Exists);
     }
 
     /// <summary>
@@ -96,18 +90,21 @@ public static class Mirror
 
     public record Result(bool Started, bool Exited, int Code, string Output);
 
-    /// <summary>The first phone attached by USB in `adb devices` output (Wi-Fi ones have ip:port), or null.</summary>
-    public static string? UsbSerial(string devicesOutput)
-    {
-        foreach (var raw in devicesOutput.Split('\n'))
-        {
-            var parts = raw.Trim().Split('\t', ' ');
-            if (parts.Length >= 2 && parts[^1] == "device" && !parts[0].Contains(':') && parts[0].Length > 0
-                && parts[0].All(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.'))
-                return parts[0];
-        }
-        return null;
-    }
+    /// <summary>The first phone attached by USB in `adb devices` output, or null.</summary>
+    public static string? UsbSerial(string devicesOutput) => UsbSerials(devicesOutput).FirstOrDefault();
+
+    /// <summary>All of them. (Wi-Fi ones are an ip:port or end in "._tcp"; an emulator isn't a phone.)</summary>
+    public static IEnumerable<string> UsbSerials(string devicesOutput) =>
+        from line in devicesOutput.Split('\n')
+        let parts = line.Trim().Split('\t', ' ')
+        let serial = parts[0]
+        where parts.Length >= 2 && parts[^1] == "device" && serial.Length > 0 && !serial.EndsWith("._tcp") && !serial.StartsWith("emulator-")
+            && serial.All(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.')
+        select serial;
+
+    /// <summary>The phone at <paramref name="ip"/> in `adb devices` output, if it's connected over Wi-Fi already.</summary>
+    public static string? WifiSerial(string devicesOutput, string ip) =>
+        devicesOutput.Split('\n').Select(l => l.Trim().Split('\t')).Where(p => p.Length == 2 && p[1] == "device" && ip.Length > 0 && p[0].StartsWith(ip + ":")).Select(p => p[0]).FirstOrDefault();
 
     /// <summary>Whether `adb connect` reached the phone.</summary>
     public static bool Connected(string connectOutput) =>
@@ -119,12 +116,12 @@ public static class Mirror
     public static bool MediaVolumeIsZero(string output) =>
         System.Text.RegularExpressions.Regex.IsMatch(output, @"volume is 0 in range");
 
+    static readonly HashSet<int> Started = new();
+
     /// <summary>
     /// Whether a mirror window is open. A scrcpy left running with no window (its phone went
     /// away mid-start) would otherwise block every new mirror with "already open": it's ended.
     /// </summary>
-    static readonly HashSet<int> Started = new();
-
     public static bool AnyOpen()
     {
         bool open = false;
@@ -153,11 +150,14 @@ public static class Mirror
     /// Starts a tool with each argument passed separately (never one command string) and waits
     /// up to <paramref name="wait"/>. A mirror window that is still open after the wait is a success.
     /// </summary>
-    public static async Task<Result> RunAsync(string file, TimeSpan wait, params string[] args)
+    public static Task<Result> RunAsync(string file, TimeSpan wait, params string[] args) => TellAsync(file, wait, null, args);
+
+    /// <summary>The same, and <paramref name="input"/> is what it reads: for what mustn't be on a command line, where any program can see it.</summary>
+    public static async Task<Result> TellAsync(string file, TimeSpan wait, string? input, params string[] args)
     {
         var psi = new ProcessStartInfo(file)
         {
-            UseShellExecute = false, CreateNoWindow = true,
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = input != null,
             RedirectStandardOutput = true, RedirectStandardError = true
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
@@ -174,12 +174,14 @@ public static class Mirror
         p.ErrorDataReceived += (_, e) => Add(e.Data);
         p.BeginOutputReadLine();
         p.BeginErrorReadLine();
+        if (input != null)
+            try { p.StandardInput.Write(input); p.StandardInput.Close(); }
+            catch (IOException) { } // it ended without reading: its answer says why
 
         using var cts = new CancellationTokenSource(wait);
         try { await p.WaitForExitAsync(cts.Token); }
         catch (OperationCanceledException) { }
-        bool exited = p.HasExited;
-        if (exited) p.WaitForExit(); // flush the output readers
+        bool exited = p.HasExited; // (no WaitForExit here: if something the tool left running keeps its output open, that waits for good)
         string text;
         lock (output) text = output.ToString();
         int code = exited ? p.ExitCode : 0;
@@ -255,16 +257,19 @@ public static class Mirror
     /// <summary>The line of scrcpy/adb output that best explains a failure, in plain words where we know it.</summary>
     public static string Explain(string output) => KnownProblem(output) ?? LastLine(output);
 
+    public const string TooMany = "More than one Android device is connected. Unplug the others and try again.";
+
     /// <summary>A plain-words explanation when the output shows a problem we recognise; null otherwise.</summary>
     public static string? KnownProblem(string output)
     {
         string o = output.ToLowerInvariant();
+        // (scrcpy says "Multiple (2) ADB devices", with a list of them, so this comes before the words in that list)
+        if (o.Contains("more than one") || o.Contains("multiple (")) return TooMany;
         if (o.Contains("unauthorized") && o.Contains("connected to"))
             return "Connected over Wi-Fi, but the phone hasn't allowed this laptop yet. Unlock the phone, tap Allow on the debugging question, then press Mirror over Wi-Fi again.";
         if (o.Contains("unauthorized")) return "The phone hasn't allowed this laptop yet. Unlock the phone and tap Allow on the USB debugging question.";
         if (o.Contains("no devices") || o.Contains("could not find any adb device") || o.Contains("device not found"))
             return "No phone found over USB. Plug it in, turn on USB debugging in Developer options, and allow this laptop on the phone.";
-        if (o.Contains("more than one")) return "More than one Android device is connected. Unplug the others and try again.";
         if (o.Contains("failed: unable to start pairing") || o.Contains("wrong password") || o.Contains("protocol fault"))
             return "Pairing failed. The code and port change each time: on the phone, tap Pair device with pairing code again and type the new ones.";
         if (o.Contains("connection refused") || o.Contains("failed to connect") || o.Contains("cannot connect"))

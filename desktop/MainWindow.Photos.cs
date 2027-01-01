@@ -3,8 +3,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Text.Json.Nodes;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media.Imaging;
 
 namespace PhoneBridge;
 
@@ -15,14 +13,14 @@ public partial class MainWindow
     // photos asked for, by request id: what to do once the full picture arrives
     readonly Dictionary<string, (PhotoItem Item, string Then)> _photoReqs = new();
 
-    partial void InitPhotos()
+    void InitPhotos()
     {
         PhotoList.ItemsSource = _rows;
         AlbumList.ItemsSource = _albums;
         ShotPopupsBox.IsChecked = AppPrefs.Get("shotPopups", true);
     }
 
-    partial void DemoPhotos()
+    void DemoPhotos()
     {
         var items = new JsonArray();
         for (int i = 0; i < 14; i++)
@@ -36,15 +34,34 @@ public partial class MainWindow
         DemoAlbums();
     }
 
-    partial void RequestPhotos()
+    string _photosOf = ""; // the phone they came from
+
+    void RequestPhotos()
     {
+        if (_photosOf != _phoneId)
+        {
+            // another phone: nothing of the last one's stays (its picture 1234 is a different picture here)
+            _photosOf = _phoneId;
+            _photoReqs.Clear();
+            _trashReqs.Clear();
+            _photos.Clear();
+            _albums.Clear();
+            _albumsComing.Clear();
+            _album.Clear();
+            _open = null;
+            _albumReq = "";
+            _albumAsked = _oldPhone = false;
+            Rows();
+            PhotoSay("");
+            PhotoState();
+        }
         _ = _client.TrySendAsync(new JsonObject { ["t"] = "get_photos" });
         // a phone just linked: its albums, when they're on screen (else when the page is opened)
         _albumsAt = default;
         if (NavList.SelectedIndex == PagePictures) { if (_open != null && !_oldPhone) AskAlbum(0); AskAlbums(); }
     }
 
-    partial void PhotosGone()
+    void PhotosGone()
     {
         foreach (var p in EveryPhoto) p.Busy = false;
         _photoReqs.Clear();
@@ -55,32 +72,32 @@ public partial class MainWindow
         PhotoState();
     }
 
-    partial void PhotoMessage(string t, JsonObject m, ref bool handled)
+    bool PhotoMessage(string t, JsonObject m)
     {
-        if (t == "photos") { ShowPhotos(m); handled = true; }
-        else if (t == "albums") { ShowAlbums(m); handled = true; }
-        else if (t == "album") { ShowAlbum(m); handled = true; }
-        else if (t == "photo_new") { AddPhoto(m); handled = true; }
-        else if (t == "photo_trash_wait") { TrashWaiting(m); handled = true; }
-        else if (t == "photo_trash_done") { TrashDone(m); handled = true; }
+        switch (t)
+        {
+            case "photos": ShowPhotos(m); return true;
+            case "albums": ShowAlbums(m); return true;
+            case "album": ShowAlbum(m); return true;
+            case "photo_new": AddPhoto(m); return true;
+            case "photo_trash_wait": TrashWaiting(m); return true;
+            case "photo_trash_done": TrashDone(m); return true;
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------ photos
 
     void ShowPhotos(JsonObject m)
     {
-        if (m["allowed"]?.GetValue<bool>() == false)
-        {
-            _photos.Clear();
-            PhotosOff();
-            return;
-        }
+        if (m["allowed"] is JsonValue v && v.TryGetValue(out bool ok) && !ok) { _photos.Clear(); PhotosOff(); return; }
         var known = Known();
         var leaving = _trashReqs.Values.SelectMany(x => x).ToHashSet();
         _photos.Clear();
         if (m["items"] is JsonArray items)
             foreach (var o in items.OfType<JsonObject>().Take(60))
-                if (PhotoItem.From(o) is { } p) {
+                if (PhotoItem.From(o) is { } p)
+                {
                     if (known.TryGetValue(p.Id, out var same)) p = same;
                     if (leaving.Contains(p.Id)) { p.BusyText = ConfirmText; p.Busy = true; }
                     _photos.Add(p);
@@ -158,18 +175,24 @@ public partial class MainWindow
         else if (PhotoOf(e.OriginalSource) is { } p) DeletePhotos(new() { p });
     }
 
+    const int PhotosAtOnce = 60; // what the phone takes in one question
+
     /// <summary>Asks the phone to move them to its trash. Nothing happens until you allow it there.</summary>
     void DeletePhotos(List<PhotoItem> items)
     {
-        items = items.Where(p => !p.Busy).Take(60).ToList();
+        items = items.Where(p => !p.Busy).ToList();
+        var rest = items.Skip(PhotosAtOnce).ToList();
+        items = items.Take(PhotosAtOnce).ToList();
         if (items.Count == 0) return;
         if (!_client.IsConnected) { PhotoSay("Connect your phone to delete pictures from it."); return; }
         var req = Guid.NewGuid().ToString("N")[..12];
         _trashReqs[req] = items.Select(p => p.Id).ToList();
-        _selecting = false;
+        _selecting = rest.Count > 0;
         foreach (var p in EveryPhoto) p.Selected = false;
+        foreach (var p in rest) p.Selected = true;
         foreach (var p in items) { p.BusyText = ConfirmText; p.Busy = true; }
-        PhotoSay("Asking your phone…");
+        PhotoSay(rest.Count == 0 ? "Asking your phone…"
+            : $"Asking your phone about the first {PhotosAtOnce}. The other {rest.Count} stay selected: press Delete again after them.");
         PhotoState();
         _ = _client.TrySendAsync(new JsonObject
         {
@@ -194,10 +217,14 @@ public partial class MainWindow
     void TrashWaiting(JsonObject m)
     {
         if (!_trashReqs.ContainsKey(S(m, "req"))) return;
-        PhotoSay(B(m, "notif")
+        PhotoSay((B(m, "notif")
             ? "Tap Nyx's notification on your phone, then Allow, to move them to its trash."
-            : "Tap Allow on your phone to move them to its trash.");
+            : "Tap Allow on your phone to move them to its trash.") + StillPicked);
     }
+
+    /// <summary>More than the phone takes at once were picked: what's left of them.</summary>
+    string StillPicked => _selecting && _album.Count(p => p.Selected) is > 0 and var left
+        ? $" The other {left} are still selected: press Delete again for them." : "";
 
     void TrashDone(JsonObject m)
     {
@@ -209,12 +236,11 @@ public partial class MainWindow
             return;
         }
         var gone = (m["ids"] as JsonArray)?.Select(x => x?.ToString() ?? "").ToHashSet() ?? new();
-        int n = 0;
-        n = EveryPhoto.Where(p => gone.Contains(p.Id)).Select(p => p.Id).Distinct().Count();
+        int n = EveryPhoto.Where(p => gone.Contains(p.Id)).Select(p => p.Id).Distinct().Count();
         for (int i = _photos.Count - 1; i >= 0; i--)
             if (gone.Contains(_photos[i].Id)) _photos.RemoveAt(i);
         GoneFromAlbums(gone);
-        PhotoSay((n == 1 ? "1 picture" : n + " pictures") + " moved to your phone's trash, where you can restore " + (n == 1 ? "it." : "them."));
+        PhotoSay((n == 1 ? "1 picture" : n + " pictures") + " moved to your phone's trash, where you can restore " + (n == 1 ? "it." : "them.") + StillPicked);
         PhotoState();
         if (_client.IsConnected) _ = _client.TrySendAsync(new JsonObject { ["t"] = "get_photos" }); // older ones fill the gap
     }
@@ -252,21 +278,25 @@ public partial class MainWindow
         var req = Guid.NewGuid().ToString("N")[..12];
         _photoReqs[req] = (p, then);
         _ = _client.TrySendAsync(new JsonObject { ["t"] = "photo_get", ["id"] = p.Id, ["req"] = req });
-        // the phone may be gone or say no: don't spin forever
-        _ = Task.Delay(TimeSpan.FromSeconds(60)).ContinueWith(_ => Dispatcher.InvokeAsync(() =>
-        {
-            if (_photoReqs.Remove(req)) p.Busy = false;
-        }));
+        _ = GiveUpOnPhoto(req, p);
     }
 
-    partial void PhotoArrived(FileTransfer.Received f, ref bool handled)
+    /// <summary>The phone may be gone or say no: don't spin forever. (A big one that's still coming takes its time.)</summary>
+    async Task GiveUpOnPhoto(string req, PhotoItem p)
     {
-        if (f.Req == null || !_photoReqs.Remove(f.Req, out var r)) return;
-        handled = true;
+        do await Task.Delay(TimeSpan.FromSeconds(60)); while (_photoReqs.ContainsKey(req) && FileTransfer.Coming(req));
+        if (_photoReqs.Remove(req)) p.Busy = false;
+    }
+
+    /// <summary>A received file that answers a photo request. True when it was one.</summary>
+    bool OnPhotoArrived(FileTransfer.Received f)
+    {
+        if (f.Req == null || !_photoReqs.Remove(f.Req, out var r)) return false;
         r.Item.Busy = false;
-        if (!f.Ok || f.Path == null) { ToastWindow.Show("Couldn't get " + f.Name, f.Message); return; }
+        if (!f.Ok || f.Path == null) { ToastWindow.Show("Couldn't get " + f.Name, f.Message); return true; }
         r.Item.Path = f.Path;
         PhotoThen(f.Path, r.Then);
+        return true;
     }
 
     internal static bool IsPicture(string path) => System.IO.Path.GetExtension(path).ToLowerInvariant()
@@ -306,19 +336,13 @@ public partial class MainWindow
             switch (then)
             {
                 case "copy":
-                    var img = new BitmapImage();
-                    img.BeginInit();
-                    img.CacheOption = BitmapCacheOption.OnLoad;
-                    img.UriSource = new Uri(path);
-                    img.EndInit();
+                    var img = PhotoItem.Full(path);
                     try { Clipboard.SetImage(img); }
                     catch { ToastWindow.Show("Couldn't copy the picture", "Another app is using the clipboard. Try again."); break; }
                     ToastWindow.Show("Picture copied", "Paste it anywhere on the laptop.");
                     break;
                 case "share": ShareFile(path); break;
-                case "folder":
-                    Process.Start(new ProcessStartInfo(Sys.Explorer) { ArgumentList = { "/select," + path } });
-                    break;
+                case "folder": Sys.ShowInFolder(path); break;
                 default:
                     // the phone chose the file's name: only a picture is ever opened, anything else just shown
                     if (!IsPicture(path)) { PhotoThen(path, "folder"); break; }
@@ -326,7 +350,11 @@ public partial class MainWindow
                     break;
             }
         }
-        catch (Exception ex) { Diag.Log("photo: " + ex.Message); }
+        catch (Exception ex)
+        {
+            Diag.Log("photo: " + ex.Message);
+            ToastWindow.Show("Couldn't " + (then is "copy" or "share" ? then : "open") + " the picture", "Windows may not know this kind of picture. It's saved in Downloads\\Nyx.", always: true);
+        }
     }
 
     void ShotPopups_Click(object sender, RoutedEventArgs e) =>

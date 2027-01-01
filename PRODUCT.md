@@ -21,9 +21,8 @@ A direct alternative to Microsoft Phone Link. Every Android brand works the same
 ## Constraints
 
 - Sample data appears only in `--demo` mode and is labelled as sample.
-- Call audio on the laptop needs a package identity (register-package.ps1); this is the least certain feature.
+- Call sound on the laptop goes over Wi-Fi or the cable with a helper that the laptop starts on the phone over USB debugging, once after each restart of the phone (CallWire.cs, CallHelper.kt; Android 12+). Bluetooth is the other way: it needs Windows' one-time question (CallIdentity.cs) and depends on how far the laptop's Bluetooth reaches.
 - SMS only: MMS and RCS are not supported. Hang up from the laptop needs Android 9+.
-- Status: v0.3. The Wi-Fi link was tested end to end on an emulator, not yet on a real phone.
 - Wake-on-LAN only wakes from sleep, never from full shutdown.
 
 ## Accessibility

@@ -69,6 +69,12 @@ class LinkService : Service() {
         @Volatile
         var linkKind: String = ""
 
+        /** The name you gave the phone in Settings ("Sam's Pixel 9"), else make + model. The laptop lists it by this. */
+        fun deviceName(c: Context): String {
+            val user = try { android.provider.Settings.Global.getString(c.contentResolver, "device_name") } catch (e: Exception) { null }
+            return if (!user.isNullOrBlank()) user else Build.MANUFACTURER + " " + Build.MODEL
+        }
+
         /** The control screen listens here for pc_result / power_log / link changes (main thread). */
         @Volatile
         var onLaptopEvent: ((JSONObject) -> Unit)? = null
@@ -81,7 +87,9 @@ class LinkService : Service() {
     @Volatile private var linkLaptop: String = ""
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
-    private var lastNumber = ""
+    private val callNames = CallNames() // who a call is with (main thread only)
+    private var callLogWatch: android.database.ContentObserver? = null
+    private val askLog = Runnable { askCallLog() }
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -123,6 +131,10 @@ class LinkService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Nyx link", NotificationManager.IMPORTANCE_LOW)
         )
+        // Nyx may have ended in the middle of a call or of showing the screen: nothing goes to the laptop now
+        nm.cancel(CallWire.NOTIF_ID)
+        nm.cancel(ScreenWire.NOTIF_ID)
+        nm.cancel(LaptopSpeaker.NOTIF_ID)
         // "Send clipboard": opens an invisible screen for a moment, since only the app in front may read it
         val clipPi = android.app.PendingIntent.getActivity(this, 11,
             Intent(this, ClipActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -212,14 +224,19 @@ class LinkService : Service() {
         try { AudioShareService.stopFromLaptop() } catch (e: Exception) {}
         try { CameraActivity.stopFromLaptop(null) } catch (e: Exception) {}
         try { ScreenActivity.stopFromLaptop(null) } catch (e: Exception) {}
+        main.post { LaptopSpeaker.off(this, tell = false) }
+        CallWire.end("lost")
     }
 
     override fun onDestroy() {
         running = false
         stopStreams()
+        CallWire.leave()
         ClipShare.stopListening(this)
         MediaWatch.stop()
         LaptopMedia.clear(this)
+        CallSound.laptopGone(this)
+        callNames.over(); watchCallLog()
         Live.laptopGone(this)
         PhotoShare.stop(this)
         ClipAuto.stop()
@@ -357,7 +374,7 @@ class LinkService : Service() {
         val keys = PairCrypto.newKeyPair()
         val pubPhone = PairCrypto.publicBytes(keys)
         line(JSONObject().put("t", "nyx_pair_pub").put("phone", Pairing.phoneId(this))
-            .put("name", deviceName()).put("pub", LinkCipher.b64(pubPhone)))
+            .put("name", deviceName(this)).put("pub", LinkCipher.b64(pubPhone)))
 
         val reveal = JSONObject(input.readLine() ?: return)
         val pubLaptop = LinkCipher.unb64(reveal.getString("pub"))
@@ -390,7 +407,6 @@ class LinkService : Service() {
         emit(JSONObject().put("t", "link").put("kind", ""))
     }
 
-    /** Called from the notification buttons and the main screen. */
     /** Devices you said no to are not allowed to ask again for 10 minutes (no prompt spam). */
     private val deniedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
@@ -399,6 +415,7 @@ class LinkService : Service() {
 
     fun recentlyDenied(address: String) = (deniedUntil[address] ?: 0L) > System.currentTimeMillis()
 
+    /** Called from the notification buttons and the main screen. */
     fun resolve(address: String, allow: Boolean, id: Long? = null) {
         val p = pending ?: return
         if (p.address != address) return
@@ -520,7 +537,8 @@ class LinkService : Service() {
             s.tcpNoDelay = true
             s.sendBufferSize = 128 * 1024 // a file being sent never puts much between the mousepad and the laptop
             s.soTimeout = 8000
-            val input = LineIn(BufferedInputStream(s.getInputStream()))
+            val raw = BufferedInputStream(s.getInputStream())
+            val input = LineIn(raw)
             input.maxLen = 16 * 1024 // nothing unverified gets to use much memory
             val out = s.getOutputStream()
             val nPhone = LinkCipher.random(16)
@@ -530,6 +548,10 @@ class LinkService : Service() {
 
             val auth = JSONObject(input.readLine() ?: throw java.io.IOException("closed"))
             if (auth.optString("t") == "nyx_pair") { wifiPair(s, input, out, auth, deadline); return }
+            if (auth.optString("t") == "nyx_helper" && kind == "USB") { // not the laptop: Nyx's own helper, on this phone
+                CallWire.serve(this, s, raw, auth, nPhone) { main.removeCallbacks(deadline); handshakes.decrementAndGet(); counted = false }
+                return
+            }
             val laptopId = auth.getString("laptop")
             val entry = Pairing.laptop(this, laptopId) ?: run {
                 // say why, so that laptop can tell its user to pair again (instead of a bare hang-up)
@@ -594,7 +616,7 @@ class LinkService : Service() {
                     if (sock == null) sock = DatagramSocket().also { it.broadcast = true }
                     val data = JSONObject().put("nyx", 1).put("phone", Pairing.phoneId(this)).put("port", TCP_PORT)
                         // the phone's name only while someone could be pairing
-                        .put("name", if (Announce.mayPair(Pairing.count(this))) deviceName().take(48) else "")
+                        .put("name", if (Announce.mayPair(Pairing.count(this))) deviceName(this).take(48) else "")
                         .toString().toByteArray(Charsets.UTF_8)
                     for (target in broadcastTargets()) {
                         try { sock.send(DatagramPacket(data, data.size, target, BEACON_PORT)) } catch (e: Exception) {}
@@ -634,9 +656,9 @@ class LinkService : Service() {
         return out.distinct()
     }
 
-    /** Make this the one live link (dropping any older one), then serve it until it closes. */
     private val linkLock = Any()
 
+    /** Make this the one live link (dropping any older one), then serve it until it closes. */
     private fun runLink(l: Link, input: LineIn) {
         var why = "replaced"
         synchronized(linkLock) {
@@ -663,11 +685,12 @@ class LinkService : Service() {
                 JSONObject().put("t", "hello")
                     .put("phone", Pairing.phoneId(this))
                     .put("paired", Pairing.ids(this))
-                    .put("device", deviceName())
+                    .put("device", deviceName(this))
                     .put("android", Build.VERSION.RELEASE)
                     .put("ip", wifiIp())
                     .put("proto", 3)
                     .put("screen", true) // can be a second screen
+                    .put("listen", true) // can be the laptop's speaker
                     .put("camera", true) // can be a webcam
                     .put("mic", true)    // can be a microphone
                     .put("mirror", true) // can show its screen over Wi-Fi
@@ -681,6 +704,7 @@ class LinkService : Service() {
             NotifListener.rebindIfNeeded(this)
             sendStatus(force = true)
             sendWallpaper()
+            main.post { if (link === l) sendCallNow() }
             // only now tell the screen: anything it asks for goes out after the hello
             emit(JSONObject().put("t", "link").put("kind", l.kind))
             PcState.linked()
@@ -705,7 +729,10 @@ class LinkService : Service() {
                 // the timer goes with this link while it's still this one: a newer link may already have its own
                 (link === l).also { if (it) { link = null; linkKind = ""; Live.laptopGone(this) } }
             }
+            // (in a moment: if another link took this one's place, the answer for a file may still come over that)
+            main.postDelayed({ outbox.linkEnded(l) }, 3_000)
             if (mine) {
+                LaptopSpeaker.linkGone(this)
                 android.util.Log.i("Nyx", "link: " + l.kind + " link ended, " + why)
                 FileShare.abortAll(this) // half-received files from this link are thrown away
                 // the screen, mic and sound shared with that laptop stop too, unless it's back within a
@@ -715,6 +742,7 @@ class LinkService : Service() {
                 Announce.hurry()
                 NyxWidget.refresh(this)
                 LaptopMedia.clear(this) // its controls would have nothing to control
+                CallSound.laptopGone(this)
                 status = "waiting for laptop"
                 if (linkLaptop.isNotEmpty())
                     Pairing.update(this, linkLaptop, JSONObject().put("last_seen", System.currentTimeMillis()))
@@ -723,8 +751,9 @@ class LinkService : Service() {
         }
     }
 
+    /** An answer counts whether or not the main screen is there to show it. */
     private fun emit(o: JSONObject) {
-        main.post { try { onLaptopEvent?.invoke(o) } catch (e: Exception) {} }
+        main.post { try { Requests.heard(o); onLaptopEvent?.invoke(o) } catch (e: Exception) {} }
     }
 
     /**
@@ -752,23 +781,17 @@ class LinkService : Service() {
         } catch (e: Exception) { false }
     }
 
-    private val sendingNames = java.util.concurrent.ConcurrentHashMap<String, String>()
+    // told from here and not from a screen: the main one may be closed by the time a big file is over
+    private val outbox = Outbox<Link>({ link }, { o, l -> sendNow(o, l) }) { f, ok, msg ->
+        FileShare.sentResult(this, f.name, ok, msg)
+        emit(JSONObject().put("t", "file_done").put("id", f.id).put("ok", ok).put("msg", msg))
+    }
 
     /** Sends files to the linked laptop, one after another, on a background thread. */
-    fun sendFiles(files: List<FileShare.Outgoing>, onDone: ((String?) -> Unit)? = null) {
-        Thread {
-            var problem: String? = null
-            val laptop = Pairing.current(this)?.second?.optString("name")?.ifEmpty { null } ?: "your laptop"
-            for (f in files) {
-                var on: Link? = null
-                problem = FileShare.send(this, f, laptop) { msg ->
-                    if (msg.optString("t") == "file_start") { sendingNames[msg.optString("id")] = f.name; on = link }
-                    sendNow(msg, on)
-                } ?: problem
-            }
-            if (problem != null) FileShare.sentResult(this, files.firstOrNull()?.name ?: "file", false, problem)
-            main.post { onDone?.invoke(problem) }
-        }.apply { name = "nyx-send-files" }.start()
+    fun sendFiles(files: List<FileShare.Outgoing>) {
+        thread(name = "nyx-send-files") {
+            outbox.send(this, files, Pairing.current(this)?.second?.optString("name")?.ifEmpty { null } ?: "your laptop")
+        }
     }
 
     private val padOut = PadOut()
@@ -826,12 +849,6 @@ class LinkService : Service() {
     }
 
     // ------------------------------------------------------------ phone card
-
-    /** The name you gave the phone in Settings ("Sam's Nothing Phone (3)"), else make + model. */
-    private fun deviceName(): String {
-        val user = try { android.provider.Settings.Global.getString(contentResolver, "device_name") } catch (e: Exception) { null }
-        return if (!user.isNullOrBlank()) user else Build.MANUFACTURER + " " + Build.MODEL
-    }
 
     @Volatile private var lastStatus = ""
 
@@ -928,9 +945,19 @@ class LinkService : Service() {
             "pc_state", "pc_find", "focus" -> PcState.onMessage(c)
             "lyrics" -> PlayerActivity.onMessage(c)
             "pc_files", "pc_file_no" -> FilesActivity.onMessage(c)
-            "remote_off" -> { PcState.onMessage(c); Live.refused(this); TouchpadActivity.refused(); ControllerActivity.refused() }
+            "remote_off" -> { PcState.onMessage(c); Live.refused(this); TouchpadActivity.refused(); ControllerActivity.refused(); ScreenActivity.refused() }
             "pad_state", "pad_rumble" -> ControllerActivity.onMessage(c)
             "get_media" -> MediaWatch.wanted(c.optBoolean("on", true))
+            "call_sound_ask" -> CallSound.ask(this, l.laptopId, c.optBoolean("on"), c.optString("mac"), c.optString("name"), c.optBoolean("wire"))
+            // a call's sound over this link: two fresh keys, one for each direction
+            "call_wire" -> {
+                val key = LinkCipher.unb64(c.getString("key"))
+                val mic = LinkCipher.unb64(c.getString("mic"))
+                if (key.size == 32 && mic.size == 32) CallWire.begin(this, c.optInt("id"), key, mic, c.optInt("way"), c.optBoolean("sure"))
+            }
+            "call_wire_way" -> CallWire.way(c.optInt("id"), c.optInt("way"))
+            "call_wire_mute" -> CallWire.mute(c.optInt("id"), c.optBoolean("off"))
+            "call_wire_stop" -> CallWire.end("laptop", c.optInt("id"))
             // recent photos and screenshots
             "get_photos" -> PhotoShare.sendList(this)
             "get_albums" -> PhotoShare.sendAlbums(this)
@@ -938,12 +965,13 @@ class LinkService : Service() {
             "photo_get" -> PhotoShare.sendFull(this, c.optString("id"), c.optString("req"))
             "photo_trash" -> PhotoTrash.ask(this, c.optJSONArray("ids"), c.optString("req")) // the phone always asks you first
             "get_status" -> { sendStatus(force = true); sendWallpaper() }
-            "file_start", "file_part", "file_end", "file_cancel" -> FileShare.onMessage(this, c)?.let { send(it) }
+            "file_start", "file_part", "file_end", "file_cancel" -> FileShare.onMessage(this, c)?.let {
+                send(it)
+                if (!it.optBoolean("ok")) FilesActivity.onMessage(JSONObject().put("t", "pc_file_no").put("msg", it.optString("msg"))) // "Getting..." there is over
+            }
             "file_done" -> {
                 if (PhotoShare.isFetch(c.optString("id"))) return // a picture the laptop asked for: no "Sent" notice
-                val name = sendingNames.remove(c.optString("id")) ?: "file"
-                FileShare.sentResult(this, name, c.optBoolean("ok"), c.optString("msg"))
-                emit(c.put("name", name))
+                outbox.ended(c.optString("id"), c.optBoolean("ok"), c.optString("msg"))
             }
             "get_wa" -> if (WhatsApp.ENABLED) WhatsApp.all().forEach { send(it) }
             "ring" -> FindPhone.start(this) { send(JSONObject().put("t", "ring_done")) }
@@ -954,7 +982,8 @@ class LinkService : Service() {
                 if (key.size == 32) ScreenActivity.offer(this, key, if (c.has("sound")) c.optBoolean("sound") else null,
                     video = c.optString("video") == "h264", w = c.optInt("w"), h = c.optInt("h"))
             }
-            "screen_sound" -> ScreenActivity.soundFromLaptop(c.optBoolean("on"))
+            // the laptop's sound on this phone: on, off, and what plays where
+            "screen_sound", "screen_sound_state", "listen" -> LaptopSpeaker.onLaptop(this, c)
             "screen_stop" -> ScreenActivity.stopFromLaptop(null)
             // webcam: a fresh key for one session, only ever sent inside this link
             "cam_offer" -> {
@@ -994,7 +1023,7 @@ class LinkService : Service() {
                 if (key.size == 32) AudioShareService.offer(this, key)
             }
             "audio_stop" -> AudioShareService.stopFromLaptop()
-            // the laptop's mute button: muted there = play it on the phone instead
+            "audio_error" -> AudioShareService.refusal = c.optString("msg").take(300)
             // which apps' notifications the laptop wants: the list to choose from, and your choice
             "get_notif_apps" -> send(NotifApps.list(this, NotifListener.instance?.activeApps() ?: emptyMap()))
             "notif_mute" -> {
@@ -1009,6 +1038,7 @@ class LinkService : Service() {
                 if (!MirrorService.running) ControlSwitch.set(this, false)
                 send(JSONObject().put("t", "control_auto_done").put("ok", ControlSwitch.canToggle(this)))
             }
+            // the laptop's mute button: muted there = play it on the phone instead
             "audio_here" -> AudioCapture.current?.toLaptop = c.optBoolean("laptop", true)
             "cam_error" -> CameraActivity.stopFromLaptop(c.optString("msg").take(300))
             "screen_windows" -> c.optJSONArray("items")?.let { ScreenActivity.windows(it) }
@@ -1027,7 +1057,12 @@ class LinkService : Service() {
                 send(JSONObject().put("t", "wa_sent").put("chat", c.getString("chat")).put("ok", problem == null)
                     .put("msg", problem ?: ""))
             }
-            "pc_result" -> emit(c)
+            "pc_result" -> main.post {
+                // from the tile or the widget nothing on screen waits for the answer: a no is said here
+                if (!c.optBoolean("ok") && !Requests.waits(c.optString("action")) && c.optString("msg").isNotEmpty())
+                    android.widget.Toast.makeText(this, c.optString("msg").take(200), android.widget.Toast.LENGTH_LONG).show()
+                emit(c)
+            }
             "power_log" -> {
                 if (linkLaptop.isNotEmpty())
                     Pairing.update(this, linkLaptop, JSONObject().put("power_log", few(c.optJSONArray("items"), 200)))
@@ -1046,11 +1081,7 @@ class LinkService : Service() {
                 sendSms(c.getString("to"), c.getString("body"), c.optString("id"))
             "dial" -> if (need(android.Manifest.permission.CALL_PHONE, "calls")) dial(c.getString("number"))
             "answer" -> if (need(android.Manifest.permission.ANSWER_PHONE_CALLS, "calls")) telecom().acceptRingingCall()
-            "hangup" -> if (Build.VERSION.SDK_INT >= 28) {
-                if (need(android.Manifest.permission.ANSWER_PHONE_CALLS, "calls")) telecom().endCall()
-            } else {
-                send(JSONObject().put("t", "error").put("msg", "Hang up needs Android 9 or newer"))
-            }
+            "hangup" -> hangUp(if (c.has("decline")) c.optBoolean("decline") else null)
             "dismiss_notif" -> NotifListener.instance?.dismiss(c.getString("id"))
             "notif_read" -> {
                 val id = c.getString("id")
@@ -1077,10 +1108,27 @@ class LinkService : Service() {
         return false
     }
 
+    /** @param decline which button it was (see [HangUp]). */
+    @Suppress("DEPRECATION")
+    private fun hangUp(decline: Boolean?) {
+        val rings = try { getSystemService(TelephonyManager::class.java)?.callState == TelephonyManager.CALL_STATE_RINGING } catch (e: SecurityException) { decline == true }
+        val mode = getSystemService(android.media.AudioManager::class.java)?.mode
+        val busy = callNames.inCall || mode == android.media.AudioManager.MODE_IN_CALL || mode == android.media.AudioManager.MODE_IN_COMMUNICATION
+        when (HangUp.what(decline, rings, busy)) {
+            HangUp.What.NOTHING -> {}
+            HangUp.What.THE_RINGING_ONE -> if (NotifListener.instance?.declineCall() != true)
+                send(JSONObject().put("t", "error").put("msg", "A second caller can only be declined on the phone here. (Android would end the call you're in instead.)"))
+            HangUp.What.YOUR_CALL ->
+                if (Build.VERSION.SDK_INT < 28) send(JSONObject().put("t", "error").put("msg", "Hang up needs Android 9 or newer"))
+                else if (need(android.Manifest.permission.ANSWER_PHONE_CALLS, "calls")) telecom().endCall()
+        }
+    }
+
     private fun telecom(): TelecomManager = getSystemService(Context.TELECOM_SERVICE) as TelecomManager
 
     private fun dial(number: String) {
         telecom().placeCall(Uri.fromParts("tel", number, null), Bundle())
+        main.post { if (callNames.dialled(number, System.currentTimeMillis())) { sendCall("offhook"); watchCallLog() } }
     }
 
     @Suppress("DEPRECATION")
@@ -1224,21 +1272,79 @@ class LinkService : Service() {
         // laptop opens the call panel as "Unknown number" before the real one arrives.
         if (state == TelephonyManager.EXTRA_STATE_RINGING &&
             !i.hasExtra(TelephonyManager.EXTRA_INCOMING_NUMBER) &&
-            checkSelfPermission(android.Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
+            mayReadCallLog()
         ) return
         val num = i.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER) ?: ""
-        if (num.isNotEmpty()) lastNumber = num
-        val s = when (state) {
-            TelephonyManager.EXTRA_STATE_RINGING -> "ringing"
-            TelephonyManager.EXTRA_STATE_OFFHOOK -> "offhook"
-            else -> "idle"
+        when (state) {
+            TelephonyManager.EXTRA_STATE_RINGING -> { callNames.ringing(num, System.currentTimeMillis()); sendCall("ringing") }
+            TelephonyManager.EXTRA_STATE_OFFHOOK -> { callNames.talking(num); sendCall("offhook") }
+            else -> { callNames.over(); sendCall("idle"); CallWire.end("over") }
         }
+        watchCallLog()
+    }
+
+    private fun mayReadCallLog() = checkSelfPermission(android.Manifest.permission.READ_CALL_LOG) == PackageManager.PERMISSION_GRANTED
+
+    /** Only while there are two calls: the call log says who is left (see [CallNames]). */
+    private fun watchCallLog() {
+        main.removeCallbacks(askLog)
+        if (callNames.since == null || !mayReadCallLog()) {
+            callLogWatch?.let { contentResolver.unregisterContentObserver(it) }
+            callLogWatch = null
+            return
+        }
+        if (callLogWatch == null) {
+            val o = object : android.database.ContentObserver(main) { override fun onChange(self: Boolean) = askCallLog() }
+            contentResolver.registerContentObserver(android.provider.CallLog.Calls.CONTENT_URI, true, o)
+            callLogWatch = o
+        }
+        main.postDelayed(askLog, 1500) // nothing new in it by then: the second one is on
+    }
+
+    private fun askCallLog() {
+        val since = callNames.since ?: return
+        io.execute {
+            val over = ArrayList<String>()
+            try {
+                contentResolver.query(android.provider.CallLog.Calls.CONTENT_URI, arrayOf(android.provider.CallLog.Calls.NUMBER),
+                    android.provider.CallLog.Calls.DATE + " >= ?", arrayOf((since - 8000).toString()), null)?.use { cur ->
+                    while (cur.moveToNext()) over.add(cur.getString(0) ?: "")
+                }
+            } catch (e: Exception) { return@execute }
+            main.post {
+                if (callNames.since != since) return@post // another call by now
+                if (callNames.log(over)) sendCall("offhook")
+                if (callNames.since == null) watchCallLog()
+            }
+        }
+    }
+
+    private fun sendCall(state: String) {
         send(
-            JSONObject().put("t", "call").put("state", s)
-                .put("number", lastNumber)
-                .put("name", contactName(lastNumber))
+            JSONObject().put("t", "call").put("state", state)
+                .put("number", callNames.now)
+                .put("name", contactName(callNames.now))
         )
-        if (s == "idle") lastNumber = ""
+    }
+
+    /**
+     * Android only speaks up when a call starts, is answered or ends. A laptop that links in the
+     * middle of one (or is back after a Wi-Fi blip) is told here; otherwise it would show nothing,
+     * and offer no way to hang up, until the call is over. On the main thread, like the events
+     * above, so it can't overtake the one that says the call has ended.
+     */
+    @Suppress("DEPRECATION")
+    private fun sendCallNow() {
+        if (checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return
+        when (getSystemService(TelephonyManager::class.java)?.callState) {
+            TelephonyManager.CALL_STATE_RINGING -> sendCall("ringing")
+            TelephonyManager.CALL_STATE_OFFHOOK -> {
+                if (!callNames.inCall) callNames.talking("") // Nyx itself started in the middle of it: with whom, nobody says
+                sendCall("offhook")
+            }
+            // it ended while no link could say so
+            else -> if (!callNames.inCall) sendCall("idle")
+        }
     }
 
     private fun onSmsReceived(i: Intent) {

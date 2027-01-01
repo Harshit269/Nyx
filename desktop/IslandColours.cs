@@ -101,7 +101,7 @@ public static class IslandColours
         Set("Tile2", Mix(body, toward, light ? 0.06 : 0.09));
         Set("Hover", Mix(body, toward, light ? 0.10 : 0.13));
         Set("Line", Mix(body, toward, light ? 0.12 : 0.14));
-        Set("LineStrong", Mix(body, toward, light ? 0.22 : 0.22));
+        Set("LineStrong", Mix(body, toward, 0.22));
         Set("DotOff", Mix(body, toward, light ? 0.14 : 0.16));
         Set("Red", accent);
         Set("RedSoft", Mix(body, accent, 0.22));

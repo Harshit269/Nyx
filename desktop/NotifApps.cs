@@ -4,8 +4,8 @@ using System.Runtime.CompilerServices;
 namespace PhoneBridge;
 
 /// <summary>
-/// Which phone apps' notifications come to this laptop. Every app is on until you switch it
-/// off in Settings. The list goes to the phone too, so a switched-off app's notifications
+/// Which phone apps' notifications come to this laptop. Every app pops up until you make it
+/// quiet (see <see cref="QuietList"/>) or switch it off in Settings. The list goes to the phone too, so a switched-off app's notifications
 /// never leave the phone.
 /// </summary>
 public static class NotifApps
@@ -23,8 +23,6 @@ public static class NotifApps
 
     public static bool IsMuted(string pkg) => pkg.Length > 0 && Muted.Contains(pkg);
 
-    public static void Set(string pkg, bool on) => Set(new[] { pkg }, on);
-
     public static void Set(IEnumerable<string> pkgs, bool on)
     {
         foreach (var pkg in pkgs.Where(Valid))
@@ -33,14 +31,44 @@ public static class NotifApps
     }
 }
 
+public enum NotifLevel
+{
+    /// <summary>On the screen, as it comes in.</summary>
+    PopUp,
+    /// <summary>In Notifications as usual, without a pop-up.</summary>
+    Quiet,
+    /// <summary>Stays on the phone.</summary>
+    Off
+}
+
 /// <summary>One app in Settings > Notifications from apps.</summary>
 public sealed class NotifAppRow : INotifyPropertyChanged
 {
-    bool _on;
+    NotifLevel _level;
+    string _note = "";
     public string Pkg { get; init; } = "";
     public string Name { get; init; } = "";
     public string Code => AppTag.Code(Name);
-    public bool On { get => _on; set { if (_on != value) { _on = value; Changed(); } } }
+    public NotifLevel Level
+    {
+        get => _level;
+        set
+        {
+            // told even when it's the same: a clicked button has already moved by itself
+            _level = value;
+            Changed(nameof(IsPopUp)); Changed(nameof(IsQuiet)); Changed(nameof(IsOff));
+        }
+    }
+    public bool IsPopUp => _level == NotifLevel.PopUp;
+    public bool IsQuiet => _level == NotifLevel.Quiet;
+    public bool IsOff => _level == NotifLevel.Off;
+    /// <summary>"until 21:40" while it's only quiet for a time.</summary>
+    public string Note { get => _note; set { if (_note != value) { _note = value; Changed(); } } }
+    // what a screen reader says for each of the three
+    public string PopUpName => Name + ": pop up";
+    public string QuietName => Name + ": quiet, only in Notifications";
+    public string OffName => Name + ": off, stays on the phone";
+    public override string ToString() => Name;
 
     public event PropertyChangedEventHandler? PropertyChanged;
     void Changed([CallerMemberName] string? p = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(p));

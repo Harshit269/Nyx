@@ -67,7 +67,7 @@ public static class SoundBands
     }
 
     /// <summary>One way of listening: the last moment of sound it heard.</summary>
-    sealed class Ear(LaptopSound.Capture cap) : IDisposable
+    sealed class Ear(SoundCapture cap) : IDisposable
     {
         public readonly float[] Ring = new float[N];
         public int At;
@@ -106,13 +106,13 @@ public static class SoundBands
         {
             try
             {
-                using var dev = LaptopSound.Device.Default();
+                using var dev = SoundDevice.Default();
                 if (dev == null) { stop.WaitHandle.WaitOne(1500); continue; }
                 using var speakers = new Ear(dev.Loopback());
                 // Some headset drivers hide their sound from the speakers' capture, and music can be sent to
                 // another output: so also everything the other apps play, before it reaches any speaker.
                 // (That one leaves Nyx's own sound out, the phone's music played here: hence both.)
-                using var apps = LaptopSound.AllBut(Environment.ProcessId) is { } c ? new Ear(c) : null;
+                using var apps = SoundDevice.AllBut(Environment.ProcessId) is { } c ? new Ear(c) : null;
                 fails = 0;
                 long checkedAt = Environment.TickCount64;
                 while (!stop.IsCancellationRequested)
@@ -134,7 +134,7 @@ public static class SoundBands
                         if (Environment.TickCount64 - checkedAt > 1500)
                         {
                             checkedAt = Environment.TickCount64;
-                            using var now = LaptopSound.Device.Default();
+                            using var now = SoundDevice.Default();
                             if (now?.Id != dev.Id) break; // headphones plugged in while it was quiet
                         }
                         continue;
@@ -158,7 +158,7 @@ public static class SoundBands
                     if (Environment.TickCount64 - checkedAt > 1500)
                     {
                         checkedAt = Environment.TickCount64;
-                        using var cur = LaptopSound.Device.Default();
+                        using var cur = SoundDevice.Default();
                         if (cur?.Id != dev.Id) break; // headphones plugged in: listen there
                     }
                 }

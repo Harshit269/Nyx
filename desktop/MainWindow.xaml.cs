@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     readonly ObservableCollection<SmsItem> _thread = new();
     readonly ObservableCollection<ContactItem> _contactView = new();
     readonly List<ContactItem> _contacts = new();
+    readonly Dictionary<string, string> _names = new(); // the contacts' names by KeyOf their number
     // notifications received (not updates to one already there), for the Today tile
     readonly List<DateTime> _arrivals = new(), _iosArrivals = new();
     readonly string[] _args = Environment.GetCommandLineArgs();
@@ -45,21 +46,22 @@ public partial class MainWindow : Window
     readonly AwayLock _away = new();
     bool _autoPaused;          // the user pressed Disconnect: don't jump back on Wi-Fi until they connect again
     string _linkKind = "";     // Wi-Fi or Bluetooth for the current (or last) link
-    string _phoneId = "";
+    string _phoneId = "";      // the phone's Nyx id, from its hello
     /// <summary>What this laptop app expects from the phone app; older phones get an update note.</summary>
     const int PhoneProto = 3;
-    int _phoneProto;      // the phone's Nyx id, from its hello
+    int _phoneProto;           // what the phone app has, from its hello too
     string _callWindowWho = "";
 
     public MainWindow()
     {
         _demo = _args.Contains("--demo");
+        _callSound = new(new CallWire(o => _client.TrySendAsync(o), CallDoorAsync));
         InitializeComponent();
+        Application.Current.Deactivated += (_, _) => Quiet.LeftNyx = DateTime.UtcNow;
         FitToScreen();
         // a monitor unplugged, the resolution or scaling changed: never leave the window off screen
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Dispatcher.BeginInvoke(KeepOnScreen);
         IsVisibleChanged += (_, _) => { if (IsVisible) KeepOnScreen(); };
-        if (!HandsFree.IsInstalledApp) { HandsFreeBtn.Visibility = Visibility.Collapsed; AudioStatus.Text = HandsFree.NeedsInstall; } // a button that could only refuse
         LoadCachedWallpaper();
         ThemeManager.ApplyTitleBar(this);
 
@@ -99,13 +101,13 @@ public partial class MainWindow : Window
 
         ThemeManager.Changed += SyncThemeControls;
         ThemeManager.Posing += OnThemePosing;
-        // the picture of the other theme is taken as the pointer arrives, so the click starts at once
         // the picture of the other theme is kept fresh while the pointer is on the button
         _themeReady.Tick += (_, _) =>
         {
             if (IsVisible && ThemeBtn.IsMouseOver) ThemeManager.Prepare(this);
             else _themeReady.Stop();
         };
+        // it's taken as the pointer arrives, so the click starts at once
         ThemeBtn.MouseEnter += (_, _) =>
         {
             ThemeManager.Prepare(this);
@@ -124,6 +126,8 @@ public partial class MainWindow : Window
         // where the phone was last time, so Connect has somewhere to call after a restart
         if (PhoneIpBox.Text.Trim().Length == 0 && AppPrefs.GetText("lastPhoneIp", "") is var lastIp && InputCheck.IsIPv4(lastIp)) PhoneIpBox.Text = lastIp;
         PopupsInGamesBox.IsChecked = AppPrefs.Get("popupsInGames", false);
+        InitQuiet();
+        InitCallSound();
         ClipSyncBox.IsChecked = AppPrefs.Get("clipSync", true);
         _clip.Attach(this);
         _clip.Copied += text =>
@@ -138,10 +142,7 @@ public partial class MainWindow : Window
         if (SendToBox.IsChecked == true) SendToMenu.Add(); else SendToMenu.Remove();
         if (AppPrefs.Get("browserExt", false)) NativeHost.Register(); // keeps the path right after updates
         TodayWholeDayBox.IsChecked = AppPrefs.Get("todayWholeDay", true);
-        LaptopSound.Ours = true; // a second Nyx that only wakes this one mustn't touch the sound
-        LaptopSound.RestoreIfLeftMuted();
-        ScreenSoundBox.IsChecked = AppPrefs.Get("screenSound", false);
-        _screenSoundReady = true;
+        InitLaptopSound();
         InitHome();
         InitPhoneExtras();
         InitUpdates();
@@ -160,8 +161,10 @@ public partial class MainWindow : Window
         {
             await ArmWifiAdb();
             try { await UnlockControlIfPlugged(); } catch (Exception ex) { Diag.Log("control: " + ex.Message); }
-            // you chose the cable: relink through it whenever it's plugged in
-            if (LinkPrefer == "usb" && _client.Kind != "USB" && !_connecting && !_closing && !_autoPaused) await ConnectUsbAsync(quiet: true);
+            // you chose the cable: relink through it whenever it's plugged in (a file on its way finishes first)
+            if (LinkPrefer == "usb" && _client.Kind != "USB" && !_connecting && !_closing && !_autoPaused && !_sendingFiles && !FileTransfer.Receiving)
+                await ConnectUsbAsync(quiet: true);
+            await KeepCallsReadyAsync();
         };
         _wifiAdbTimer.Start();
         UsbSoundBox.IsChecked = AppPrefs.Get("usbSound", true);
@@ -198,7 +201,8 @@ public partial class MainWindow : Window
     void NavList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         ThemeManager.Forget();
-        if (_pages.Length == 0 || NavList.SelectedIndex < 0) return;        int page = NavList.SelectedIndex;
+        if (_pages.Length == 0 || NavList.SelectedIndex < 0) return;
+        int page = NavList.SelectedIndex;
         for (int i = 0; i < _pages.Length; i++)
             _pages[i].Visibility = i == page ? Visibility.Visible : Visibility.Collapsed;
         PageTitle.Text = PageNames[page].ToUpperInvariant();
@@ -215,6 +219,7 @@ public partial class MainWindow : Window
         _lastPage = page;
         if (page == PageNotifications) _nav[PageNotifications].Count = 0;
         if (page == PageCall || page == PageSms) AskContacts();
+        if (page == PageCall || page == PageSetup) RefreshCallSound(); // (another headset since?)
         if (page == PagePictures) { _nav[PagePictures].Count = 0; PhotosOpened(); }
         if (page == PageScreen) RefreshMirror();
         if (_pages[page] == PageSettings) { _ = RefreshWakeSetup(); _ = RefreshPadDriver(); }
@@ -317,7 +322,7 @@ public partial class MainWindow : Window
         _autoPaused = false; // asked for a link: that ends an earlier Disconnect
         string? problem = kind == "usb" ? await ConnectUsbAsync(quiet: false) : await ConnectWifiNowAsync();
         Diag.Log("link: switch to " + kind + " " + (problem ?? "ok"));
-        if (problem != null && problem != "Cancelled.")
+        if (problem != null && !_autoPaused) // (Disconnect pressed meanwhile: nothing more to say)
         {
             ToastWindow.Show(kind == "usb" ? "Couldn't link over USB" : "Couldn't link over Wi-Fi", problem, always: true);
             // don't leave "Linking through the USB cable..." up with nothing happening behind it
@@ -348,9 +353,10 @@ public partial class MainWindow : Window
             if (!int.TryParse(fwd.Output.Trim(), out int port) || port is <= 0 or > 65535)
                 return "adb couldn't open the cable link: " + fwd.Output.Trim();
             forward = (adb, serial, port);
-            if (!quiet && !_client.IsConnected) SetConn("busy", pair.Name, "Linking through the USB cable...");
+            if (!quiet && !_autoPaused && !_client.IsConnected) SetConn("busy", pair.Name, "Linking through the USB cable...");
             await _client.ConnectLanAsync(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, port), pair, kind: "USB");
-            if (_autoPaused && !quiet) { _client.Close(); LinkGone(); SetConn("off", "No phone connected", "Disconnected."); return "Cancelled."; }
+            CutFiles();
+            if (_autoPaused) { _client.Close(); LinkGone(); SetConn("off", "No phone connected", "Disconnected."); return "Cancelled."; } // you pressed Disconnect meanwhile
             _linkKind = "USB";
             _userDisconnected = false;
             SetConn("on", pair.Name, "Connected over the USB cable, encrypted.");
@@ -359,7 +365,11 @@ public partial class MainWindow : Window
             forward = old; // the last link's way through is finished with
             return null;
         }
-        catch (Exception ex) { Diag.Log("usb link: " + ex.Message); return "The phone didn't answer through the cable (" + ErrorText.Plain(ex) + "). Update Nyx on the phone and keep it unlocked."; }
+        catch (Exception ex)
+        {
+            if (_usbSaid != ex.Message) Diag.Log("usb link: " + (_usbSaid = ex.Message)); // (tried every 30 s: once is enough)
+            return "The phone didn't answer through the cable (" + ErrorText.Plain(ex) + "). Update Nyx on the phone and keep it unlocked.";
+        }
         finally
         {
             _connecting = false;
@@ -369,6 +379,7 @@ public partial class MainWindow : Window
     }
 
     (string Adb, string Serial, int Port)? _usbForward;
+    string _usbSaid = "";
 
     /// <summary>Links over Wi-Fi straight away, using the phone's last Wi-Fi address. Null = linked.</summary>
     async Task<string?> ConnectWifiNowAsync()
@@ -383,6 +394,8 @@ public partial class MainWindow : Window
         try
         {
             await _client.ConnectLanAsync(new System.Net.IPEndPoint(System.Net.IPAddress.Parse(ip), 47823), pair);
+            CutFiles();
+            if (_autoPaused) { _client.Close(); LinkGone(); SetConn("off", "No phone connected", "Disconnected."); return "Cancelled."; } // you pressed Disconnect meanwhile
             _linkKind = "Wi-Fi";
             _userDisconnected = false;
             SetConn("on", pair.Name, "Connected over Wi-Fi, encrypted.");
@@ -506,10 +519,10 @@ public partial class MainWindow : Window
 
     bool _contactsHere;
 
-    /// <summary>The Today tile: count since midnight and one dot column per hour for the last 12 hours.</summary>
     int _phoneToday;
     string _phoneTodayDay = "";
 
+    /// <summary>The Today tile: count since midnight and one dot column per hour for the last 12 hours.</summary>
     void RefreshToday()
     {
         var now = DateTime.Now;
@@ -633,7 +646,7 @@ public partial class MainWindow : Window
         }
     }
 
-    // ------------------------------------------------------------ connection
+    // ------------------------------------------------------------ starting up
 
     /// <summary>
     /// Buttons and switches whose label is two lines of text (or a picture and a word) get that
@@ -641,10 +654,10 @@ public partial class MainWindow : Window
     /// </summary>
     internal static void NameForReaders(DependencyObject root)
     {
-        foreach (var c in LogicalChildren(root).OfType<System.Windows.Controls.Primitives.ButtonBase>())
+        foreach (var c in Descendants(root).OfType<ButtonBase>())
         {
             if (!string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetName(c)) || c.Content is string) continue;
-            var words = LogicalChildren(c).OfType<TextBlock>().Select(t => t.Text?.Trim() ?? "").Where(t => t.Length > 0).ToList();
+            var words = Descendants(c).OfType<TextBlock>().Select(t => t.Text?.Trim() ?? "").Where(t => t.Length > 0).ToList();
             if (words.Count == 0) continue;
             System.Windows.Automation.AutomationProperties.SetName(c, words[0]);
             if (words.Count > 1 && string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetHelpText(c)))
@@ -652,12 +665,12 @@ public partial class MainWindow : Window
         }
     }
 
-    static IEnumerable<DependencyObject> LogicalChildren(DependencyObject d)
+    static IEnumerable<DependencyObject> Descendants(DependencyObject d)
     {
         foreach (var c in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>())
         {
             yield return c;
-            foreach (var g in LogicalChildren(c)) yield return g;
+            foreach (var g in Descendants(c)) yield return g;
         }
     }
 
@@ -683,8 +696,8 @@ public partial class MainWindow : Window
             AppPrefs.Set("screenOn", false);
             _ = Task.Run(() =>
             {
-                var t = SecondScreen.FindTarget();
-                if (t != null && SecondScreen.IsVirtual(t.Device))
+                var t = SecondScreen.FindTargetAnyway();
+                if (t != null)
                 {
                     SecondScreen.Tidy(t);
                     Diag.Log("second screen: switched off a virtual display nothing was using" + (crashed ? " (a session that didn't end)" : ""));
@@ -696,7 +709,6 @@ public partial class MainWindow : Window
         var heartbeat = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         heartbeat.Tick += async (_, _) =>
         {
-            PageSub.Text = DateTime.Now.ToString("dddd, d MMMM"); // past midnight, the header follows
             if (!_client.IsConnected) return;
             // pings for a minute and a half without a word back: gone without closing. Say so, instead of looking linked
             if (!_sendingFiles && _client.Quiet > TimeSpan.FromSeconds(95)) { Diag.Log("link: no answer for " + (int)_client.Quiet.TotalSeconds + " s, dropped"); _client.Drop(); return; }
@@ -707,45 +719,37 @@ public partial class MainWindow : Window
         if (_demo) LoadDemo();
         // files named on the command line go to the phone once it's connected
         if (App.StartupFiles.Count > 0) SendQueue.Add(App.StartupFiles);
-        // opens the tray panel straight away (for screenshots and testing)
-        if (_args.Contains("--traymenu"))
-            _ = Dispatcher.InvokeAsync(async () => { await Task.Delay(800); TrayMenuNow().Show(); });
-        if (_args.Contains("--flyout"))
-            _ = Dispatcher.InvokeAsync(async () => { await Task.Delay(800); ToggleFlyout(); });
-        // for testing: hide, then come back by itself while another app has focus (like a tray double-click)
-        if (_args.Contains("--testfront"))
-            _ = Dispatcher.InvokeAsync(async () => { await Task.Delay(1500); Hide(); await Task.Delay(4000); ShowFromTray(-1); });
-        // for testing: plays a 60 fps H.264 file through the mirror window and logs how many pictures reach the screen
-        int mt = Array.IndexOf(_args, "--mirrortest");
-        if (mt >= 0 && mt + 1 < _args.Length) _ = MirrorTest(_args[mt + 1]).ContinueWith(t => { if (t.Exception != null) Diag.Log("mirrortest failed: " + t.Exception.GetBaseException()); });
-        if (_args.Contains("--toast"))
-            _ = Dispatcher.InvokeAsync(async () =>
-            {
-                await Task.Delay(800);
-                ToastWindow.Show("Weekend plans", "Sam: are we still on for Saturday? I can bring the speaker if you want", seconds: 30, from: "WhatsApp");
-            });
     }
 
     // ------------------------------------------------------------------ files
 
-    readonly Dictionary<string, string> _sendingNames = new();
+    readonly Dictionary<string, string> _unconfirmed = new(); // files gone out that the phone hasn't answered for yet: id, path
     bool _sendingFiles;
+    int _links; // counts the links that ended, so a file being sent knows when its own did
 
     void SendFile_Click(object sender, RoutedEventArgs e) => PickAndSendFiles();
 
-    /// <summary>Sends files that another launch handed over (or that waited for the phone).</summary>
-    public async void SendQueuedFiles()
+    /// <summary>Sends what waited for the phone, and what another launch handed over.</summary>
+    /// <param name="justCame">The files handed over this moment: if they can't go yet, that's said.</param>
+    public async void SendQueuedFiles(List<string>? justCame = null)
     {
-        if (!_client.IsConnected || _sendingFiles) { Diag.Log("send queue: waiting (phone not connected or busy)"); return; }
-        foreach (var (isLink, value) in SendQueue.TakeNotes())
+        if (_client.IsConnected)
+            foreach (var (isLink, value) in SendQueue.TakeNotes())
+            {
+                // shared from Windows' Share window: a link opens on the phone, text goes on its clipboard
+                bool went = await _client.TrySendAsync(isLink
+                    ? new JsonObject { ["t"] = "open_url", ["url"] = value }
+                    : new JsonObject { ["t"] = "clip", ["text"] = value });
+                if (!went) { ToastWindow.Show("Not sent", "The phone's link dropped. Share it again when it's back."); continue; }
+                ToastWindow.Show(isLink ? "Link sent to your phone" : "Text sent to your phone",
+                    isLink ? (LinkOpen.Safe(value)?.Host ?? value) : "Ready to paste on the phone.");
+            }
+        // (after the notes: while one goes out, sending files can begin or the phone can leave)
+        if (!_client.IsConnected || _sendingFiles)
         {
-            // shared from Windows' Share window: a link opens on the phone, text goes on its clipboard
-            bool went = await _client.TrySendAsync(isLink
-                ? new JsonObject { ["t"] = "open_url", ["url"] = value }
-                : new JsonObject { ["t"] = "clip", ["text"] = value });
-            if (!went) { ToastWindow.Show("Not sent", "The phone's link dropped. Share it again when it's back."); continue; }
-            ToastWindow.Show(isLink ? "Link sent to your phone" : "Text sent to your phone",
-                isLink ? (LinkOpen.Safe(value)?.Host ?? value) : "Ready to paste on the phone.");
+            Diag.Log("send queue: waiting (phone not connected or busy)");
+            if (justCame?.Count > 0) SayWaiting(justCame);
+            return;
         }
         var files = SendQueue.Take();
         Diag.Log("send queue: " + files.Count + " file(s) to send");
@@ -759,34 +763,38 @@ public partial class MainWindow : Window
         if (dlg.ShowDialog(this) == true) await SendFilesAsync(dlg.FileNames);
     }
 
-    async Task SendFilesAsync(IEnumerable<string> paths)
+    /// <summary>Sends them, or keeps them for when they can go. Says why the last one that failed did (null: none).</summary>
+    async Task<string?> SendFilesAsync(IEnumerable<string> paths)
     {
         var files = paths.Where(System.IO.File.Exists).Take(201).ToList();
         if (files.Count > 200) { files.RemoveAt(200); ToastWindow.Show("The first 200 are sent", "Send the rest after them."); }
-        if (files.Count == 0) { ToastWindow.Show("Nothing to send", "Only files can be sent, not folders."); return; }
-        if (!_client.IsConnected)
+        if (files.Count == 0) { ToastWindow.Show("Nothing to send", "Only files can be sent, not folders."); return "Nothing to send."; }
+        if (!_client.IsConnected || _sendingFiles)
         {
-            // kept, not refused: they go as soon as the phone links (that's usually seconds away)
+            // kept, not refused: they go as soon as the phone links (that's usually seconds away), or after what's being sent
             SendQueue.Add(files);
-            ToastWindow.Show("Waiting for your phone", (files.Count == 1 ? "It goes" : "They go") + " as soon as your phone links.");
-            StatusText.Text = "Waiting for your phone to send " + (files.Count == 1 ? System.IO.Path.GetFileName(files[0]) : files.Count + " files") + ".";
-            return;
+            SayWaiting(files);
+            return null;
         }
-        if (_sendingFiles) { ToastWindow.Show("Still sending", "Wait for the current files to finish."); return; }
         _sendingFiles = true;
+        string? failed = null;
         int sent = 0;
         bool waiting = false;
         try
         {
             for (int i = 0; i < files.Count; i++)
             {
-                string name = System.IO.Path.GetFileName(files[i]);
+                string path = files[i], name = System.IO.Path.GetFileName(path), id = "";
                 string prefix = files.Count > 1 ? $"({i + 1} of {files.Count}) " : "";
-                int lastPct = -1;
-                string? problem = await FileTransfer.SendAsync(files[i], async msg =>
+                int lastPct = -1, link = _links;
+                bool refused = false;
+                string? problem = await FileTransfer.SendAsync(path, async msg =>
                 {
-                    if (msg["t"]?.ToString() == "file_start") _sendingNames[msg["id"]!.ToString()] = name;
-                    return await _client.TrySendAsync(msg);
+                    if (msg["t"]?.ToString() == "file_start") _unconfirmed[id = msg["id"]!.ToString()] = path;
+                    // the phone has said no (it's full, say): the rest would be for nothing
+                    else if (link == _links && !_unconfirmed.ContainsKey(id)) { refused = true; return false; }
+                    // a file's pieces count only over the link it started on: a newer one never saw its start
+                    return await _client.TrySendAsync(msg) && link == _links;
                 }, p =>
                 {
                     int pct = (int)(p * 100);
@@ -794,19 +802,22 @@ public partial class MainWindow : Window
                     lastPct = pct;
                     Dispatcher.InvokeAsync(() => StatusText.Text = $"Sending {prefix}{name} to your phone · {pct}%");
                 });
+                if (refused) continue; // (why was said when the answer came)
                 if (problem != null)
                 {
-                    if (!_client.IsConnected || problem == FileTransfer.LinkDropped)
+                    if (link != _links || !_client.IsConnected || problem == FileTransfer.LinkDropped)
                     {
                         // the link died: Nyx relinks by itself, so finish the job then instead of dropping it
                         var left = files.Skip(i).ToList();
                         SendQueue.Add(left);
-                        waiting = true;
+                        waiting = link == _links || !_client.IsConnected; // (another link may have taken over already: then they go on at once)
                         Diag.Log("send: link dropped, " + left.Count + " file(s) wait for the phone");
-                        ToastWindow.Show("Sending paused", "Your phone's link dropped. Nyx sends " + (left.Count == 1 ? name : left.Count + " files") + " when it's back.");
+                        if (waiting) ToastWindow.Show("Sending paused", "Your phone's link dropped. Nyx sends " + (left.Count == 1 ? name : left.Count + " files") + " when it's back.");
+                        break;
                     }
-                    else ToastWindow.Show("Couldn't send " + name, problem);
-                    break;
+                    _unconfirmed.Remove(id);
+                    ToastWindow.Show("Couldn't send " + name, failed = problem);
+                    continue; // only this one: the others still go
                 }
                 sent++;
             }
@@ -816,6 +827,25 @@ public partial class MainWindow : Window
         finally { _sendingFiles = false; }
         // anything handed over meanwhile (not what just failed: that waits for the next link, never a loop)
         if (!waiting) SendQueuedFiles();
+        return failed;
+    }
+
+    /// <summary>These files can't go yet: say when they will.</summary>
+    void SayWaiting(List<string> files)
+    {
+        string go = files.Count == 1 ? "It goes" : "They go";
+        if (_client.IsConnected) { ToastWindow.Show("Still sending", go + " next, right after what's being sent now."); return; }
+        ToastWindow.Show("Waiting for your phone", go + " as soon as your phone links.");
+        StatusText.Text = "Waiting for your phone to send " + (files.Count == 1 ? System.IO.Path.GetFileName(files[0]) : files.Count + " files") + ".";
+    }
+
+    /// <summary>A link ended or another took over: what was half sent or half received can't go on over a new one.</summary>
+    void CutFiles()
+    {
+        _links++;
+        FileTransfer.AbortAll();
+        SendQueue.Add(_unconfirmed.Values); // these may never have arrived: they go again
+        _unconfirmed.Clear();
     }
 
     void OnFileReceived(FileTransfer.Received f)
@@ -826,7 +856,7 @@ public partial class MainWindow : Window
         // click the notice to see the file in its folder (it is never opened by itself)
         ToastWindow.Show("Received " + f.Name, "From your phone · Downloads\\Nyx. Click to show it.", () =>
         {
-            try { Process.Start(new ProcessStartInfo(Sys.Explorer) { ArgumentList = { "/select," + f.Path } }); } catch { }
+            try { Sys.ShowInFolder(f.Path!); } catch { }
         }, 10, personal: true);
     }
 
@@ -836,6 +866,8 @@ public partial class MainWindow : Window
     void Window_DragEnter(object sender, DragEventArgs e)
     {
         if (!HasFiles(e)) return;
+        _dragOver = true;
+        if (DropVeil.Visibility == Visibility.Visible) return;
         DropHint.Text = _client.IsConnected ? "They go to your phone's Downloads/Nyx folder." : "Connect your phone first.";
         DropVeil.Visibility = Visibility.Visible;
         if (Theme.Motion) DropVeil.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 0.94, TimeSpan.FromMilliseconds(160)));
@@ -849,10 +881,13 @@ public partial class MainWindow : Window
 
     void Window_DragLeave(object sender, DragEventArgs e)
     {
-        // leaving a child element also raises this: only hide when the pointer left the window
-        var p = e.GetPosition(this);
-        if (p.X <= 0 || p.Y <= 0 || p.X >= ActualWidth || p.Y >= ActualHeight) DropVeil.Visibility = Visibility.Collapsed;
+        // leaving a part of the window raises this too, with an Enter for the next part right behind it.
+        // Without one the files left the window, or Esc let go of them
+        _dragOver = false;
+        Dispatcher.BeginInvoke(() => { if (!_dragOver) DropVeil.Visibility = Visibility.Collapsed; });
     }
+
+    bool _dragOver;
 
     async void Window_Drop(object sender, DragEventArgs e)
     {
@@ -868,9 +903,9 @@ public partial class MainWindow : Window
     DateTime _flyoutClosedAt;
     bool _quitting, _btOn, _wifiOn;
 
-    /// <summary>Nyx lives in the tray: click for the phone panel, right-click to open or quit.</summary>
     TrayMenu? _trayMenu;
 
+    /// <summary>Nyx lives in the tray: click for the phone panel, right-click to open or quit.</summary>
     void SetUpTray()
     {
         if (_tray != null) return;
@@ -1025,6 +1060,13 @@ public partial class MainWindow : Window
         ("Quit Nyx", (Geometry)FindResource("IconPower"), true, QuitFromTray),
     });
 
+    /// <summary>One of its lines changed: it's made again the next time it opens.</summary>
+    void DropTrayMenu()
+    {
+        _trayMenu?.Close();
+        _trayMenu = null;
+    }
+
     void ToggleFlyout()
     {
         // a click on the tray icon first takes focus away (closing the panel): don't reopen at once
@@ -1092,20 +1134,24 @@ public partial class MainWindow : Window
         {
             _toldAboutTray = true;
             AppPrefs.Set("toldAboutTray", true);
-            ToastWindow.Show("Nyx is still running", "It stays in the tray so your phone stays linked. Right-click the tray icon to quit.");
+            ToastWindow.Show("Nyx is still running", "It stays in the tray so your phone stays linked. Right-click the tray icon to quit.", always: true);
         }
     }
 
     void Window_Closed(object? sender, EventArgs e)
     {
         _closing = true;
-        // quitting mid-session: windows back and the invisible screen off first, as when it ends
-        if (_screen?.Running == true && _screenTarget != null)
+        // quitting mid-session (or while the phone is asked): windows back and the invisible screen off first, as when it ends
+        if (_screen?.Running == true || _screenWanted)
         {
-            _screen.Stop();
-            SecondScreen.Tidy(_screenTarget);
+            _screen?.Stop();
+            try { _screenPreparing.Wait(6000); } catch (AggregateException) { } // Windows goes on switching it on without Nyx
+            if (SecondScreen.FindTargetAnyway() is { } on) SecondScreen.Tidy(on);
             AppPrefs.Set("screenOn", false);
         }
+        else try { _screenTidied.Wait(5000); } catch (AggregateException) { } // the last one is still being put away
+        NotListening();
+        _sound?.StopAndWait(); // programs that play on the phone are turned up here again
         _flyout?.Close();
         if (_tray != null) { _tray.Dispose(); _tray = null; }
         _iphone.Dispose();
@@ -1119,14 +1165,14 @@ public partial class MainWindow : Window
         _pump.Dispose();
         _padMade?.Dispose();
         CloseCallWindow();
+        _callRoute.Stop();
+        _callSound.Stop(); // calls are the phone's alone again
     }
+
+    // ------------------------------------------------------------ connection
 
     async void Refresh_Click(object sender, RoutedEventArgs e) => await RefreshDevicesAsync();
 
-    /// <summary>
-    /// The list below holds Bluetooth phones only. A phone paired over Wi-Fi isn't in it, and then
-    /// "no paired phones" would be wrong: say where it is instead.
-    /// </summary>
     /// <summary>The three-step guide: only while no phone has ever been paired here.</summary>
     void RefreshStart()
     {
@@ -1141,6 +1187,10 @@ public partial class MainWindow : Window
     readonly HashSet<string> _unpairedOnPhone = new();
     DateTime _recvShown;
 
+    /// <summary>
+    /// The list below holds Bluetooth phones only. A phone paired over Wi-Fi isn't in it, and then
+    /// "no paired phones" would be wrong: say where it is instead.
+    /// </summary>
     void SetEmptyText()
     {
         var wifi = PairStore.Phones.FirstOrDefault();
@@ -1164,7 +1214,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            SetConn("off", "Bluetooth is off", "Turn Bluetooth on and refresh. (" + ex.Message + ")");
+            SetConn("off", "Bluetooth is off", "Turn Bluetooth on and refresh. (" + ErrorText.Plain(ex) + ")");
         }
     }
 
@@ -1190,6 +1240,7 @@ public partial class MainWindow : Window
         if (state == "on") _away.Cancel();
         PhoneName.Text = state == "off" ? "Not connected" : title;
         StatusText.Text = detail;
+        FitWallHint();
         DevicePanel.Visibility = state == "off" ? Visibility.Visible : Visibility.Collapsed;
         if (state == "off" && DeviceEmpty != null) { SetEmptyText(); CheckFirewall(); }
         if (state == "on" && FirewallPanel != null) FirewallPanel.Visibility = Visibility.Collapsed; // the phone got through: nothing to fix right now
@@ -1198,7 +1249,7 @@ public partial class MainWindow : Window
         PhoneIcons.Visibility = state == "on" && _haveStatus ? Visibility.Visible : Visibility.Collapsed;
         ConnectedRow.Visibility = state == "off" ? Visibility.Collapsed : Visibility.Visible;
         ConnectedText.Text = state == "on" ? "Connected" : "Connecting";
-        if (state == "off") _haveStatus = false;
+        if (state == "off") { _haveStatus = false; HomeBattery(-1, "Ink", ""); }
         PhoneScreen.Opacity = state == "on" ? 1 : 0.4; // the phone picture dims while it's away
         if (state == "on" && _client.Kind.Length > 0) _linkKind = _client.Kind;
         RefreshPill();
@@ -1233,11 +1284,7 @@ public partial class MainWindow : Window
             var name = (PairStore.Find(_phoneId) ?? PairStore.Phones[0]).Name;
             SetConn("busy", name, "Calling your phone on Wi-Fi...");
             wifiError = await ConnectWifiNowAsync();
-            if (_autoPaused) // you pressed Cancel meanwhile
-            {
-                if (_client.IsConnected) { _client.Close(); LinkGone(); SetConn("off", "No phone connected", "Disconnected."); }
-                return;
-            }
+            if (_autoPaused) return; // you pressed Cancel meanwhile
             if (wifiError == null) return;
             SetConn("off", "No phone connected", wifiError);
         }
@@ -1252,10 +1299,11 @@ public partial class MainWindow : Window
         _device = device;
         _userDisconnected = false;
         // a failed first attempt just reports why; only a dropped live link retries by itself
-        if (!await TryConnectAsync()) _userDisconnected = true;
+        if (!await TryConnectAsync(wifiError)) _userDisconnected = true;
     }
 
-    async Task<bool> TryConnectAsync()
+    /// <param name="wifiError">What went wrong over Wi-Fi just before, if that was tried first.</param>
+    async Task<bool> TryConnectAsync(string? wifiError = null)
     {
         if (_device == null || _connecting) return false;
         _connecting = true;
@@ -1274,7 +1322,9 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             if (!_userDisconnected)
-                SetConn("off", "Could not connect", ex.Message);
+                SetConn("off", "Could not connect", ex.GetType() == typeof(InvalidOperationException) ? ex.Message // ours: it says what to do
+                    : wifiError != null ? wifiError + " Bluetooth didn't work either (" + ErrorText.Plain(ex) + ")."
+                    : "Couldn't link over Bluetooth (" + ErrorText.Plain(ex) + "). Is the phone close by, with Bluetooth on and Nyx open?");
             return false;
         }
         finally
@@ -1283,10 +1333,6 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// A phone announced itself on the local network. If it is one we paired with and we
-    /// are not already linked (and the user did not press Disconnect), join it at once.
-    /// </summary>
     // ----------------------------------------------------------- phone card
 
     bool _haveStatus;
@@ -1397,8 +1443,11 @@ public partial class MainWindow : Window
             _ => "Your phone wouldn't share its wallpaper. In Nyx on your phone, tap Choose picture to show one here.",
         };
         WallHint.Text = text;
-        WallHint.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        FitWallHint();
     }
+
+    /// <summary>Only while linked: under "couldn't connect" it would read like part of the fix.</summary>
+    void FitWallHint() => WallHint.Visibility = _androidState == "on" && WallHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     /// <summary>The Notifications page says plainly when the phone isn't allowed to share them.</summary>
     void ShowNotifAccess(bool on)
@@ -1470,6 +1519,7 @@ public partial class MainWindow : Window
         if ((sender as FrameworkElement)?.DataContext is not NearbyPhone phone || _pairing != null || _pairStarting) return;
         _pairStarting = true;
         _pairConfirmed = false;
+        _pairHide?.Stop(); // the last try's message may still be up
         PairPanel.Visibility = Visibility.Visible;
         PairButtons.Visibility = Visibility.Collapsed;
         PairTitle.Text = "Asking " + phone.Name + "...";
@@ -1495,6 +1545,7 @@ public partial class MainWindow : Window
     }
 
     bool _pairStarting;
+    System.Windows.Threading.DispatcherTimer? _pairHide;
 
     /// <summary>Deny on the phone takes the code away here at once, instead of leaving it up as if all were well.</summary>
     async Task WatchRefusal(WifiPairing p)
@@ -1528,6 +1579,7 @@ public partial class MainWindow : Window
         RefreshNearby();
         RefreshPaired();
         _autoPaused = false;
+        _lanBackoff.Clear(); // it said "not paired" a moment ago, perhaps: that's over
         StatusText.Text = "Paired with " + name + ". Linking over Wi-Fi...";
         ToastWindow.Show("Paired with " + name, "From now on they link by themselves on the same Wi-Fi.");
     }
@@ -1544,6 +1596,7 @@ public partial class MainWindow : Window
     {
         _pairing?.Dispose();
         _pairing = null;
+        _pairHide?.Stop();
         PairHint.ClearValue(System.Windows.Automation.AutomationProperties.NameProperty);
         if (message.Length > 0)
         {
@@ -1551,9 +1604,9 @@ public partial class MainWindow : Window
             PairCode.Text = "";
             PairHint.Text = "";
             PairButtons.Visibility = Visibility.Collapsed;
-            var hide = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-            hide.Tick += (_, _) => { hide.Stop(); if (_pairing == null) PairPanel.Visibility = Visibility.Collapsed; };
-            hide.Start();
+            _pairHide = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            _pairHide.Tick += (_, _) => { _pairHide.Stop(); PairPanel.Visibility = Visibility.Collapsed; };
+            _pairHide.Start();
         }
         else PairPanel.Visibility = Visibility.Collapsed;
         RefreshNearby();
@@ -1563,6 +1616,10 @@ public partial class MainWindow : Window
     readonly Dictionary<string, DateTime> _lanBackoff = new();
     readonly SemaphoreSlim _inbox = new(300, 300);
 
+    /// <summary>
+    /// A phone announced itself on the local network. If it is one we paired with and we
+    /// are not already linked (and the user did not press Disconnect), join it at once.
+    /// </summary>
     async void OnPhoneSeen(string phoneId, System.Net.IPEndPoint at, string name)
     {
         if (PairStore.Find(phoneId) == null) { NoteNearby(phoneId, at, name); return; }
@@ -1585,7 +1642,7 @@ public partial class MainWindow : Window
             // the Bluetooth link (if any) stays up until the Wi-Fi link has proved itself
             bool wanted = !_userDisconnected;
             await _client.ConnectLanAsync(at, pair);
-            FileTransfer.AbortAll(); // anything that began on the old link can't finish on this one
+            CutFiles();
             if (_autoPaused || _closing || (wanted && _userDisconnected)) { _client.Close(); LinkGone(); SetConn("off", "No phone connected", "Disconnected."); return; } // you pressed Disconnect meanwhile
             _linkKind = "Wi-Fi";
             _userDisconnected = false;
@@ -1612,15 +1669,19 @@ public partial class MainWindow : Window
     /// <summary>The link ended, whoever ended it: nothing that needed it keeps running.</summary>
     void LinkGone()
     {
-        FileTransfer.AbortAll(); // half-received files from this link are thrown away
+        CutFiles();
+        NotListening(); // the phone forgets it, too
+        _soundBack = false;
         _sound?.Stop();
-        _screen?.Stop();          // touches would have no way back
-        _cam?.Stop();
-        _mic?.Stop();
-        _mirror?.Stop();
-        _audio?.Stop();
+        if (!_closing) RefreshLaptopSound();
+        // (only what runs: what the phone was just asked for can still begin, if the link is back in a moment)
+        if (_screen?.Running == true) _screen.Stop(); // touches would have no way back
+        if (_cam?.Running == true) _cam.Stop();
+        if (_mic?.Running == true) _mic.Stop();
+        if (_mirror?.Running == true) _mirror.Stop();
+        if (_audio?.Running == true) _audio.Stop();
+        _mirrorAsked = DateTime.MinValue;
         RemoteGone();
-        _sendingNames.Clear();
         _ringing = false;
         if (_closing) return;
         FindPhoneText.Text = "Find phone";
@@ -1734,13 +1795,21 @@ public partial class MainWindow : Window
         RefreshInstallOffer();
     }
 
-    void Install_Click(object sender, RoutedEventArgs e)
+    async void Install_Click(object sender, RoutedEventArgs e)
     {
         InstallBtn.IsEnabled = false;
-        string? problem = Installer.Install();
+        InstallSub.Text = "Installing…";
+        // away from the window: before a new program starts, Windows checks all of it for viruses, and that can take a while
+        string? problem = await Task.Run(Installer.Install);
         if (problem != null) { InstallSub.Text = problem; InstallBtn.IsEnabled = true; return; }
         InstallSub.Text = "Installed. Nyx restarts from the Start menu copy in a moment.";
-        Installer.SwitchToInstalled();
+        try { await Task.Run(Installer.SwitchToInstalled); }
+        catch (Exception ex)
+        {
+            InstallSub.Text = "Installed, but Windows didn't start it (" + ErrorText.Plain(ex) + "). Open Nyx from the Start menu.";
+            InstallBtn.IsEnabled = true;
+            return;
+        }
         QuitFromTray();
     }
 
@@ -1786,7 +1855,8 @@ public partial class MainWindow : Window
 
     static string S(JsonObject o, string key) => o[key]?.ToString() ?? "";
 
-    static DateTime TimeOf(JsonObject o)
+    /// <summary>When the phone says it was; now, when what it says is no time at all.</summary>
+    internal static DateTime TimeOf(JsonObject o)
     {
         try
         {
@@ -1804,6 +1874,9 @@ public partial class MainWindow : Window
         try { return o[key]?.GetValue<bool>() ?? false; } catch { return false; }
     }
 
+    /// <summary>The port in the phone's "ready" for a mirror, a microphone and so on.</summary>
+    static int? PortIn(JsonObject o) => int.TryParse(S(o, "port"), out int port) ? port : null;
+
     async void OnMessage(JsonObject m)
     {
         if (OnPhoneExtraMessage(S(m, "t"), m)) return; // now playing, photos, remote
@@ -1813,6 +1886,7 @@ public partial class MainWindow : Window
                 Diag.Log("hello over " + _client.Kind + ": android " + S(m, "android") + ", notifAccess " + (m["notifAccess"]?.ToString() ?? "?") +
                          ", wallAccess " + (m["wallAccess"]?.ToString() ?? "?") + ", app " + S(m, "app"));
                 _phoneId = S(m, "phone");
+                _phoneKnowsCalls = !Version.TryParse(S(m, "app"), out var its) || its >= new Version(1, 15);
                 SetConn("on", S(m, "device"), _client.Kind switch
                 {
                     "Wi-Fi" => "Connected over Wi-Fi, encrypted · Android " + S(m, "android"),
@@ -1824,6 +1898,9 @@ public partial class MainWindow : Window
                 if (m["notifAccess"] != null) ShowNotifAccess(B(m, "notifAccess"));
                 _phoneProto = m["proto"] is JsonNode pn && int.TryParse(pn.ToString(), out int pv) ? pv : 0;
                 _phoneHasScreen = B(m, "screen");
+                _phoneCanListen = B(m, "listen");
+                _soundTold = ""; // it may have missed something meanwhile
+                TellSound();
                 _phoneHasCamera = B(m, "camera");
                 _phoneHasMic = B(m, "mic");
                 _phoneHasMirror = B(m, "mirror");
@@ -1831,6 +1908,8 @@ public partial class MainWindow : Window
                 PayFixBtn.Visibility = B(m, "controlAuto") ? Visibility.Collapsed : Visibility.Visible; // already done
                 // your app choices go to the phone first, then ask for its app list
                 _ = SyncNotifAppsAsync();
+                _ = AskPhoneForCallViewAsync(); // (says it's off too, so the phone can offer to turn it on)
+                if (CallSoundOn) { TakePhoneForCalls(); _callSound.Look(); } // it's near: try the hands-free link
                 if (_phoneProto < PhoneProto)
                 {
                     UpdateBanner.Visibility = Visibility.Visible;
@@ -1925,29 +2004,37 @@ public partial class MainWindow : Window
                 _contactHelp = null;
                 _contactsHere = true;
                 _contacts.Clear();
+                _names.Clear();
                 if (m["items"] is JsonArray contacts)
                     foreach (var c in contacts.OfType<JsonObject>())
+                    {
                         _contacts.Add(new ContactItem(S(c, "name"), S(c, "number")));
+                        _names.TryAdd(KeyOf(S(c, "number")), S(c, "name")); // two people with one number: the first in the list
+                    }
                 FilterContacts();
                 foreach (var conv in _convs) conv.Display = NameFor(conv.Address);
                 break;
 
             case "sms_list":
-            {
                 _smsHelp = "";
                 // the phone sends newest first; threads read oldest first
                 LoadTexts((m["items"] as JsonArray)?.OfType<JsonObject>().Reverse().Select(ToSms).ToList() ?? new());
-            }
                 FilterContacts();
                 break;
 
             case "sms":
                 var sms = ToSms(m);
                 var into = AddSms(sms, true);
+                string sender = NameFor(sms.Address);
+                // asked even when it won't pop up: then the notification about it shouldn't either
+                bool again = _repeats.Again(sms, sender, DateTime.UtcNow);
                 if (!(Watching(PageSms) && ReferenceEquals(ConvList.SelectedItem, into)))
                 {
                     into.Unread++;
-                    if (!HeldForFocus("Messages") && !PoppedJustNow(sms.Body)) ToastWindow.Show(NameFor(sms.Address), sms.Body, from: "Messages", personal: true);
+                    var who = PopSource.Text(sender);
+                    // the phone's texting app switched off in Settings: its texts don't pop up either
+                    bool off = NotifApps.Muted.Any(p => PopSource.IsTextApp(p));
+                    if (!off && !again && !KeptQuiet(who, "Messages") && !HeldForFocus("Messages")) PopUp(who, sender, sms.Body, "Messages");
                 }
                 RefreshEmptyStates();
                 break;
@@ -1983,7 +2070,7 @@ public partial class MainWindow : Window
                 {
                     // no real notification is longer than this, and laying out a huge one would freeze the window
                     Id = S(m, "id"), App = Short(S(m, "app"), 100), Pkg = S(m, "pkg"), Title = Short(S(m, "title"), 400), Text = Short(S(m, "text"), 4000), Full = Short(S(m, "full"), 20000), Time = TimeOf(m),
-                    CanRead = B(m, "canRead")
+                    CanRead = B(m, "canRead"), Conversation = B(m, "conv"), AlertOnce = B(m, "once"), SilentThere = B(m, "silent")
                 };
                 if (NotifApps.IsMuted(item.Pkg)) break; // switched off in Settings (an older phone app may still send it)
                 // "old": already in the phone's shade when the laptop connected. List it, but no pop-up
@@ -2030,6 +2117,18 @@ public partial class MainWindow : Window
                 break;
             }
 
+            case "call_sound":
+                OnPhoneCallView(m);
+                break;
+
+            case "call_sound_on":
+                CallSoundFromPhone();
+                break;
+
+            case "call_wire_ready" or "call_wire_note" or "call_wire_end":
+                _callSound.Wire!.Said(S(m, "t"), m);
+                break;
+
             case "call":
                 SetCall(S(m, "state"), S(m, "number"), S(m, "name"));
                 break;
@@ -2039,7 +2138,8 @@ public partial class MainWindow : Window
             case "file_end":
             case "file_cancel":
             {
-                if (S(m, "t") == "file_start") StatusText.Text = "Receiving " + FileTransfer.SafeName(S(m, "name")) + " from your phone…";
+                // (a picture you clicked on the Photos page says there how it's going)
+                if (S(m, "t") == "file_start" && S(m, "req").Length == 0) StatusText.Text = "Receiving " + FileTransfer.SafeName(S(m, "name")) + " from your phone…";
                 var (reply, got) = FileTransfer.OnMessage(m);
                 if (reply != null) await _client.SendAsync(reply);
                 if (got != null) OnFileReceived(got);
@@ -2055,9 +2155,8 @@ public partial class MainWindow : Window
 
             case "file_done":
             {
-                string id = S(m, "id");
-                string name = _sendingNames.TryGetValue(id, out var nm) ? nm : "Your file";
-                _sendingNames.Remove(id);
+                string name = _unconfirmed.Remove(S(m, "id"), out var sentPath) ? System.IO.Path.GetFileName(sentPath) : "Your file";
+                if (!B(m, "ok")) StatusText.Text = "Couldn't send " + name + ".";
                 ToastWindow.Show(B(m, "ok") ? "Sent " + name : "Couldn't send " + name, S(m, "msg"));
                 break;
             }
@@ -2069,10 +2168,10 @@ public partial class MainWindow : Window
 
             // ---- phone audio on the laptop
             case "audio_request": // the phone's Play phone audio on laptop button
-                if (_audio?.Running != true) await OfferAudio();
+                if ((_audio?.Running == true ? "Your phone's sound is on the laptop already." : await OfferAudio()) is { } no) await _client.TrySendAsync(new JsonObject { ["t"] = "audio_error", ["msg"] = no });
                 break;
             case "audio_ready":
-                if (m["port"] is JsonNode ap && int.TryParse(ap.ToString(), out int aport)) _ = StartAudio(aport);
+                if (PortIn(m) is int aport) _ = StartAudio(aport);
                 break;
             case "audio_stop":
                 _audio?.Stop();
@@ -2087,7 +2186,9 @@ public partial class MainWindow : Window
 
             // ---- mirroring over Wi-Fi
             case "mirror_request": // the phone's Show screen on laptop button
-                if (_mirror?.Running != true && !await TryScrcpyWifi()) await OfferMirror();
+                if (_mirror?.Running == true) break;
+                if (await TryScrcpyWifi()) await _client.TrySendAsync(new JsonObject { ["t"] = "mirror_stop" }); // no question will come: the phone needn't wait for one
+                else await OfferMirror();
                 break;
             case "mirror_control_on":
                 // switched on mid-mirror (from the phone's prompt): clicks work now
@@ -2108,42 +2209,33 @@ public partial class MainWindow : Window
             case "mirror_ready":
                 _mirrorAsked = DateTime.MinValue;
                 if (_mirror != null) _mirror.Codec = m["codec"]?.ToString() == "h264" ? "h264" : "jpeg";
-                if (m["port"] is JsonNode rp && int.TryParse(rp.ToString(), out int rport)) _ = StartMirror(rport, B(m, "control"));
+                if (PortIn(m) is int rport) _ = StartMirror(rport, B(m, "control"));
                 break;
             case "ask_blocked": // the phone's notifications are off, so its question can't be seen there
-            {
-                string what = S(m, "what"), fix = "Nyx's notifications are off on the phone, so it can't ask you there. Open Nyx on the phone and try again, or turn its notifications on.";
-                if (what == "mirror") MirrorStatus.Text = fix;
-                else if (what == "mic") MicState.Text = fix;
-                else if (what == "camera") WebcamState.Text = fix;
-                else if (what == "audio") AudioShareState.Text = fix;
-                else if (what == "screen") SecondScreenState.Text = fix;
-                ToastWindow.Show("Open Nyx on your phone", fix);
+                const string openIt = "Nyx's notifications are off on the phone, so it can't ask you there. Open Nyx on the phone and try again, or turn its notifications on.";
+                SayFor(S(m, "what"), openIt);
+                if (S(m, "what") == "mirror") _mirrorAsked = DateTime.MinValue; // it isn't asking
+                ToastWindow.Show("Open Nyx on your phone", openIt);
                 break;
-            }
             case "ask_locked": // the phone is locked or dark: its question waits behind the lock screen
-            {
-                string what = S(m, "what"), fix = "Your phone is locked. Unlock it, then tap Nyx's notification there (it waits for a minute).";
-                if (what == "mirror") MirrorStatus.Text = fix;
-                else if (what == "mic") MicState.Text = fix;
-                else if (what == "camera") WebcamState.Text = fix;
-                else if (what == "audio") AudioShareState.Text = fix;
-                else if (what == "screen") SecondScreenState.Text = fix;
+                SayFor(S(m, "what"), "Your phone is locked. Unlock it, then tap Nyx's notification there (it waits for a minute).");
                 break;
-            }
 
             case "mirror_stop":
                 _mirrorAsked = DateTime.MinValue; // answered (or given up): a new request may go out
+                bool showed = _mirrorWin != null;
                 _mirror?.Stop();
-                if (_mirrorWin != null) _mirrorWin.Close();
+                _mirrorWin?.Close();
                 if (_mirror?.Problem != null) break; // already said why
                 MirrorStatus.Text = S(m, "why") switch
                 {
-                    "locked" => "Mirroring stopped because the phone locked (Android ends screen sharing then).",
+                    "locked" => "Mirroring stopped because the phone's screen went off or it locked. Unlock it, then press Mirror over Wi-Fi again.",
+                    "no" => "The phone said no. Press Mirror over Wi-Fi to ask again.",
                     "failed" => "The phone couldn't start sharing its screen. Press Mirror over Wi-Fi again; if it keeps happening, close and reopen Nyx on the phone.",
                     "expired" => "That request ran out of time on the phone. Press Mirror over Wi-Fi again and tap Start on the phone.",
                     _ => "Mirroring stopped.",
                 };
+                if (showed && S(m, "why") == "locked") ToastWindow.Show("Mirroring stopped", "The phone's screen went off or it locked.");
                 break;
 
             // ---- microphone
@@ -2151,7 +2243,7 @@ public partial class MainWindow : Window
                 if (_mic?.Running != true) await OfferMic();
                 break;
             case "mic_ready":
-                if (m["port"] is JsonNode mp && int.TryParse(mp.ToString(), out int mport)) _ = StartMic(mport);
+                if (PortIn(m) is int mport) _ = StartMic(mport);
                 break;
             case "mic_stop":
                 _mic?.Stop();
@@ -2163,7 +2255,7 @@ public partial class MainWindow : Window
                 if (_cam?.Running != true) await OfferWebcam();
                 break;
             case "cam_ready":
-                if (m["port"] is JsonNode cp && int.TryParse(cp.ToString(), out int cport)) _ = StartWebcam(cport);
+                if (PortIn(m) is int cport) _ = StartWebcam(cport);
                 break;
             case "cam_stop":
                 _cam?.Stop();
@@ -2173,21 +2265,31 @@ public partial class MainWindow : Window
                     case "busy": WebcamState.Text = "Another app on the phone took the camera (a call?). Start the webcam again when it's free."; break;
                     case "locked": WebcamState.Text = "The webcam stopped because the phone locked. Start it again with the phone unlocked."; break;
                     case "denied": WebcamState.Text = "The phone said no to the camera. To use it: on the phone, Settings > Apps > Nyx > Permissions > Camera > Allow, then start again."; break;
+                    case "none": WebcamState.Text = "The phone has no camera Nyx can use."; break;
                 }
                 break;
 
             // ---- second screen
             case "screen_request": // the phone asked (its Second screen button)
-                if (_screen?.Running != true) await OfferSecondScreen();
+                await OfferSecondScreen(); // (it isn't showing one, whatever this side still thinks)
                 break;
             case "screen_ready":
-                if (m["port"] is JsonNode pp && int.TryParse(pp.ToString(), out int sport)) _ = StartSecondScreen(sport, S(m, "video") == "h264");
+                if (PortIn(m) is int sport) _ = StartSecondScreen(sport, S(m, "video") == "h264");
                 break;
             case "screen_audio": // the phone wants this laptop's sound too
-                if (m["port"] is JsonNode lp && int.TryParse(lp.ToString(), out int lport)) _ = StartScreenSound(lport, S(m, "key"));
+                if (PortIn(m) is int lport) _ = StartScreenSound(lport, S(m, "key"), B(m, "listen"));
                 break;
             case "screen_audio_stop":
+                _soundBack = false; // turned off there during a call: off afterwards, too
+                NotListening();
                 _sound?.Stop();
+                RefreshLaptopSound();
+                break;
+            case "listen": // the phone becomes this laptop's speaker while its sound is there already, or no longer is
+                OnListen(B(m, "on"));
+                break;
+            case "screen_sound_set": // chosen on the phone: with the window, all there, all here, or one program
+                OnSoundChoice(m);
                 break;
             case "screen_touch":
                 _screen?.Touch(S(m, "a"), D(m, "x"), D(m, "y"), D(m, "d"));
@@ -2236,7 +2338,8 @@ public partial class MainWindow : Window
                 }
                 break;
             case "screen_stop":
-                _screen?.Stop();
+                if (_screen?.Running == true) _screen.Stop();
+                TakeScreenBack();
                 RefreshSecondScreen();
                 break;
 
@@ -2244,11 +2347,19 @@ public partial class MainWindow : Window
                 Diag.Log("phone error: " + S(m, "code") + " " + S(m, "what") + " " + S(m, "msg"));
                 if (S(m, "what") == "send_sms") // none of them went
                     foreach (var waiting in _sending.ToList()) OnTextAnswer(waiting.SendId, "", false);
-                if (S(m, "code") == "permission") ShowPermissionHelp(S(m, "what"), B(m, "restricted"));
+                if (S(m, "code") == "permission") // the answer to something you just pressed (Call, Hang up, Send) is always shown
+                    ShowPermissionHelp(S(m, "what"), B(m, "restricted"), S(m, "what") == "send_sms" || (S(m, "what") == "calls" && (_dial != null || _callState != "idle")));
                 else ToastWindow.Show("Your phone reported a problem", S(m, "msg"));
-                if (_callState == "idle" && CallDetail.Text == "Dialling from your phone") CallBanner.Visibility = Visibility.Collapsed; // maybe the call it couldn't place
+                if (_dial is { Sent: true } && S(m, "what") is "calls" or "") DialFailed(); // it couldn't place the call
                 break;
         }
+    }
+
+    /// <summary>Says it on the card of what you were starting.</summary>
+    void SayFor(string what, string text)
+    {
+        var card = what switch { "mirror" => MirrorStatus, "mic" => MicState, "camera" => WebcamState, "audio" => AudioShareState, "screen" => SecondScreenState, _ => null };
+        if (card != null) card.Text = text;
     }
 
     /// <summary>
@@ -2448,13 +2559,13 @@ public partial class MainWindow : Window
     /// The phone is connected but one feature isn't allowed yet. Say exactly what to tap, on
     /// the page that feature lives on (and once as a notice), not as an error on the phone card.
     /// </summary>
-    void ShowPermissionHelp(string what, bool restricted)
+    void ShowPermissionHelp(string what, bool restricted, bool pressed)
     {
         string feature = what switch { "sms" or "send_sms" => "texts", "contacts" => "contacts", _ => "calls" };
         string steps = restricted
-            ? "On your phone: Settings > Apps > Nyx > ⋮ (top right) > Allow restricted settings. Then in Nyx tap Allow permissions again. " +
+            ? "On your phone: Settings > Apps > Nyx > ⋮ (top right) > Allow restricted settings. Then in Nyx, open Settings > What Nyx may use and tap Allow. " +
               "Android asks for this extra step for any app installed outside an app store."
-            : "On your phone: open Nyx and tap Allow permissions, or Settings > Apps > Nyx > Permissions.";
+            : "On your phone: in Nyx, open Settings > What Nyx may use and tap Allow. Or Android's Settings > Apps > Nyx > Permissions.";
         string text = "Nyx on your phone isn't allowed to read your " + feature + " yet. " + steps;
         switch (feature)
         {
@@ -2467,8 +2578,8 @@ public partial class MainWindow : Window
                 RefreshEmptyStates();
                 break;
         }
-        if (_permissionToasted.Add(feature))
-            ToastWindow.Show("Allow " + feature + " on your phone", steps, null, 12);
+        if ((pressed || Quiet.PopUpsAllowed()) && (_permissionToasted.Add(feature) || pressed)) // (once: not used up during a game)
+            ToastWindow.Show("Allow " + feature + " on your phone", steps, null, 12, always: pressed);
     }
 
     /// <summary>A new row slides down into the list instead of popping in.</summary>
@@ -2512,7 +2623,9 @@ public partial class MainWindow : Window
         {
             string pkg = S(o, "pkg"), name = S(o, "name");
             if (!NotifApps.Valid(pkg)) continue;
-            _appRows.Add(new NotifAppRow { Pkg = pkg, Name = name.Length > 0 ? name : pkg, On = !NotifApps.IsMuted(pkg) });
+            var row = new NotifAppRow { Pkg = pkg, Name = name.Length > 0 ? name : pkg };
+            SetLevel(row);
+            _appRows.Add(row);
         }
         _notifAppsAt = DateTime.UtcNow;
         RefreshNotifAppsText();
@@ -2521,9 +2634,10 @@ public partial class MainWindow : Window
     void RefreshNotifAppsText()
     {
         NotifAppsEmpty.Visibility = _appRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        int off = _appRows.Count(r => !r.On);
-        NotifAppsSub.Text = "Pick which apps' notifications come to this laptop. Switched off, they stay on your phone only: no pop-up here and not counted in Today." +
-                            (off > 0 ? $" {off} switched off." : "") +
+        int off = _appRows.Count(r => r.IsOff), quiet = _appRows.Count(r => r.IsQuiet);
+        var set = new[] { quiet > 0 ? quiet + " quiet" : "", off > 0 ? off + " off" : "" }.Where(x => x.Length > 0).ToList();
+        NotifAppsSub.Text = "Pop up: on your screen. Quiet: no pop-up, but in Notifications as usual. Off: it stays on your phone and isn't counted in Today." +
+                            (set.Count > 0 ? " Now " + string.Join(", ", set) + "." : "") +
                             (_notifAppsAt != default ? $" Updated {_notifAppsAt.ToLocalTime():d MMM, HH:mm}." : "");
     }
 
@@ -2561,25 +2675,30 @@ public partial class MainWindow : Window
     Task SendNotifMuteAsync() =>
         _client.TrySendAsync(new JsonObject { ["t"] = "notif_mute", ["pkgs"] = new JsonArray(NotifApps.Muted.Select(p => (JsonNode)p!).ToArray()) });
 
-    async void NotifApp_Click(object sender, RoutedEventArgs e)
+    static NotifLevel LevelOf(object sender) =>
+        ((sender as FrameworkElement)?.Tag as string) switch { "1" => NotifLevel.Quiet, "2" => NotifLevel.Off, _ => NotifLevel.PopUp };
+
+    /// <summary>Chosen by mouse, keyboard or a screen reader (a row coming into view, or following the list, changes nothing).</summary>
+    async void NotifLevel_Checked(object sender, RoutedEventArgs e)
     {
-        if (sender is not CheckBox { DataContext: NotifAppRow row } box) return;
-        row.On = box.IsChecked == true;
-        NotifApps.Set(row.Pkg, row.On);
-        if (!row.On) DropNotifsFrom(new HashSet<string> { row.Pkg });
-        RefreshNotifAppsText();
-        await SendNotifMuteAsync();
+        if (sender is FrameworkElement { DataContext: NotifAppRow row } && row.Level != LevelOf(sender)) await SetLevels(new() { row }, LevelOf(sender));
     }
 
-    async void NotifAppsAll_Click(object sender, RoutedEventArgs e)
+    async void NotifAppsAll_Click(object sender, RoutedEventArgs e) =>
+        await SetLevels(_appView?.Cast<NotifAppRow>().ToList() ?? new(), LevelOf(sender)); // only the ones the search shows
+
+    /// <summary>Pop up, quiet or off, for one app or all the shown ones. Saved once, not once per app.</summary>
+    async Task SetLevels(List<NotifAppRow> rows, NotifLevel level)
     {
-        bool on = (sender as FrameworkElement)?.Tag as string == "on";
-        var rows = _appView?.Cast<NotifAppRow>().ToList() ?? new(); // only the ones the search shows
-        foreach (var row in rows) row.On = on;
         var pkgs = rows.Select(r => r.Pkg).ToHashSet();
-        NotifApps.Set(pkgs, on); // saved once, not once per app
-        if (!on) DropNotifsFrom(pkgs);
-        RefreshNotifAppsText();
+        NotifApps.Set(pkgs, level != NotifLevel.Off);
+        foreach (var r in rows)
+        {
+            var app = PopSource.ForApp(r.Pkg, r.Name);
+            if (level == NotifLevel.Quiet) _quietList.SetApp(app, null); else _quietList.Remove(app.AppKey);
+        }
+        if (level == NotifLevel.Off) DropNotifsFrom(pkgs);
+        QuietChanged();
         await SendNotifMuteAsync();
     }
 
@@ -2701,13 +2820,14 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Adds one notification (from the Android phone or the iPhone) to the list.</summary>
     static string Short(string s, int most) => s.Length <= most ? s : s[..(char.IsHighSurrogate(s[most - 1]) ? most - 1 : most)] + "…";
 
+    /// <summary>Adds one notification (from the Android phone or the iPhone) to the list.</summary>
     void AddNotification(NotifItem item, bool old)
     {
         if (!old) Diag.Log("notification from " + item.App); // the app only, never the text
-        item.Expanded = _notifs.Any(n => n.Id == item.Id && n.Expanded); // updated while you were reading it
+        var was = _notifs.FirstOrDefault(n => n.Id == item.Id);
+        item.Expanded = was?.Expanded == true; // updated while you were reading it
         bool had = RemoveNotif(item.Id);
         _notifs.Insert(0, item);
         while (_notifs.Count > 200) _notifs.RemoveAt(_notifs.Count - 1);
@@ -2722,31 +2842,21 @@ public partial class MainWindow : Window
         RefreshEmptyStates();
         RefreshToday();
         if (!old) AnimateIn(NotifList, item);
-        // no pop-up when that app is open in front of you (you're already reading it there)
-        if (!old && !Watching(PageNotifications) && !Watching(PageHome) && !Quiet.AppInFront(item.App))
+        var from = PopSource.Of(item);
+        item.Quiet = _quietList.Holds(from, DateTime.UtcNow) != null;
+        // no pop-up when that app is open in front of you (you're already reading it there), or when the
+        // phone made no sound for it either, or when you keep it quiet
+        if (!old && !Watching(PageNotifications) && !Watching(PageHome) && !Quiet.AppInFront(item.App)
+            && !PopRules.SameAgain(was, item) && !KeptQuiet(from, item.App)
+            && !PopRules.SilentThere(had, item.AlertOnce, PopSource.IsConversation(item), item.SilentThere, FollowSilentBox.IsChecked == true))
         {
             // Focus: no pop-up; a new one is counted for the summary (an update to one isn't)
-            if (_focus.On) { if (!had) HeldForFocus(item.App); }
-            else if (!PoppedJustNow(item.Text)) ToastWindow.Show(item.Title, item.Text, from: item.App, personal: true);
+            if (_focus.On && had) return;
+            if (!_repeats.Again(item, DateTime.UtcNow) && !HeldForFocus(item.App)) PopUp(from, item.Title, item.Text, item.App);
         }
     }
 
-    readonly Dictionary<string, DateTime> _popped = new();
-
-    /// <summary>
-    /// A text arrives twice: as Nyx's own SMS and as the Messages app's notification. One pop-up is
-    /// enough, whichever comes first. True when the same words popped up in the last 20 seconds.
-    /// </summary>
-    bool PoppedJustNow(string text)
-    {
-        var now = DateTime.UtcNow;
-        foreach (var k in _popped.Where(p => now - p.Value > TimeSpan.FromSeconds(20)).Select(p => p.Key).ToList()) _popped.Remove(k);
-        string key = text.Trim();
-        if (key.Length == 0) return false;
-        if (_popped.ContainsKey(key)) return true;
-        _popped[key] = now;
-        return false;
-    }
+    readonly Repeats _repeats = new();
 
     // ------------------------------------------------------------ iPhone (beta)
 
@@ -2785,20 +2895,14 @@ public partial class MainWindow : Window
 
     // -------------------------------------------------------------------- SMS
 
-    static string KeyOf(string address)
+    internal static string KeyOf(string address)
     {
         string digits = new string(address.Where(char.IsDigit).ToArray());
         if (digits.Length >= 7) return digits.Length > 10 ? digits[^10..] : digits;
         return address.Trim().ToLowerInvariant();
     }
 
-    string NameFor(string address)
-    {
-        string key = KeyOf(address);
-        foreach (var c in _contacts)
-            if (KeyOf(c.Number) == key) return c.Name;
-        return address;
-    }
+    string NameFor(string address) => _names.GetValueOrDefault(KeyOf(address), address);
 
     static SmsItem ToSms(JsonObject o) => new()
     {
@@ -2831,7 +2935,7 @@ public partial class MainWindow : Window
             if (idx > 0) _convs.Move(idx, 0);
         }
         conv.Items.Add(sms);
-        conv.Last = sms.Body.Replace('\n', ' ');
+        conv.Last = sms.Body;
         conv.LastTime = sms.Time;
 
         if (appendToOpenThread && ReferenceEquals(ConvList.SelectedItem, conv))
@@ -2941,7 +3045,7 @@ public partial class MainWindow : Window
         if (conv.Items.Count > 0)
         {
             var last = conv.Items[^1];
-            conv.Last = (last.Inbox ? "" : "You: ") + last.Body.Replace('\n', ' ');
+            conv.Last = (last.Inbox ? "" : "You: ") + last.Body;
             conv.LastTime = last.Time;
         }
         // newest chat first
@@ -2989,9 +3093,9 @@ public partial class MainWindow : Window
         MsgBox.Focus();
     }
 
-    /// <summary>Esc on Messages closes the open conversation and goes back to the empty view.</summary>
     /// <summary>On the Calls page the keyboard dials, wherever you clicked last (not while typing in a box).</summary>
     bool KeyboardDials => NavList.SelectedIndex == PageCall && Keyboard.FocusedElement is not TextBox && Keyboard.FocusedElement is not PasswordBox;
+    IInputElement? _typedOn; // what had the focus while you typed the number
 
     static readonly System.Reflection.PropertyInfo? ExtendedKeyInfo =
         typeof(KeyEventArgs).GetProperty("IsExtendedKey", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
@@ -3009,9 +3113,11 @@ public partial class MainWindow : Window
         if (!KeyboardDials || e.Text.Length != 1 || !Dialer.IsDialChar(e.Text[0])) return;
         DialBox.Text += e.Text;
         DialBox.CaretIndex = DialBox.Text.Length;
+        _typedOn = Keyboard.FocusedElement;
         e.Handled = true;
     }
 
+    /// <summary>Dialling, and Esc: on Messages it closes the open conversation and goes back to the empty view.</summary>
     async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (KeyboardDials && Keyboard.Modifiers == ModifierKeys.None)
@@ -3023,11 +3129,14 @@ public partial class MainWindow : Window
             {
                 DialBox.Text += d;
                 DialBox.CaretIndex = DialBox.Text.Length;
+                _typedOn = Keyboard.FocusedElement;
                 e.Handled = true;
                 return;
             }
             if (e.Key == Key.Delete) { DialBox.Text = ""; e.Handled = true; return; }
-            if (e.Key == Key.Enter && DialBox.Text.Trim().Length > 0) { e.Handled = true; await DialAsync(); return; }
+            // Enter on another button (Hang up, say) presses that one, unless you clicked it before typing the number
+            bool other = Keyboard.FocusedElement is ButtonBase b && b != _typedOn && !DialPad.IsAncestorOf(b);
+            if (e.Key == Key.Enter && !other && DialBox.Text.Trim().Length > 0) { e.Handled = true; _typedOn = null; await DialAsync(); return; }
         }
         if (e.Key == Key.Escape && Home.Editing && !Home.Holding) { EditHome(false); e.Handled = true; return; }
         if (e.Key != Key.Escape || NavList.SelectedIndex != PageSms) return;
@@ -3161,8 +3270,6 @@ public partial class MainWindow : Window
         Go(PageCall);
         DialBox.Focus();
     }
-
-    void QuickMirror_Click(object sender, RoutedEventArgs e) => Go(PageScreen);
 
     /// <summary>Rings the phone loudly, even on silent, until it's found (or 30 seconds pass).</summary>
     void FindPhone_Click(object sender, RoutedEventArgs e) => ToggleRing();
@@ -3350,7 +3457,7 @@ public partial class MainWindow : Window
                 conv.Items.AddRange(merged);
             }
             if (conv.Items.Count == 0) return;
-            conv.Last = conv.Items[^1].Body.Replace('\n', ' ');
+            conv.Last = conv.Items[^1].Body;
             conv.LastTime = conv.Items[^1].Time;
         }
     }
@@ -3361,9 +3468,17 @@ public partial class MainWindow : Window
     {
         string who = name.Length > 0 ? name : (number.Length > 0 ? number : "Unknown number");
         _callState = state;
+        (_callWho, _callNumber, _callName) = (who, number, name);
+        if (state == "ringing" || _dial is { Sent: true }) // the phone says how your dial went (while it rings it can't dial)
+        {
+            bool second = state == "offhook" && _dial!.Second;
+            _dial = null;
+            if (second) WantCallHere();
+        }
         switch (state)
         {
             case "ringing":
+                _callHereNext = false; // (a dial before it never got through)
                 ShowCallBanner();
                 CallStatus.Text = who + " is calling";
                 CallDetail.Text = name.Length > 0 ? number : "Incoming call";
@@ -3378,8 +3493,7 @@ public partial class MainWindow : Window
                 {
                     _callWindowWho = number + "|" + name;
                     var w = new CallWindow(name, number,
-                        async () => await _client.SendAsync("answer"),
-                        async () => await _client.SendAsync("hangup"));
+                        AnswerCall, async () => await EndCallAsync(decline: true), _callSound.Step == CallSoundStep.Ready);
                     w.Closed += (_, _) => { if (ReferenceEquals(_callWindow, w)) _callWindow = null; };
                     _callWindow = w;
                     w.Show();
@@ -3390,24 +3504,30 @@ public partial class MainWindow : Window
                 CloseCallWindow();
                 ShowCallBanner();
                 CallStatus.Text = number.Length > 0 || name.Length > 0 ? "On a call with " + who : "On a call";
-                CallDetail.Text = name.Length > 0 ? number : "Live on your phone";
+                CallDetail.Text = CallWhere();
                 AnswerBtn.Visibility = Visibility.Collapsed;
                 HangupBtn.Content = "Hang up";
                 Pulse(null, CallDot, false);
+                if (_callHereNext) SoundOnItsWay(true);
+                _callHereNext = false;
                 break;
 
             default:
                 CloseCallWindow();
                 Pulse(null, CallDot, false);
                 CallBanner.Visibility = Visibility.Collapsed;
+                CallOver();
                 break;
         }
+        if (CallSoundOn && state is "ringing" or "offhook") _callSound.Look(); // be ready by the time you answer
+        RefreshCallSound();
     }
 
     void ShowCallBanner()
     {
         if (CallBanner.Visibility == Visibility.Visible) return;
         CallBanner.Visibility = Visibility.Visible;
+        FitCallBanner();
         if (!Theme.Motion) return;
         var s = new ScaleTransform(0.9, 0.9);
         CallBanner.RenderTransformOrigin = new Point(1, 0.5);
@@ -3448,6 +3568,12 @@ public partial class MainWindow : Window
 
     async void Dial_Click(object sender, RoutedEventArgs e) => await DialAsync();
 
+    (string Number, DateTime At) _dialled;
+
+    /// <summary>A number dialled here, until the phone says how it went.</summary>
+    sealed class Dial { public bool Second, Held, Sent; } // in the middle of a call; that one went on hold for it; the phone has been told
+    Dial? _dial;
+
     async Task DialAsync()
     {
         string number = DialBox.Text.Trim();
@@ -3468,38 +3594,71 @@ public partial class MainWindow : Window
             ToastWindow.Show("Not connected", "Connect your phone before placing a call.");
             return;
         }
-        await _client.SendAsync(new JsonObject { ["t"] = "dial", ["number"] = number });
+        if (_dial is { Sent: false } || (_dialled.Number == number && DateTime.UtcNow - _dialled.At < TimeSpan.FromSeconds(3))) return; // a double-click
+        var dial = _dial = new Dial { Second = _callState == "offhook" };
         ShowCallBanner();
         CallStatus.Text = "Calling " + NameFor(number);
-        CallDetail.Text = "Dialling from your phone";
+        CallDetail.Text = Dialling;
         AnswerBtn.Visibility = Visibility.Collapsed;
         HangupBtn.Content = "Hang up";
+        RefreshCallSound();
+        dial.Held = await HoldForNextAsync(); // (can take a few seconds)
+        if (_dial != dial) // you pressed Hang up meanwhile, or somebody rings
+        {
+            // (never while it rings: to the phone, taking a call off hold and answering are the same thing)
+            if (dial.Held && _dial == null && _callState == "offhook") _callSound.Resume();
+            return;
+        }
+        dial.Sent = true;
+        _dialled = (number, DateTime.UtcNow);
+        if (!dial.Second) WantCallHere(); // (else once it's placed: the call you're in stays where it is if this one fails)
+        await _client.SendAsync(new JsonObject { ["t"] = "dial", ["number"] = number });
         await Task.Delay(15_000);
-        if (_callState == "idle" && CallDetail.Text == "Dialling from your phone") CallBanner.Visibility = Visibility.Collapsed; // it never connected
+        if (_dial == dial) DialFailed();
     }
 
-    async void Answer_Click(object sender, RoutedEventArgs e) => await _client.SendAsync("answer");
+    const string Dialling = "Dialling from your phone";
+
+    /// <summary>The call you dialled didn't come about: back to how it was, also for whoever went on hold for it.</summary>
+    void DialFailed()
+    {
+        bool held = _dial?.Held == true;
+        _dial = null;
+        if (_callState == "offhook")
+        {
+            if (held) _callSound.Resume();
+            SetCall(_callState, _callNumber, _callName);
+        }
+        else if (_callState == "idle")
+        {
+            CallBanner.Visibility = Visibility.Collapsed;
+            FitCallBanner();
+            CallOver();
+        }
+    }
+
+    void Answer_Click(object sender, RoutedEventArgs e) => AnswerCall();
+
+    /// <summary>The phone is told which button it was: a second caller can ring in the middle of a call, and Decline mustn't end that one.</summary>
+    Task EndCallAsync(bool decline) => _client.SendAsync(new JsonObject { ["t"] = "hangup", ["decline"] = decline });
 
     async void Hangup_Click(object sender, RoutedEventArgs e)
     {
-        await _client.SendAsync("hangup");
-        if (_callState == "idle") CallBanner.Visibility = Visibility.Collapsed; // a dial that never connected
+        if (_dial is { Sent: false }) // not placed yet: all the phone could end is the call that's going on hold for it
+        {
+            DialFailed();
+            return;
+        }
+        await EndCallAsync(decline: _callState == "ringing");
+        if (_callState == "idle") DialFailed(); // it never connected
     }
 
-    async void HandsFree_Click(object sender, RoutedEventArgs e)
+    void ContactSearch_TextChanged(object sender, TextChangedEventArgs e)
     {
-        AudioStatus.Text = "Asking Windows for the hands-free link...";
-        // every name we know the phone by, and the Bluetooth ids of paired devices with those names
-        var names = new List<string> { PhoneName.Text, DeviceTitle.Text };
-        if (_device != null) names.Add(_device.Name);
-        var btIds = new List<string>();
-        if (_device != null) btIds.Add(_device.Id);
-        if (DeviceList.ItemsSource is IEnumerable<DeviceEntry> paired)
-            btIds.AddRange(paired.Where(d => names.Contains(d.Name)).Select(d => d.Id));
-        AudioStatus.Text = await HandsFree.ConnectAsync(names, btIds);
+        _contactView.Clear(); // another search: from its top again
+        Scroller(ContactList)?.ScrollToTop();
+        FilterContacts();
     }
-
-    void ContactSearch_TextChanged(object sender, TextChangedEventArgs e) => FilterContacts();
 
     readonly List<(string Number, string Name, string Kind, DateTime Time)> _calls = new();
 
@@ -3510,7 +3669,9 @@ public partial class MainWindow : Window
     void FilterContacts()
     {
         string q = ContactSearch.Text.Trim();
+        int had = _contactView.Count;
         _contactView.Clear();
+        _moreContacts.Clear();
         if (q.Length == 0)
         {
             var recent = RecentPeople(30);
@@ -3524,9 +3685,28 @@ public partial class MainWindow : Window
             foreach (var c in _contacts)
                 if (c.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                     (digits.Length >= 3 && new string(c.Number.Where(char.IsDigit).ToArray()).Contains(digits)))
-                    _contactView.Add(c);
+                    _moreContacts.Enqueue(c);
+            MoreContacts(Math.Max(had, 60)); // the same search again (the phone sent its list) keeps your place
         }
         RefreshEmptyStates();
+    }
+
+    // found by the search, not in the list yet
+    readonly Queue<ContactItem> _moreContacts = new();
+
+    /// <summary>
+    /// This list makes a row for everybody in it (WPF recycles rows only in a single column), and
+    /// hundreds of new ones on every key would make typing stutter. So a search shows its first
+    /// people at once, and the others as you scroll to them.
+    /// </summary>
+    void MoreContacts(int howMany)
+    {
+        for (; howMany > 0 && _moreContacts.TryDequeue(out var c); howMany--) _contactView.Add(c);
+    }
+
+    void ContactList_Scrolled(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.VerticalOffset + e.ViewportHeight * 2 >= e.ExtentHeight) MoreContacts(60);
     }
 
     List<ContactItem> RecentPeople(int max)
@@ -3572,11 +3752,10 @@ public partial class MainWindow : Window
 
     async void ContactList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (ContactList.SelectedItem is ContactItem c)
-        {
-            DialBox.Text = c.Number;
-            await DialAsync();
-        }
+        // only on a person: WPF raises this for the list's scroll bar as well, and that mustn't call anybody
+        if (ItemsControl.ContainerFromElement(ContactList, (DependencyObject)e.OriginalSource) is not ListBoxItem { Content: ContactItem c }) return;
+        DialBox.Text = c.Number;
+        await DialAsync();
     }
 
     // ----------------------------------------------------------------- mirror
@@ -3678,13 +3857,15 @@ public partial class MainWindow : Window
             }
             if (t == null)
             {
+                _ = PutScreenAway();
                 SecondScreenState.Text = "The driver is installed, but Windows hasn't shown the display yet. Restart the laptop, then press Extend to phone.";
                 return;
             }
+            if (!_screenWanted && _screen?.Running != true) await PutScreenAway(); // on again when the phone is there for it: until then windows would get lost on it
             RefreshSecondScreen();
-            SecondScreenState.Text = "Ready. Press Extend to phone (or Use as second screen on the phone).";
+            SecondScreenState.Text = "Ready. Press Extend to phone (or Tools > Second screen on the phone).";
         }
-        catch (Exception ex) { Diag.Log("vdd: " + ex); SecondScreenState.Text = "Something went wrong: " + ex.Message; }
+        catch (Exception ex) { Diag.Log("vdd: " + ex); SecondScreenState.Text = "Something went wrong: " + ErrorText.Plain(ex); }
         finally
         {
             _gettingDisplay = false;
@@ -3708,32 +3889,118 @@ public partial class MainWindow : Window
     /// <summary>Sends the phone a fresh key; the phone opens its viewer and answers screen_ready.</summary>
     async Task OfferSecondScreen()
     {
-        _screenTarget = await Task.Run(SecondScreen.PrepareTarget); // phone-friendly size, if it had an odd one
-        string? problem =
-            _screenTarget == null ? "There's no extra display yet. On the laptop, open Nyx > Mirror and press Get the virtual display."
-            : !_client.IsConnected ? "Connect your phone first."
+        string? problem = NoWayToPhone();
+        if (problem == null)
+        {
+            int ask = ++_screenAsk;
+            _screenWanted = true;
+            await _screenTurn.WaitAsync(); // one display, one at a time
+            try
+            {
+                if (_screen?.Running == true) _screen.Stop(); // the phone asks again: it isn't showing that one any more
+                // the last one is still switching its display off: a new one now would lose its own to that
+                await ScreenTidied();
+                SecondScreen.Display? target = null;
+                if (ask == _screenAsk)
+                {
+                    var preparing = Task.Run(SecondScreen.PrepareTarget); // phone-friendly size, if it had an odd one
+                    _screenPreparing = preparing;
+                    target = await preparing;
+                }
+                if (_screen?.Running == true) return; // pressed twice, and the phone opened the first one meanwhile
+                if (ask != _screenAsk) // taken back while Windows was at it, or asked once more (that one goes on from here)
+                {
+                    if (!_screenWanted)
+                    {
+                        _ = PutScreenAway();
+                        await _client.TrySendAsync(new JsonObject { ["t"] = "screen_stop" }); // no offer comes for that request any more
+                    }
+                    return;
+                }
+                problem = target == null ? "There's no extra display yet. On the laptop, open Nyx > Mirror and press Get the virtual display." : NoWayToPhone();
+                if (problem == null)
+                {
+                    _screenTarget = target;
+                    await SendScreenOffer(ask);
+                    if (_screenWanted || ask == _screenAsk) return;
+                    _screen?.Dispose(); // taken back while it was being sent
+                    _screen = null;
+                    _ = PutScreenAway();
+                    return;
+                }
+                _screenWanted = false;
+                _ = PutScreenAway();
+            }
+            finally { _screenTurn.Release(); }
+        }
+        SecondScreenState.Text = problem;
+        await _client.TrySendAsync(new JsonObject { ["t"] = "screen_error", ["msg"] = problem });
+    }
+
+    /// <summary>Why the phone can't be a second screen right now, before anything is switched on for it.</summary>
+    string? NoWayToPhone() =>
+            !_client.IsConnected ? "Connect your phone first."
             : _client.Kind == "Bluetooth" ? "The second screen needs the Wi-Fi link; Bluetooth is too slow for video."
             : !_phoneHasScreen ? "Update Nyx on your phone: this version can't show a second screen yet."
             : !InputCheck.IsIPv4(PhoneIpBox.Text.Trim()) ? "The phone's Wi-Fi address isn't known yet. Reconnect the phone."
             : null;
-        if (problem != null)
+
+    readonly SemaphoreSlim _screenTurn = new(1);
+    Task _screenPreparing = Task.CompletedTask;
+    int _screenAsk;     // counts the requests: only the newest goes on
+    bool _screenWanted; // asked for, not started yet: its display may be on already
+
+    /// <summary>
+    /// A second screen that never began (nobody answered, the phone's user left again): its display goes off, or
+    /// windows and the pointer would get lost on a screen nobody can see.
+    /// </summary>
+    void TakeScreenBack()
+    {
+        if (!_screenWanted) return;
+        _screenWanted = false;
+        _screenAsk++;
+        if (_screenTurn.CurrentCount == 0) return; // still being switched on: whoever does that sees to it
+        _screen?.Dispose();
+        _screen = null; // a late answer finds nothing
+        _ = PutScreenAway();
+    }
+
+    Task PutScreenAway()
+    {
+        var before = _screenTidied;
+        return _screenTidied = Task.Run(async () =>
         {
-            SecondScreenState.Text = problem;
-            await _client.TrySendAsync(new JsonObject { ["t"] = "screen_error", ["msg"] = problem });
-            return;
-        }
+            try { await before; } catch { }
+            if (SecondScreen.FindTargetAnyway() is { } on) SecondScreen.Tidy(on);
+            else DisplayLayout.PutBack(); // it never came, but Windows may have extended the others
+        });
+    }
+
+    async void ForgetScreenOffer(int ask)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(65)); // the phone's notification goes after a minute
+        if (_closing || ask != _screenAsk || !_screenWanted) return;
+        Diag.Log("second screen: nobody answered on the phone");
+        TakeScreenBack();
+        await _client.TrySendAsync(new JsonObject { ["t"] = "screen_stop" });
+    }
+
+    async Task SendScreenOffer(int ask)
+    {
         _screen?.Dispose();
         _screen = new SecondScreen();
+        ForgetScreenOffer(ask);
         SecondScreenState.Text = "Starting on your phone… If it doesn't open by itself, tap Nyx's notification there.";
         GiveUp(SecondScreenState, "Extend to phone");
-        await _client.SendAsync(new JsonObject
+        var offer = new JsonObject
         {
             ["t"] = "screen_offer", ["key"] = Convert.ToBase64String(_screen.Key),
             ["w"] = _screenTarget!.Bounds.Width, ["h"] = _screenTarget.Bounds.Height,
-            ["sound"] = ScreenSoundBox.IsChecked == true,
             // smooth video when this PC can make it; the phone says whether it can play it
-            ["video"] = H264Encoder.Available ? "h264" : "jpeg" 
-        });
+            ["video"] = H264Encoder.Available ? "h264" : "jpeg"
+        };
+        AddSound(offer);
+        await _client.SendAsync(offer);
     }
 
     /// <summary>Real touch: every finger on the phone's glass. On the link's own thread.</summary>
@@ -3748,17 +4015,45 @@ public partial class MainWindow : Window
         try { screen.Fingers(S(m, "a"), changed, fingers); } catch (Exception ex) { Diag.Log("second screen: touch: " + ex.Message); }
     }
 
+    Task _screenTidied = Task.CompletedTask;
+
+    /// <summary>The last second screen is all put away (Windows can take seconds), or isn't getting there.</summary>
+    Task ScreenTidied() => Task.WhenAny(_screenTidied, Task.Delay(8000));
+
     async Task StartSecondScreen(int port, bool video)
     {
         var s = _screen;
         if (s != null) s.Video = video && H264Encoder.Available;
         string ip = PhoneIpBox.Text.Trim();
-        if (s == null || s.Running || _screenTarget == null || port is <= 0 or > 65535 || !InputCheck.IsIPv4(ip)) return;
-        s.Status += text => Dispatcher.BeginInvoke(() => SecondScreenState.Text = text);
+        if (s == null) // it had stopped waiting
+        {
+            await _client.TrySendAsync(new JsonObject { ["t"] = "screen_error", ["msg"] = "That took too long, so the laptop had stopped waiting. Go back and open Second screen again." });
+            return;
+        }
+        if (s.Running || _screenTarget == null || port is <= 0 or > 65535 || !InputCheck.IsIPv4(ip)) return;
+        _screenWanted = false; // from here on its end does the tidying
         var target = _screenTarget;
+        bool told = false;
+        s.Status += text => Dispatcher.BeginInvoke(() =>
+        {
+            SecondScreenState.Text = text;
+            if (told || !text.StartsWith("On your phone")) return;
+            told = true;
+            FollowSound(); // (the phone may be this laptop's speaker already)
+            TellSound();
+            var b = target.Bounds; // relative to this screen, which starts at 0,0
+            string edge = b.X > 0 ? "right" : b.Right <= 0 ? "left" : b.Y < 0 ? "top" : "bottom";
+            ToastWindow.Show("Your phone is now a second screen",
+                "It starts empty, like any new monitor. On the phone, tap Windows to bring one over. Or drag a window past the " + edge +
+                " edge of this screen, or press Win+Shift+→ on the window you're using.",
+                () => OpenLink("ms-settings:display"), 10);
+        });
+        var tidied = new TaskCompletionSource();
+        _screenTidied = tidied.Task;
         s.Ended += () =>
         {
-            _sound?.Stop();
+            Dispatcher.BeginInvoke(EndScreenSound);
+            if (s.Problem is { } why) _ = _client.TrySendAsync(new JsonObject { ["t"] = "screen_error", ["msg"] = why });
             // windows and pointer back on the laptop, virtual screen off: nothing lost out of sight
             // (off this thread: Windows can take seconds to switch a screen off)
             _ = Task.Run(() =>
@@ -3767,19 +4062,14 @@ public partial class MainWindow : Window
                 AppPrefs.Set("screenOn", false);
                 Diag.Log("second screen: ended");
                 Dispatcher.BeginInvoke(RefreshSecondScreenAfterEnd);
+                tidied.TrySetResult();
             });
         };
         ExtendBtn.Content = "Stop";
         Diag.Log("second screen: started (" + (s.Video ? "video" : "pictures") + ")");
         AppPrefs.Set("screenOn", true); // cleared when it ends; still set at the next start means it never did
         _ = Task.Run(LaptopApps.List); // ready before the phone's Apps is opened
-        var b = _screenTarget.Bounds; // relative to this screen, which starts at 0,0
-        string edge = b.X > 0 ? "right" : b.Right <= 0 ? "left" : b.Y < 0 ? "top" : "bottom";
-        ToastWindow.Show("Your phone is now a second screen",
-            "It starts empty, like any new monitor. On the phone, tap Windows to bring one over. Or drag a window past the " + edge +
-            " edge of this screen, or press Win+Shift+→ on the window you're using.",
-            () => OpenLink("ms-settings:display"), 10);
-        await s.RunAsync(ip, port, _screenTarget);
+        await s.RunAsync(ip, port, target);
     }
 
     void RefreshSecondScreenAfterEnd()
@@ -3789,50 +4079,9 @@ public partial class MainWindow : Window
         if (said.Length > 0 && !said.StartsWith("On your phone")) SecondScreenState.Text = said;
     }
 
-    LaptopSound? _sound;
-    Task _soundRun = Task.CompletedTask;
-    bool _screenSoundReady;
-
-    async void ScreenSound_Changed(object sender, RoutedEventArgs e)
-    {
-        if (!_screenSoundReady) return;
-        bool on = ScreenSoundBox.IsChecked == true;
-        AppPrefs.Set("screenSound", on);
-        if (_screen?.Running != true) return;
-        if (!on) _sound?.Stop();
-        await _client.TrySendAsync(new JsonObject { ["t"] = "screen_sound", ["on"] = on });
-    }
-
-    /// <summary>This laptop's sound to the phone, only while it's the second screen.</summary>
-    async Task StartScreenSound(int port, string key64)
-    {
-        string ip = PhoneIpBox.Text.Trim();
-        byte[] key;
-        try { key = Convert.FromBase64String(key64); } catch (FormatException) { return; }
-        if (key.Length != 32 || port is <= 0 or > 65535 || _screen?.Running != true || !InputCheck.IsIPv4(ip)) return;
-        if (_audio?.Running == true) // the phone's sound here would go straight back to it
-        {
-            _audio.Stop();
-            await _client.TrySendAsync(new JsonObject { ["t"] = "audio_stop" });
-            RefreshAudio();
-        }
-        _sound?.Stop();
-        var s = _sound = new LaptopSound(key);
-        await _soundRun; // the last one gives the speakers back first
-        if (_sound != s || _screen?.Running != true) return;
-        s.Ended += why =>
-        {
-            Diag.Log("screen sound: ended" + (why == null ? "" : ", " + why));
-            if (why != null) Dispatcher.BeginInvoke(() => SecondScreenState.Text = why);
-        };
-        Diag.Log("screen sound: started");
-        await (_soundRun = s.RunAsync(ip, port));
-    }
-
     async Task StopSecondScreen(bool tellPhone)
     {
-        _sound?.Stop();
-        _screen?.Stop();
+        _screen?.Stop(); // (its sound goes with it)
         if (tellPhone) await _client.TrySendAsync(new JsonObject { ["t"] = "screen_stop" });
         RefreshSecondScreen();
     }
@@ -3849,7 +4098,7 @@ public partial class MainWindow : Window
         if (!VirtualCam.Installed)
             WebcamState.Text = "Meet, Zoom and Teams need a camera they can see: Nyx uses the free OBS Virtual Camera. Press Get OBS: Nyx installs OBS Studio with Windows' winget (Windows asks once).";
         else if (WebcamState.Text.Length == 0 || WebcamState.Text.StartsWith("Meet, Zoom"))
-            WebcamState.Text = "Ready. Start it here or on the phone (Use as webcam), then pick \"OBS Virtual Camera\" in the call.";
+            WebcamState.Text = "Ready. Start it here or on the phone (Tools > Webcam), then pick \"OBS Virtual Camera\" in the call.";
         GetObsBtn.Visibility = VirtualCam.Installed ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -3870,7 +4119,7 @@ public partial class MainWindow : Window
             WebcamState.Text = "";
             RefreshWebcam();
         }
-        catch (Exception ex) { Diag.Log("obs: " + ex); WebcamState.Text = "Something went wrong: " + ex.Message; }
+        catch (Exception ex) { Diag.Log("obs: " + ex); WebcamState.Text = "Something went wrong: " + ErrorText.Plain(ex); }
         finally { GetObsBtn.IsEnabled = true; }
     }
 
@@ -3945,7 +4194,8 @@ public partial class MainWindow : Window
         await OfferAudio();
     }
 
-    async Task OfferAudio()
+    /// <summary>Asks the phone for its sound. Says why not, when it can't.</summary>
+    async Task<string?> OfferAudio()
     {
         string? problem =
             !_client.IsConnected ? "Connect your phone first."
@@ -3954,24 +4204,35 @@ public partial class MainWindow : Window
             : !InputCheck.IsIPv4(PhoneIpBox.Text.Trim()) ? "The phone's Wi-Fi address isn't known yet. Reconnect the phone."
             // one sharing session at a time on the phone: a second one would end the mirror
             : _mirrorWin != null ? "The phone is mirroring, and Android lets it share one thing at a time. Close the mirror, or mirror with sound."
+            : WouldEcho ? "This laptop's sound plays on your phone, and this Windows can't tell programs apart: it would echo. Stop that first."
             : null;
-        if (problem != null) { AudioShareState.Text = problem; return; }
+        if (problem != null) { AudioShareState.Text = problem; return problem; }
         _audio?.Dispose();
         _audio = new PhoneAudio();
         AudioShareState.Text = "Tap Start on your phone.";
         GiveUp(AudioShareState, "Play phone audio");
         await _client.SendAsync(new JsonObject { ["t"] = "audio_offer", ["key"] = Convert.ToBase64String(_audio.Key) });
+        return null;
     }
+
+    /// <summary>Everything that plays here goes to the phone, Nyx itself included.</summary>
+    bool WouldEcho => _sound?.Running == true && !_sound.CanSplit;
 
     async Task StartAudio(int port)
     {
         var a = _audio;
         string ip = PhoneIpBox.Text.Trim();
         if (a == null || a.Running || port is <= 0 or > 65535 || !InputCheck.IsIPv4(ip)) return;
+        if (WouldEcho)
+        {
+            await _client.TrySendAsync(new JsonObject { ["t"] = "audio_stop" });
+            RefreshAudio();
+            return;
+        }
         a.Status += text => Dispatcher.BeginInvoke(() => AudioShareState.Text = text);
         a.Ended += () => Dispatcher.BeginInvoke(() => { Diag.Log("phone audio: ended"); RefreshAudio(); _mirrorWin?.ShowSound(false); });
         AudioShareBtn.Content = "Stop";
-        // mirroring with sound: the window's mute button controls it
+        // mirroring with sound: the window's speaker button controls it
         _mirrorWin?.ShowSound(true);
         Diag.Log("phone audio: started");
         await a.RunAsync(ip, port);
@@ -3996,9 +4257,9 @@ public partial class MainWindow : Window
             MicState.Text = "Ready. Start it here or on the phone, then pick \"" + _cable.PickInCall + "\" as the microphone in the call.";
     }
 
-    /// <summary>Downloads VB-Audio Virtual Cable from its maker, checks its signature, and installs it.</summary>
     bool _cableTried;
 
+    /// <summary>Downloads VB-Audio Virtual Cable from its maker, checks its signature, and installs it.</summary>
     async void GetCable_Click(object sender, RoutedEventArgs e)
     {
         GetCableBtn.IsEnabled = false;
@@ -4018,7 +4279,7 @@ public partial class MainWindow : Window
             MicState.Text = "";
             RefreshMic();
         }
-        catch (Exception ex) { Diag.Log("vbcable: " + ex); MicState.Text = "Something went wrong: " + ex.Message; }
+        catch (Exception ex) { Diag.Log("vbcable: " + ex); MicState.Text = "Something went wrong: " + ErrorText.Plain(ex); }
         finally { GetCableBtn.IsEnabled = true; }
     }
 
@@ -4119,17 +4380,25 @@ public partial class MainWindow : Window
         return s;
     }
 
-    /// <summary>A Mirror page button's work: one press at a time, and a failure is said, never swallowed.</summary>
-    async Task Busy(Button b, Func<Task> work)
+    /// <summary>What a button or link on the Mirror page does: one press at a time, and a failure is said, never swallowed.</summary>
+    async Task Busy(DependencyObject pressed, Func<Task> work)
     {
-        b.IsEnabled = false;
+        pressed.SetValue(IsEnabledProperty, false);
         try { await work(); }
         catch (Exception ex)
         {
             Diag.Log("mirror page: " + ex);
-            MirrorStatus.Text = "Something went wrong: " + ex.Message;
+            MirrorStatus.Text = "Something went wrong: " + ErrorText.Plain(ex);
         }
-        finally { b.IsEnabled = true; }
+        finally { pressed.SetValue(IsEnabledProperty, true); }
+    }
+
+    /// <summary>scrcpy would open a second window of the same phone, with its sound twice.</summary>
+    bool MirrorIsOpen()
+    {
+        if (!Mirror.AnyOpen()) return false;
+        MirrorStatus.Text = "The mirror is already open in its own window.";
+        return true;
     }
 
     async void MirrorUsb_Click(object sender, RoutedEventArgs e)
@@ -4138,23 +4407,25 @@ public partial class MainWindow : Window
         if (scrcpy == null) return;
         await Busy((Button)sender, async () =>
         {
+            if (MirrorIsOpen()) return;
             MirrorStatus.Text = "Opening the mirror over USB…";
             // scrcpy brings the sound along by itself (Android 11+); without sound, say so
             var args = new List<string> { "-d", "--window-title", "Nyx" };
             if (UsbSoundBox.IsChecked != true) args.Add("--no-audio");
             var r = await Mirror.RunAsync(scrcpy, TimeSpan.FromSeconds(6), args.ToArray());
+            bool open = r.Started && (!r.Exited || r.Code == 0);
             MirrorStatus.Text = !r.Started ? "Windows could not start scrcpy: " + r.Output
-                : !r.Exited || r.Code == 0 ? "The mirror is open in its own window."
+                : open ? "The mirror is open in its own window."
                 : Mirror.Explain(r.Output);
-            if (r.Started && (!r.Exited || r.Code == 0) && Mirror.FindAdb(scrcpy) is { } adbHere)
+            if (open && Mirror.FindAdb(scrcpy) is { } adbHere)
             {
                 // Xiaomi phones block scrcpy's clicks too, until one switch is on: the check below says so
                 var list = await Mirror.RunAsync(adbHere, TimeSpan.FromSeconds(6), "devices");
                 if (Mirror.UsbSerial(list.Output) is { } usb) await UnlockControl(adbHere, usb, say: true);
             }
             // scrcpy records the phone's sound after its volume: a muted phone sends silence
-            if (r.Started && (!r.Exited || r.Code == 0) && UsbSoundBox.IsChecked == true) ScrcpyMute.Attach();
-            if (r.Started && (!r.Exited || r.Code == 0) && UsbSoundBox.IsChecked == true && Mirror.FindAdb(scrcpy) is { } adb)
+            if (open && UsbSoundBox.IsChecked == true) ScrcpyMute.Attach();
+            if (open && UsbSoundBox.IsChecked == true && Mirror.FindAdb(scrcpy) is { } adb)
             {
                 var vol = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(5), "-d", "shell", "cmd", "media_session", "volume", "--stream", "3", "--get");
                 if (Mirror.MediaVolumeIsZero(vol.Output))
@@ -4170,6 +4441,7 @@ public partial class MainWindow : Window
         if (scrcpy == null) return;
         var adb = Mirror.FindAdb(scrcpy);
         if (adb == null) { MirrorStatus.Text = "adb.exe wasn't found next to scrcpy. Reinstall scrcpy, or Browse to scrcpy.exe in its full folder."; return; }
+        await Busy((DependencyObject)sender, async () =>
         {
             MirrorStatus.Text = "Switching the phone to Wi-Fi mode…";
             var r = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(15), "-d", "tcpip", "5555");
@@ -4178,7 +4450,7 @@ public partial class MainWindow : Window
                 : !r.Started ? "Windows could not start adb: " + r.Output
                 : !r.Exited ? "The phone didn't answer over USB. Unlock it and allow USB debugging."
                 : Mirror.Explain(r.Output);
-        }
+        });
     }
 
     /// <summary>The phone's address from the box, or null (with the reason shown) when it isn't a plain IPv4 address.</summary>
@@ -4243,19 +4515,19 @@ public partial class MainWindow : Window
 
     System.Windows.Threading.DispatcherTimer? _wifiAdbTimer;
     bool _arming;
-    string? _armedSerial;
+    readonly HashSet<string> _armed = new(); // checked since they were plugged in
 
     void WifiAdb_Click(object sender, RoutedEventArgs e)
     {
         AppPrefs.Set("wifiAdb", WifiAdbBox.IsChecked == true);
-        _armedSerial = null;
+        _armed.Clear();
         if (WifiAdbBox.IsChecked == true) _ = ArmWifiAdb();
     }
 
     /// <summary>With the phone on USB: turns on adb over Wi-Fi (port 5555) if it's off. Lasts until the phone restarts.</summary>
     async Task ArmWifiAdb()
     {
-        if (_arming || WifiAdbBox.IsChecked != true) return;
+        if (_arming || WifiAdbBox.IsChecked != true || _callState != "idle") return; // (a call's sound may hang on it)
         var scrcpy = Mirror.FindScrcpy(ScrcpyPath.Text);
         var adb = scrcpy == null ? null : Mirror.FindAdb(scrcpy);
         if (adb == null) return;
@@ -4263,17 +4535,17 @@ public partial class MainWindow : Window
         try
         {
             var list = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(6), "devices");
-            string? usb = Mirror.UsbSerial(list.Output);
-            if (usb == null) { _armedSerial = null; return; }
+            _armed.IntersectWith(Mirror.UsbSerials(list.Output));
+            if (await LinkedUsbAsync(adb, list.Output) is not { } usb) return;
             _ = UnlockControl(adb, usb, say: false);
-            if (usb == _armedSerial) return; // already checked since it was plugged in
+            if (_armed.Contains(usb)) return;
             var port = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(6), "-s", usb, "shell", "getprop", "service.adb.tcp.port");
-            if (port.Output.Trim() == "5555") { _armedSerial = usb; return; }
+            if (port.Output.Trim() == "5555") { _armed.Add(usb); return; }
             // switching restarts the phone's debugging service, which would cut a mirror running over USB
             if (Mirror.AnyOpen()) return;
             var r = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(15), "-s", usb, "tcpip", "5555");
             bool ok = r.Exited && r.Code == 0 && !r.Output.Contains("error", StringComparison.OrdinalIgnoreCase);
-            if (ok) _armedSerial = usb;
+            if (ok) _armed.Add(usb);
             Diag.Log("wifi adb: " + (ok ? "on" : "failed: " + r.Output.Trim()));
         }
         catch (Exception ex) { Diag.Log("wifi adb: " + ex.Message); }
@@ -4289,11 +4561,7 @@ public partial class MainWindow : Window
         var scrcpy = Mirror.FindScrcpy(ScrcpyPath.Text);
         var adb = scrcpy == null ? null : Mirror.FindAdb(scrcpy);
         if (scrcpy == null || adb == null) return false;
-        if (Mirror.AnyOpen())
-        {
-            MirrorStatus.Text = "The mirror is already open in its own window.";
-            return true;
-        }
+        if (MirrorIsOpen()) return true;
         string target = ip + ":5555";
         MirrorStatus.Text = "Connecting over Wi-Fi…";
         var c = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(6), "connect", target);
@@ -4330,56 +4598,6 @@ public partial class MainWindow : Window
         return open;
     }
 
-    async Task MirrorTest(string file)
-    {
-        await Task.Delay(1000);
-        var data = await System.IO.File.ReadAllBytesAsync(file);
-        var units = H264Decoder.SplitPictures(data);
-        var win = new MirrorWindow(_ => Task.CompletedTask, canControl: false);
-        win.Show();
-        (byte[] px, int w, int h)? nextPx = null;
-        object gate = new();
-        long decodeTicks = 0; int decoded = 0;
-        var run = Task.Factory.StartNew(() =>
-        {
-            using var d = new H264Decoder();
-            var bufs = new byte[2][]; int which = 0;
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            long t = 0;
-            for (int n = 0; clock.Elapsed < TimeSpan.FromSeconds(12); n++)
-            {
-                var (start, len) = units[n % units.Count];
-                if (n > 0 && n % units.Count == 0) { d.Dispose(); return; } // play once (keyframe only at the start)
-                long before = System.Diagnostics.Stopwatch.GetTimestamp();
-                var target = bufs[which]; bool made = false;
-                void Got(byte[] px, int w, int h)
-                {
-                    bufs[which] = px; made = true; decoded++;
-                    bool post;
-                    lock (gate) { post = nextPx == null; nextPx = (px, w, h); }
-                    if (post) Dispatcher.BeginInvoke(() =>
-                    {
-                        (byte[] px, int w, int h)? pic;
-                        lock (gate) { pic = nextPx; nextPx = null; }
-                        if (pic is { } p) win.ShowPixels(p.px, p.w, p.h);
-                    });
-                }
-                if (target != null) lock (target) d.Push(data, start, len, t += 166_666, target, Got);
-                else d.Push(data, start, len, t += 166_666, null, Got);
-                if (made) which ^= 1;
-                decodeTicks += System.Diagnostics.Stopwatch.GetTimestamp() - before;
-                var due = TimeSpan.FromMilliseconds((n + 1) * 1000.0 / 60);
-                var wait = due - clock.Elapsed;
-                if (wait > TimeSpan.Zero) Thread.Sleep(wait);
-            }
-        }, TaskCreationOptions.LongRunning);
-        var started = DateTime.UtcNow;
-        await run;
-        double secs = (DateTime.UtcNow - started).TotalSeconds;
-        Diag.Log($"mirrortest: decoded {decoded / secs:N1} fps, painted {win.Painted / secs:N1} fps, decode+convert {(decoded > 0 ? decodeTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency / decoded : 0):N1} ms each");
-        win.Close();
-    }
-
     /// <summary>
     /// Payment apps refuse to run while Nyx's laptop-control (accessibility) service is on. One
     /// adb grant lets the phone switch it on only while mirroring and off right after.
@@ -4393,9 +4611,9 @@ public partial class MainWindow : Window
         {
             MirrorStatus.Text = "Allowing it over USB…";
             var list = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(6), "devices");
-            if (Mirror.UsbSerial(list.Output) is not { } serial)
+            if (await LinkedUsbAsync(adb, list.Output) is not { } serial)
             {
-                MirrorStatus.Text = Mirror.KnownProblem(list.Output) ?? "Plug the phone in by USB with USB debugging on (and tap Allow on the phone), then press this again.";
+                MirrorStatus.Text = Mirror.UsbSerials(list.Output).Any() ? Mirror.TooMany : Mirror.KnownProblem(list.Output) ?? "Plug the phone in by USB with USB debugging on (and tap Allow on the phone), then press this again.";
                 return;
             }
             var problem = await Mirror.UnlockControlAsync(adb, serial);
@@ -4413,6 +4631,8 @@ public partial class MainWindow : Window
     /// </summary>
     async void NoAsk_Click(object sender, RoutedEventArgs e) => await Busy((Button)sender, NoAsk);
 
+    const string AskAgain = "Ask on the phone again";
+
     async Task NoAsk()
     {
         var scrcpy = Mirror.FindScrcpy(ScrcpyPath.Text);
@@ -4426,13 +4646,13 @@ public partial class MainWindow : Window
             MirrorStatus.Text = Mirror.KnownProblem(now.Output) ?? "Plug the phone in by USB with USB debugging on (and tap Allow on the phone), then press this again.";
             return;
         }
-        bool allowed = now.Output.Contains("allow", StringComparison.OrdinalIgnoreCase);
+        bool allowed = NoAskBtn.Content as string == AskAgain; // does what it says, whatever the phone is set to by now
         var r = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(10), "-d", "shell", "appops", "set", pkg, "PROJECT_MEDIA", allowed ? "default" : "allow");
         bool ok = r.Started && r.Exited && r.Code == 0 && !r.Output.Contains("Exception") && !r.Output.Contains("rror");
         MirrorStatus.Text = !ok ? Mirror.Explain(r.Output)
             : allowed ? "Done: the phone asks Start? again each time."
             : "Done: Mirror over Wi-Fi now starts without a question on the phone. Press again to undo.";
-        if (ok) NoAskBtn.Content = allowed ? "Stop asking on the phone" : "Ask on the phone again";
+        if (ok) NoAskBtn.Content = allowed ? "Stop asking on the phone" : AskAgain;
         Diag.Log("mirror: no-ask " + (ok ? (allowed ? "off" : "on") : "failed"));
     }
 
@@ -4453,9 +4673,12 @@ public partial class MainWindow : Window
     async void GiveUp(TextBlock line, string button)
     {
         string asked = line.Text;
+        int ask = _asks[line] = _asks.GetValueOrDefault(line) + 1;
         await Task.Delay(TimeSpan.FromSeconds(61));
-        if (!_closing && line.Text == asked) line.Text = "Nobody answered on the phone. Press " + button + " again, then tap Nyx's notification there.";
+        if (!_closing && _asks[line] == ask && line.Text == asked) line.Text = "Nobody answered on the phone. Press " + button + " again, then tap Nyx's notification there.";
     }
+
+    readonly Dictionary<TextBlock, int> _asks = new(); // how often each was asked: a new question has its own minute
 
     DateTime _mirrorAsked = DateTime.MinValue;
 
@@ -4497,7 +4720,8 @@ public partial class MainWindow : Window
             offer["fps"] = 120; // the phone sends as many as its encoder manages (up to this)
         }
         // with sound: the same sharing session also brings the phone's audio here
-        if ((MirrorSoundBox.IsChecked == true || hadSound) && _phoneHasAudio)
+        // (not while everything that plays here goes to the phone, Nyx itself included: it would go round in circles)
+        if (!WouldEcho && (MirrorSoundBox.IsChecked == true || hadSound) && _phoneHasAudio)
         {
             _audio?.Dispose();
             _audio = new PhoneAudio();
@@ -4546,17 +4770,22 @@ public partial class MainWindow : Window
             });
         };
         Diag.Log("mirror: " + mirror.Codec);
-        // muted here = the phone plays it itself again
-        win.MuteChanged += muted =>
+        if (_audio != null) _audio.Volume = win.Sound.Level;
+        win.Sound.Changed += () =>
         {
-            if (_audio != null) _audio.Muted = muted;
-            _ = _client.TrySendAsync(new JsonObject { ["t"] = "audio_here", ["laptop"] = !muted });
+            if (_audio is not { } sound) return;
+            sound.Volume = win.Sound.Level;
+            if (sound.Muted == win.Sound.Muted) return;
+            sound.Muted = win.Sound.Muted; // muted here = the phone plays it itself again
+            _ = _client.TrySendAsync(new JsonObject { ["t"] = "audio_here", ["laptop"] = !sound.Muted });
         };
         if (_audio?.Running == true) win.ShowSound(true); // the sound got here first
         mirror.Ended += () => Dispatcher.BeginInvoke(() =>
         {
             Diag.Log("mirror: ended");
-            MirrorStatus.Text = mirror.Problem is { } why ? why + " Or plug the phone in and use Mirror over USB." : "Mirroring stopped.";
+            if (mirror.Problem is { } why) MirrorStatus.Text = why + " Or plug the phone in and use Mirror over USB.";
+            // (unless the phone has said why already)
+            else if (MirrorStatus.Text.StartsWith("Mirroring. ") || MirrorStatus.Text.StartsWith("Mirroring (") || MirrorStatus.Text.StartsWith("Opening ")) MirrorStatus.Text = "Mirroring stopped.";
             if (_mirrorWin == win) win.Close();
         });
         mirror.Began += () => Dispatcher.BeginInvoke(() => MirrorStatus.Text = canControl || win.Control
@@ -4578,6 +4807,7 @@ public partial class MainWindow : Window
         var adb = Mirror.FindAdb(scrcpy);
         await Busy((Button)sender, async () =>
         {
+            if (MirrorIsOpen()) return;
             // Wireless debugging (Android 11+): its port changes every time, so ask the network for it
             string? target = null;
             if (adb != null)
@@ -4606,12 +4836,14 @@ public partial class MainWindow : Window
                 ? await Mirror.RunAsync(scrcpy, TimeSpan.FromSeconds(10), "-s", target, "--window-title", "Nyx")
                 // older phones: the classic port the cable switched on
                 : await Mirror.RunAsync(scrcpy, TimeSpan.FromSeconds(10), "--tcpip=" + ip + ":5555", "--window-title", "Nyx");
+            bool open = r.Started && (!r.Exited || r.Code == 0);
             MirrorStatus.Text = !r.Started ? "Windows could not start scrcpy: " + r.Output
-                : !r.Exited || r.Code == 0 ? "The mirror is open in its own window."
+                : open ? "The mirror is open in its own window."
                 : Mirror.KnownProblem(r.Output) is string known ? known
                 : target == null ? "Couldn't find the phone on Wi-Fi. On the phone, turn on Developer options > Wireless debugging (and pair once below), then try again."
                 : Mirror.Explain(r.Output);
-            if (target != null && r.Started && (!r.Exited || r.Code == 0)) await UnlockControl(adb, target, say: true);
+            if (open) ScrcpyMute.Attach();
+            if (adb != null && target != null && open) await UnlockControl(adb, target, say: true);
         });
     }
 

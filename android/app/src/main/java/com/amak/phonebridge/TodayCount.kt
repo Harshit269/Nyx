@@ -34,16 +34,6 @@ object TodayCount {
         return listOf(k, m)
     }
 
-    /** Arrivals per hour, oldest first: [11] is the last 60 minutes, [0] is 11-12 hours ago. */
-    fun hours(times: List<Long>, now: Long): IntArray {
-        val bars = IntArray(12)
-        for (t in times) {
-            val ago = ((now - t) / HOUR).toInt()
-            if (now >= t && ago < 12) bars[11 - ago]++
-        }
-        return bars
-    }
-
     fun startOfDay(now: Long): Long = Calendar.getInstance().apply {
         timeInMillis = now; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
     }.timeInMillis

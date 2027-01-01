@@ -90,7 +90,6 @@
   /* scroll progress */
   .progress { position: fixed; top: 0; left: 0; right: 0; height: 2px; background: var(--red); transform-origin: 0 50%; transform: scaleX(0); z-index: 30; }
 
-
   /* header: hides when scrolling down, comes back when scrolling up */
   header { position: sticky; top: 0; z-index: 20; background: var(--glass); backdrop-filter: blur(14px); border-bottom: 1px solid transparent;
            transition: transform .45s var(--ease), border-color .3s, background-color .5s; }
@@ -111,8 +110,8 @@
   nav .gh:hover { background: var(--ink); color: var(--bg); border-color: var(--ink); }
   /* theme button: a tiny 7x7 dot-matrix display that morphs between a moon (dark) and a sun (light) */
   .theme { width: 40px; height: 40px; padding: 0; flex: none; border-radius: 50%; border: 1px solid var(--line2); background: transparent;
-           display: grid; place-items: center; transition: border-color .2s, background .2s; }
-  .theme { box-shadow: 0 0 0 0 var(--bg), 0 0 0 0 var(--line2); transition: border-color .4s, box-shadow .6s cubic-bezier(.45, 0, .25, 1); }
+           display: grid; place-items: center; box-shadow: 0 0 0 0 var(--bg), 0 0 0 0 var(--line2);
+           transition: border-color .4s, box-shadow .6s cubic-bezier(.45, 0, .25, 1); }
   .theme:hover, .theme.ring { border-color: var(--ink); box-shadow: 0 0 0 8px var(--bg), 0 0 0 9px var(--line2); }
   .theme:active { scale: .92; }
   .theme svg { width: 20px; height: 20px; overflow: visible; }
@@ -125,7 +124,6 @@
   @keyframes blink { 50% { scale: .8; } }
   @media (max-width: 820px) { nav .hide-sm { display: none; } }
   @media (max-width: 480px) { .ver { display: none; } nav { gap: 10px; } nav .gh { padding: 9px 10px; } }
-  @media (max-width: 360px) { .ver { display: none; } }
 
   /* buttons: a fill rises from below on hover */
   .btn { position: relative; isolation: isolate; overflow: hidden; display: inline-flex; align-items: center; gap: 10px; height: 50px; padding: 0 24px; border-radius: 99px;
@@ -199,16 +197,7 @@
   .beam .foot span { opacity: var(--o, 0); transition: opacity .4s var(--ease); }
   .beam .foot b { color: var(--ink); font-weight: 700; }
   .beam .still { display: none; }
-  @media (prefers-reduced-motion: reduce) {
-    .beam { height: auto; padding: 136px 0 0; }
-    .beam .pin { position: relative; height: auto; overflow: visible; }
-    .beam canvas, .beam .foot { display: none; }
-    .beam .cap { position: static; }
-    .beam .still { display: flex; gap: 18px; justify-content: center; align-items: center; margin: 40px auto 0; max-width: 900px; padding: 0 16px; }
-    .beam .still img { border-radius: 16px; border: 1px solid var(--line2); }
-    .beam .still .ph { width: 20%; } .beam .still .lp { width: 64%; }
-  }
-  /* the same still pictures when the dots can't be drawn (the page opened as a file, or a picture failed to load) */
+  /* two still pictures instead: for people who asked for less motion, and when the dots can't be drawn (the page opened as a file, or a picture failed to load) */
   .beam.flat { height: auto; padding: 136px 0 0; }
   .beam.flat .pin { position: relative; height: auto; overflow: visible; }
   .beam.flat canvas, .beam.flat .foot { display: none; }
@@ -478,7 +467,7 @@
 
 <header>
   <div class="wrap">
-    <a class="logo" href="#">NYX<span class="reddot"></span></a><span class="ver">v1.14.0</span>
+    <a class="logo" href="#">NYX<span class="reddot"></span></a><span class="ver">v1.15.0</span>
     <nav>
       <a class="hide-sm" href="#features">Features</a>
       <a class="hide-sm" href="#how">How it works</a>
@@ -495,7 +484,7 @@
   <div class="hero">
     <canvas id="field" aria-hidden="true"></canvas>
     <div class="wrap">
-      <a class="kicker mono" href="#features"><span class="pulse"></span>New in 1.13 — click-to-control fixed, stays linked <span class="arr">→</span></a>
+      <a class="kicker mono" href="#features"><span class="pulse"></span>New in 1.15: talk through your laptop, quiet pop-ups <span class="arr">→</span></a>
       <h1 id="headline" aria-label="Your phone, on your laptop">Your phone,<br>on your laptop</h1>
       <p class="lead fade-up" style="--d:.9s">Notifications, texts, calls, your phone's screen, camera and sound: your <b>Android phone</b>, right on your <b>Windows laptop</b>. Direct over your own Wi-Fi or a USB cable, encrypted. No account, no cloud.</p>
       <div class="ctas fade-up" style="--d:1.05s">
@@ -506,7 +495,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
           Get the Android app</a>
       </div>
-      <div class="meta mono fade-up" style="--d:1.2s"><span>Windows 10 / 11</span><span>Android 8+</span><span class="js-version">Version 1.14.0</span><span>Free · MIT</span></div>
+      <div class="meta mono fade-up" style="--d:1.2s"><span>Windows 10 / 11</span><span>Android 8+</span><span class="js-version">Version 1.15.0</span><span>Free · MIT</span></div>
 
       <div class="stage fade-up" style="--d:1.3s" id="stage">
         <div class="frame dots laptop" id="laptop"><img class="dk" src="img/overview-dark.webp" width="1440" height="844" alt="Nyx on Windows: the Overview page with the phone, what's playing, notifications and quick actions"><img class="lt" src="img/overview-light.webp" width="1440" height="844" alt="Nyx on Windows: the Overview page with the phone, what's playing, notifications and quick actions"></div>
@@ -560,10 +549,10 @@
           <div class="stat"><span data-count="120">120</span><small>fps / Wi-Fi</small></div>
           <div class="chips"><span>USB or Wi-Fi</span><span>With sound</span><span>Mouse control</span><span>Optional: no prompt each time</span></div>
         </div>
-        <div class="card rise tilt" style="--d:.04s"><span class="mono tagline">Stay in touch</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9 M13.73 21a2 2 0 0 1-3.46 0"/></svg></div><h3>Notifications</h3><p>Everything in your phone's shade, cleared the moment it's cleared there. Nothing pops up over your games. And on the phone, files on their way, the laptop's timer and sharing show as live updates by the clock.</p></div>
+        <div class="card rise tilt" style="--d:.04s"><span class="mono tagline">Stay in touch</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9 M13.73 21a2 2 0 0 1-3.46 0"/></svg></div><h3>Notifications</h3><p>Everything in your phone's shade, cleared the moment it's cleared there. Pop up, quiet or off for each app, and nothing over your games. On the phone, files on their way, the laptop's timer and sharing show as live updates by the clock.</p></div>
         <div class="card rise tilt" style="--d:.08s"><span class="mono tagline">Stay in touch</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div><h3>Texts</h3><p>Read and reply to SMS with a real keyboard, start new conversations, mark everything read.</p></div>
-        <div class="card rise tilt" style="--d:.04s"><span class="mono tagline">Stay in touch</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></div><h3>Calls</h3><p>Answer, decline and dial from the laptop, and talk through its mic and speakers.</p></div>
-        <div class="card rise tilt" style="--d:.08s"><span class="mono tagline">Screen</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M8 21h8 M12 17v4"/></svg></div><h3>Second screen</h3><p>Extend your desktop onto the phone like a small monitor: smooth video, real touch, a keyboard, and any laptop app opened right there. Needs a free virtual-display driver; Nyx installs it after asking.</p></div>
+        <div class="card rise tilt" style="--d:.04s"><span class="mono tagline">Stay in touch</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg></div><h3>Calls</h3><p>Answer, decline and dial from the laptop, and talk through its mic and speakers, or your headset.</p></div>
+        <div class="card rise tilt" style="--d:.08s"><span class="mono tagline">Screen</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 3h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M8 21h8 M12 17v4"/></svg></div><h3>Second screen</h3><p>Extend your desktop onto the phone like a small monitor: smooth video, real touch, a keyboard, and any laptop app opened right there. The video's sound plays on the phone while Spotify stays on the laptop, or as you choose. Needs a free virtual-display driver; Nyx installs it after asking.</p></div>
         <div class="card wide rise tilt" style="--d:.04s"><span class="mono tagline">Media</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13 M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg></div><h3>Music, both ways</h3><p>Control your phone's music from the laptop, and the laptop's from your phone, with covers, a seek bar and lyrics lit up as they're sung.</p></div>
         <div class="card wide rise tilt" style="--d:.08s"><span class="mono tagline">Media</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z M21 15l-5-5L5 21"/></svg></div><h3>Photos and screenshots</h3><p>Every album on your phone: camera, screenshots, WhatsApp and the rest. Open, copy, share or delete a picture (the phone asks first). Select part of the laptop's screen with a hotkey, and share it from the phone.</p></div>
         <div class="card wide rise tilt" style="--d:.04s"><span class="mono tagline">On the laptop</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h8a3 3 0 0 1 0 6H8a3 3 0 0 1 0-6z M4 3h16 M9 9h.01 M13 9h2"/></svg></div><h3>Dynamic island</h3><p>A thin bar at the top of the laptop's screen that opens into your tiles: music, a timer, your clipboard, notes, a calendar, your phone, and any app, in folders if you like. Arrange it, colour it, size it, or hide it.</p></div>
@@ -602,7 +591,7 @@
       <div class="three links">
         <div class="card rise tilt"><span class="mono tagline badge">● Default</span><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0 M1.42 9a16 16 0 0 1 21.16 0 M8.53 16.11a6 6 0 0 1 6.94 0 M12 20h.01"/></svg></div><h3>Wi-Fi</h3><p>Links by itself on the same network. Encrypted, and nothing leaves your Wi-Fi.</p></div>
         <div class="card rise tilt" style="--d:.08s"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v6 M15 2v6 M6 8h12v4a6 6 0 0 1-12 0z M12 18v4"/></svg></div><h3>USB cable</h3><p>Steady and fast, through the cable. Pick it from the link pill on either device.</p></div>
-        <div class="card rise tilt" style="--d:.16s"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg></div><h3>Bluetooth</h3><p>For pairing and when there's no shared Wi-Fi. Also carries call sound.</p></div>
+        <div class="card rise tilt" style="--d:.16s"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5l11 11L12 23V1l5.5 5.5-11 11"/></svg></div><h3>Bluetooth</h3><p>For when there's no shared Wi-Fi. Can carry a call's sound too.</p></div>
       </div>
     </div>
   </section>
@@ -679,17 +668,17 @@
       <div class="faq">
         <details class="rise"><summary><span class="mono">01</span>Is it really free? What's the catch?</summary><div class="ans"><div><p>It's free and open source under the MIT licence. There's no account, no ads and no servers: your phone and laptop talk to each other directly.</p></div></div></details>
         <details class="rise" style="--d:.04s"><summary><span class="mono">02</span>Does it work with an iPhone?</summary><div class="ans"><div><p>Partly, for now. iPhone notifications work over Bluetooth with no app on the iPhone (beta). Mirroring, the webcam and the other streaming features need the Android app.</p></div></div></details>
-        <details class="rise" style="--d:.08s"><summary><span class="mono">03</span>Why does Spotify's sound stay on the phone when I mirror over Wi-Fi?</summary><div class="ans"><div><p>Spotify plays sound in a way Android won't let other apps capture. Nyx notices and keeps it on the phone. For Spotify on the laptop, pick the laptop in Spotify's Connect, or mirror over USB or "USB quality over Wi-Fi", which carry all sound.</p></div></div></details>
+        <details class="rise" style="--d:.08s"><summary><span class="mono">03</span>Why does Spotify's sound stay on the phone when I mirror over Wi-Fi?</summary><div class="ans"><div><p>Spotify plays sound in a way Android won't let other apps capture. Nyx notices and keeps it on the phone. For Spotify on the laptop, pick the laptop in Spotify's Connect, or mirror over USB or "USB quality over Wi-Fi", which carry all sound. With "Talk through this laptop" set up, Nyx's own mirror carries it too.</p></div></div></details>
         <details class="rise" style="--d:.12s"><summary><span class="mono">04</span>Can the phone wake my laptop from sleep?</summary><div class="ans"><div><p>Yes, when Windows lets the laptop's Wi-Fi wake it. Nyx's Settings shows whether it does and turns it on for you (Windows asks first). Some laptops turn Wi-Fi off during long sleeps on battery; plugged in, they stay reachable.</p></div></div></details>
         <details class="rise" style="--d:.16s"><summary><span class="mono">05</span>Is it safe to let my phone control my laptop?</summary><div class="ans"><div><p>Only your paired phone can, and only after both devices prove they share the pairing secret. Restart and shut down wait 15 seconds so you can cancel, and you can turn phone control off in Settings.</p></div></div></details>
-        <details class="rise" style="--d:.2s"><summary><span class="mono">06</span>Do I need developer options on my phone?</summary><div class="ans"><div><p>No. Everything works without them. USB mirroring with scrcpy and "USB quality over Wi-Fi" need USB debugging, which Nyx explains when you choose them.</p></div></div></details>
-        <details class="rise" style="--d:.24s"><summary><span class="mono">07</span>Why do phone copies need a setup step?</summary><div class="ans"><div><p>Since Android 10, apps can't read the clipboard in the background, so text you copy on the laptop reaches the phone by itself, but the other way needs one of two things. Tap Send clipboard (quick settings, or long-press the Nyx icon), or turn on Auto clipboard: a one-time setup with the USB cable (Nyx &gt; Settings &gt; Set up automatic clipboard) after which phone copies arrive by themselves. Auto clipboard lets Nyx read the phone's system log, where Android notes each copy; Nyx looks only for that note, and you can switch it off any time.</p></div></div></details>
+        <details class="rise" style="--d:.2s"><summary><span class="mono">06</span>Do I need developer options on my phone?</summary><div class="ans"><div><p>No. Everything works without them. Only these extras need USB debugging, and Nyx explains it when you choose them: USB mirroring with scrcpy, "USB quality over Wi-Fi", linking over the USB cable, Automatic clipboard, and call sound without Bluetooth.</p></div></div></details>
+        <details class="rise" style="--d:.24s"><summary><span class="mono">07</span>Why do phone copies need a setup step?</summary><div class="ans"><div><p>Since Android 10, apps can't read the clipboard in the background, so text you copy on the laptop reaches the phone by itself, but the other way needs one of two things. Tap Send clipboard (quick settings, or long-press the Nyx icon), or turn on Auto clipboard: a one-time setup with the USB cable (Nyx on the laptop &gt; Settings &gt; Sharing &gt; Automatic clipboard &gt; Set up) after which phone copies arrive by themselves. Auto clipboard lets Nyx read the phone's system log, where Android notes each copy; Nyx looks only for that note, and you can switch it off any time.</p></div></div></details>
         <details class="rise" style="--d:.28s"><summary><span class="mono">08</span>How do I open a link from my laptop on my phone?</summary><div class="ans"><div><p>Add Nyx's small browser extension once: in Nyx, Settings &gt; Sharing &gt; Open on phone, in your browser &gt; Add. A folder opens; in Chrome go to chrome://extensions (Vivaldi: vivaldi://extensions), switch on Developer mode, click Load unpacked and pick that folder. Then right-click any link and pick Open link on phone. With the phone unlocked the page opens right away; when it's locked, a notification appears and a tap opens it. The extension talks only to Nyx on your laptop, never to the internet, and only web links are sent.</p></div></div></details>
         <details class="rise" style="--d:.32s"><summary><span class="mono">09</span>What does Photos on laptop send, and when?</summary><div class="ans"><div><p>Nothing until you tap Photos on laptop in Nyx on your phone and allow photo access (on Android 14 and later you can share only the photos you pick). Then the laptop gets small previews of your newest pictures, and of an album when you open it, over your own Wi-Fi, encrypted. The full picture is sent only when you click it on the laptop, and it's saved in Downloads\Nyx. You can delete pictures from the laptop too, but your phone always asks first and moves them to its trash. To stop, remove Nyx's photo access in Android's settings.</p></div></div></details>
         <details class="rise" style="--d:.36s"><summary><span class="mono">10</span>How do I get new versions?</summary><div class="ans"><div><p>From 1.5 on, Nyx tells you. Both apps ask GitHub about once a day whether there's a newer version, and show a notification and a notice in the app. Press Update: the laptop swaps itself for the new version and restarts, and on the phone Android asks you to confirm. Every download is checked before it's used, and your pairing and settings stay. The check sends nothing about you or your devices, and you can switch it off. On an older version, download both apps here once.</p></div></div></details>
         <details class="rise" style="--d:.36s"><summary><span class="mono">11</span>Does Nyx go online for anything?</summary><div class="ans"><div><p>Three small things, each of which you can switch off or leave alone. It asks GitHub for new versions about once a day, up to six lyrics services (lrc.red, BetterLyrics, LyricsPlus, Unison, LRCLIB and KuGou) for a song's lyrics while you have them open (or for each song, if you switch on lyrics in the island), and YouTube for a video's picture while one plays on your phone. They get the song or video's title and the like and, as with any website, your internet address: no account, no cookies, nothing about your messages, calls, photos or devices.</p></div></div></details>
-        <details class="rise" style="--d:.4s"><summary><span class="mono">12</span>What does Nyx ask for on my phone, and why?</summary><div class="ans"><div><p>Everything except the first is optional: say no and only that feature is missing. <b>Nearby devices and notifications</b>: to find the laptop and keep its small "linked" notification. <b>Notification access</b>: Android warns that Nyx can read all your notifications. It sends them only to your paired laptop, encrypted, never online. <b>Phone, call log and SMS</b>: to show who's calling, answer from the laptop, and read and send texts there. <b>Contacts</b>: names instead of numbers. <b>Photos</b>: only if you open Photos on laptop. <b>Battery</b>: so Android doesn't put Nyx to sleep and miss your calls. <b>Accessibility</b>: lets the laptop tap and swipe in the mirror window. It's switched on only while a mirror is open and reads nothing on screen; some bank apps won't open while any accessibility service is on, which is why Nyx switches it off again. <b>All files</b>: only for showing your phone's wallpaper on the laptop. Because Nyx isn't on the Play Store, Play Protect may warn when you install it: tap More details &gt; Install anyway.</p></div></div></details>
-        <details class="rise" style="--d:.44s"><summary><span class="mono">13</span>How do I remove Nyx?</summary><div class="ans"><div><p>On the laptop: switch off "Start Nyx with Windows" in its Settings, quit Nyx from its tray icon, then delete Nyx-windows-x64.exe and the folders <code>%APPDATA%\Nyx</code> and <code>%LOCALAPPDATA%\Nyx</code>. Drivers you added for the webcam, mic, second screen or controller (OBS, VB-Cable, the virtual display, ViGEmBus) are removed in Windows Settings &gt; Apps like any other program. Received files stay in Downloads\Nyx. On the phone: Settings &gt; Unpair laptops, then uninstall Nyx like any app.</p></div></div></details>
+        <details class="rise" style="--d:.4s"><summary><span class="mono">12</span>What does Nyx ask for on my phone, and why?</summary><div class="ans"><div><p>Everything except the first is optional: say no and only that feature is missing. <b>Nearby devices and notifications</b>: to find the laptop and keep its small "linked" notification. <b>Notification access</b>: Android warns that Nyx can read all your notifications. It sends them only to your paired laptop, encrypted, never online. <b>Phone, call log and SMS</b>: to show who's calling, answer from the laptop, and read and send texts there. <b>Contacts</b>: names instead of numbers. <b>Photos</b>: only if you open Photos on laptop. <b>Battery</b>: so Android doesn't put Nyx to sleep and miss your calls. <b>Accessibility</b>: lets the laptop tap and swipe in the mirror window. It reads nothing on screen. Some bank apps won't open while any accessibility service is on, so once you've plugged the phone in with USB debugging on, Nyx switches it on only while a mirror is open. If you switch it on by hand, it stays on until you switch it off. <b>All files</b>: only for showing your phone's wallpaper on the laptop. Because Nyx isn't on the Play Store, Play Protect may warn when you install it: tap More details &gt; Install anyway.</p></div></div></details>
+        <details class="rise" style="--d:.44s"><summary><span class="mono">13</span>How do I remove Nyx?</summary><div class="ans"><div><p>On the laptop: Windows Settings &gt; Apps &gt; Nyx &gt; Uninstall. It asks whether to remove your settings and pairing too. If Nyx isn't in that list, you've been running the downloaded file: switch off "Start Nyx with Windows" in its Settings, quit Nyx from its tray icon, then delete Nyx-windows-x64.exe and the folders <code>%APPDATA%\Nyx</code> and <code>%LOCALAPPDATA%\Nyx</code>. Drivers you added for the webcam, mic, second screen or controller (OBS, VB-Cable, ViGEmBus) are removed in Windows Settings &gt; Apps like any other program; the virtual display in Device Manager &gt; Display adapters: right-click it, then Uninstall device. Received files stay in Downloads\Nyx. On the phone: Settings &gt; Unpair laptops, then uninstall Nyx like any app.</p></div></div></details>
       </div>
     </div>
   </section>
@@ -699,10 +688,9 @@
       <div class="head rise"><div class="idx mono"><b>08</b> / Download</div><div><h2>Set up in two minutes</h2><p class="sub">Install both, put them on the same Wi-Fi, and pair once. After that they find each other by themselves.</p></div></div>
       <div class="dl">
         <div class="card rise tilt">
-
           <h3>Windows</h3>
           <ol class="steps">
-            <li><span>Download <b>Nyx-windows-x64.exe</b> and double-click it. Nothing to unzip or install.</span></li>
+            <li><span>Download <b>Nyx-windows-x64.exe</b> and double-click it. Nothing to unzip. Press <b>Install</b> in Nyx to keep it in your Start menu.</span></li>
             <li><span>If Windows warns about an unknown publisher: <b>More info</b> &gt; <b>Run anyway</b>.</span></li>
             <li><span>When Windows asks whether Nyx may use your networks, press <b>Allow</b>. (Missed it? Nyx shows a button to fix it.)</span></li>
           </ol>
@@ -712,7 +700,6 @@
           <p class="req">Windows 10 (May 2020 Update or newer) or Windows 11, 64-bit. Nothing else to install for texts, calls, files and mirroring; the webcam, mic, second screen and controller add a free driver the first time you use them (Nyx asks first).</p>
         </div>
         <div class="card rise tilt" id="android" style="--d:.08s">
-
           <h3>Android</h3>
           <ol class="steps">
             <li><span>Download on your phone and open the file. Your phone will warn about this kind of file and may ask to scan it: that's normal for apps not from the Play Store. Tap <b>Download anyway</b>, allow your browser to install apps if asked, then <b>Install</b> (or <b>Install anyway</b>).<br><small>Nothing happens when you tap Open? Find <b>Nyx-phone.apk</b> in your Files app, under Downloads, and tap it there. If the phone shows a settings page instead (it may call the app Files, Chrome or even "MTP Host"), turn on <b>Allow from this source</b>, go back, and tap the file once more.</small></span></li>
@@ -728,10 +715,9 @@
 
       <div class="card extras rise" id="extras">
         <div>
-          
           <h3>scrcpy <span class="mono" style="margin-left:8px">Optional · laptop</span></h3>
           <p class="opt">You don't need this. Notifications, texts, calls, files and Wi-Fi mirroring all work with just the two apps above.</p>
-          <p class="opt">It adds <b>Mirror over USB</b>, <b>USB quality over Wi-Fi</b> and the one-time <b>Keep payment apps working</b> fix: the free, open-source tool Nyx uses for cable mirroring with every sound and full control.</p>
+          <p class="opt">It adds <b>Mirror over USB</b>, <b>USB quality over Wi-Fi</b>, linking over the USB cable, Automatic clipboard, call sound without Bluetooth and the one-time <b>Keep payment apps working</b> fix: the free, open-source tool Nyx uses for cable mirroring with every sound and full control.</p>
         </div>
         <div>
           <ol class="steps" style="margin-top:0">
@@ -1159,7 +1145,7 @@
       ["GM", "Your parcel", "Out for delivery today"], ["SPT", "Spotify", "Your Daily Mix is ready"], ["TEL", "Missed call", "Meera · 2 min ago"],
       ["UPI", "Payment received", "₹450 from Meera, lunch"], ["SL", "#design", "New comment on the dot icons"]
     ];
-    var n = 0, k = 0, running = false;
+    var n = 0, k = 0, loop, second;
     var levels = bars.map(function () { return 10 + Math.random() * 35; });
     function paintBars() { bars.forEach(function (b, i) { b.style.height = Math.min(100, levels[i]) + "%"; }); }
     paintBars();
@@ -1177,21 +1163,23 @@
       if (n % 3 === 0) { levels.shift(); levels.push(8); paintBars(); }
     }
     new IntersectionObserver(function (es) {
-      if (es[0].isIntersecting && !running) { running = true; push(); setTimeout(push, 900); (function loop() { if (!running) return; setTimeout(function () { push(); loop(); }, calm ? 5000 : 2600); })(); }
-      else if (!es[0].isIntersecting) running = false;
+      clearTimeout(second); clearInterval(loop);
+      if (!es[es.length - 1].isIntersecting) return;
+      push(); second = setTimeout(push, 900); loop = setInterval(push, calm ? 5000 : 2600);
     }, { threshold: 0.3 }).observe($("#live"));
   })();
 
   // ---- find phone: the button rings (and buzzes, where the device allows)
   (function () {
-    var b = $("#ring"), label = $("span", b), on = false, t;
+    var b = $("#ring"), label = $("span", b), on = false, t, shake;
     b.addEventListener("click", function () {
+      clearTimeout(t); if (shake) shake.cancel();
       on = !on; label.textContent = on ? "Ringing… tap to stop" : "Try it";
       b.classList.toggle("red", on);
       if (on && !calm) {
-        b.animate([{ transform: "rotate(0)" }, { transform: "rotate(-3deg)" }, { transform: "rotate(3deg)" }, { transform: "rotate(0)" }], { duration: 300, iterations: 10 });
+        shake = b.animate([{ transform: "rotate(0)" }, { transform: "rotate(-3deg)" }, { transform: "rotate(3deg)" }, { transform: "rotate(0)" }], { duration: 300, iterations: 10 });
         if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
-        clearTimeout(t); t = setTimeout(function () { on = false; label.textContent = "Found it"; b.classList.remove("red"); }, 3200);
+        t = setTimeout(function () { on = false; label.textContent = "Found it"; b.classList.remove("red"); }, 3200);
       }
     });
   })();
@@ -1222,7 +1210,8 @@
 // arc across and settle into the laptop's screenshot. Canvas only; nothing loads from elsewhere.
 (function () {
   var sec = document.getElementById("beam"), cv = document.getElementById("beamCanvas");
-  if (!sec || !cv || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!sec || !cv) return;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) { sec.classList.add("flat"); return; }
   var ctx = cv.getContext("2d"), foot = Array.prototype.slice.call(document.querySelectorAll("#beamFoot span"));
   var W = 0, H = 0, dpr = 1, ph = null, lp = null, parts = [], ready = 0, last = -1, ink = "255,255,255", line = "#2e2e2e", red = "215,25,33";
   var imgP = new Image(), imgL = new Image();
@@ -1236,7 +1225,10 @@
     dpr = Math.min(2, devicePixelRatio || 1);
     W = r.width; H = r.height;
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-    var top = Math.min(H * 0.3, 230), bottom = H * 0.86, avail = bottom - top;
+    // between the heading and the line at the bottom, with room for the frames around both devices
+    var cap = sec.querySelector(".cap"), feet = document.getElementById("beamFoot");
+    var top = Math.max(Math.min(H * 0.3, 230), cap.offsetTop + cap.offsetHeight + 24);
+    var bottom = Math.min(H * 0.86, feet.offsetTop - 30), avail = Math.max(80, bottom - top);
     if (W < 720) {
       var phH = avail * 0.4, phW = phH * 9 / 20;
       var lpW = Math.min(W - 32, (avail * 0.5) * 16 / 10), lpH = lpW * 10 / 16;
@@ -1244,7 +1236,7 @@
       lp = { x: (W - lpW) / 2, y: bottom - lpH, w: lpW, h: lpH, r: 12 };
     } else {
       var hgt = avail * 0.92, phW2 = hgt * 9 / 20;
-      var lpW2 = Math.min(W * 0.5, 760), lpH2 = lpW2 * 10 / 16;
+      var lpW2 = Math.min(W * 0.5, 760, avail * 16 / 10), lpH2 = lpW2 * 10 / 16;
       var gap = Math.max(60, W * 0.09), total = phW2 + gap + lpW2, x0 = (W - total) / 2, cy = top + avail / 2;
       ph = { x: x0, y: cy - hgt / 2, w: phW2, h: hgt, r: 22 };
       lp = { x: x0 + phW2 + gap, y: cy - lpH2 / 2, w: lpW2, h: lpH2, r: 16 };

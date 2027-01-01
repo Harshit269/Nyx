@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
@@ -118,8 +117,7 @@ public partial class MainWindow
         Home.Extra = need ? "phone" : null;
         if (!ClockCard.IsVisible) return;
         var now = DateTime.Now;
-        string time = now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
-        if (System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.ShortTimePattern.Contains('H') == false) time = now.ToString("h:mm", System.Globalization.CultureInfo.InvariantCulture);
+        string time = Sys.Clock(now);
         if (ClockText.Text != time) { ClockText.Text = time; FitDots(ClockText, ClockCard, 64); }
         ClockDay.Text = now.ToString("dddd");
         ClockDate.Text = now.ToString("d MMMM yyyy");

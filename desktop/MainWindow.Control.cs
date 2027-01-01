@@ -19,7 +19,7 @@ public partial class MainWindow
         lock (_controlDone) if (!_controlDone.Add(serial)) return;
         string? problem;
         try { problem = await Mirror.UnlockControlAsync(adb, serial); }
-        catch (Exception ex) { problem = ex.Message; }
+        catch (Exception ex) { problem = ErrorText.Plain(ex); }
         Diag.Log("control: " + (problem ?? "allowed"));
         if (problem == null)
         {
@@ -56,6 +56,14 @@ public partial class MainWindow
         var adb = scrcpy == null ? null : Mirror.FindAdb(scrcpy);
         if (adb == null) return;
         var list = await Mirror.RunAsync(adb, TimeSpan.FromSeconds(6), "devices");
-        if (Mirror.UsbSerial(list.Output) is { } serial) await UnlockControl(adb, serial, say: false);
+        if (await LinkedUsbAsync(adb, list.Output) is { } serial) await UnlockControl(adb, serial, say: false);
+    }
+
+    /// <summary>The phone on the cable. With more than one device there, only the linked one will do, or none.</summary>
+    async Task<string?> LinkedUsbAsync(string adb, string devices)
+    {
+        var plugged = Mirror.UsbSerials(devices).ToList();
+        if (plugged.Count < 2) return plugged.FirstOrDefault();
+        return await AdbPhoneAsync(adb, devices) is { } linked && plugged.Contains(linked) ? linked : null;
     }
 }

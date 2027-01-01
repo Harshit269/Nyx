@@ -20,7 +20,7 @@ import kotlin.concurrent.thread
  *    com.amak.phonebridge" to its log on every copy. That line is all Nyx looks for.
  *  - Display over other apps: Nyx then shows an invisible 1-pixel window for a moment, which
  *    counts as being in front, reads the clipboard, sends it, and removes the window.
- * Passwords marked sensitive by password managers are still never sent (see ClipShare.read).
+ * Passwords marked sensitive by password managers are still never sent (see ClipShare).
  */
 object ClipAuto {
     private const val PREFS = "clip"
@@ -97,7 +97,7 @@ object ClipAuto {
             override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
                 super.onWindowFocusChanged(hasWindowFocus)
                 if (!hasWindowFocus) return
-                ClipShare.sendCurrent(ctx, onlyIfNew = true)
+                ClipShare.sendCurrent(ctx, onlyIfNew = true, copied = true)
                 remove(wm)
             }
         }

@@ -1,3 +1,5 @@
+using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using PhoneBridge;
@@ -106,11 +108,11 @@ public class LyricsLooksTests
     [Fact]
     public void CustomColours_ReadBack_AndJunkIsIgnored()
     {
-        Assert.Equal(Color.FromRgb(0x2E, 0xC4, 0xD6), LyricsView.ParseColour("#2EC4D6"));
-        Assert.Null(LyricsView.ParseColour("2EC4D6"));
-        Assert.Null(LyricsView.ParseColour("#2EC4"));
-        Assert.Null(LyricsView.ParseColour("#GGGGGG"));
-        Assert.Null(LyricsView.ParseColour(""));
+        Assert.Equal(Color.FromRgb(0x2E, 0xC4, 0xD6), IslandColours.Parse("#2EC4D6"));
+        Assert.Null(IslandColours.Parse("2EC4D6"));
+        Assert.Null(IslandColours.Parse("#2EC4"));
+        Assert.Null(IslandColours.Parse("#GGGGGG"));
+        Assert.Null(IslandColours.Parse(""));
     }
 
     [Fact]
@@ -124,4 +126,20 @@ public class LyricsLooksTests
         Assert.True(blue.B == 255 && blue.G < 80);
         Assert.Equal(HueStrip.FromHue(0), HueStrip.FromHue(360));
     }
+
+    [Fact]
+    public void TheColourStrip_LetsGo_WhenItLosesTheMouse() => Sta.Run(() =>
+    {
+        var strip = new HueStrip();
+        int picked = 0;
+        strip.Picked += _ => picked++;
+        void Mouse(RoutedEvent what) => strip.RaiseEvent(new MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, MouseButton.Left) { RoutedEvent = what });
+        Mouse(UIElement.MouseLeftButtonDownEvent);
+        Mouse(UIElement.MouseLeftButtonUpEvent);
+        Assert.Equal(1, picked);
+        Mouse(UIElement.MouseLeftButtonDownEvent);
+        strip.RaiseEvent(new MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0) { RoutedEvent = UIElement.LostMouseCaptureEvent }); // Alt+Tab, say
+        Mouse(UIElement.MouseLeftButtonUpEvent); // a click that ends here later
+        Assert.Equal(1, picked);
+    });
 }

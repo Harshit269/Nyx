@@ -117,4 +117,12 @@ public class FocusTests
         f.Hold("Gmail");
         Assert.Equal(("1 thing came in while you focused", "1 from Gmail. Click to see them."), f.TakeSummary()!.Value);
     }
+
+    [Theory]
+    [InlineData(-600, 348, -1280, 0, -600)]   // on a screen left of the main one: where you clicked
+    [InlineData(-1400, 348, -1280, 0, -1280)] // at its edges it stays inside
+    [InlineData(-100, 348, -1280, 0, -348)]
+    [InlineData(300, 644, 0, 566, 0)]         // taller than a small screen: from its top
+    public void ThePanelStaysWithinTheScreen(double at, double length, double from, double to, double expected) =>
+        Assert.Equal(expected, FocusPicker.Within(at, length, from, to));
 }

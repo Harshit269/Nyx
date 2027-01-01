@@ -49,7 +49,8 @@ public sealed class PhoneCamera : IDisposable
         catch (StreamDoor.Closed ex) { Status?.Invoke(ex.Message); }
         catch (Exception ex)
         {
-            Status?.Invoke("Camera stopped: " + ex.Message);
+            Diag.Log("webcam: " + ex);
+            Status?.Invoke("Camera stopped: " + ErrorText.Plain(ex));
         }
         finally
         {
